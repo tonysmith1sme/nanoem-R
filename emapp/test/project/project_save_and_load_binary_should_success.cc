@@ -60,6 +60,28 @@ TEST_CASE("project_save_and_load_binary_should_success", "[emapp][project]")
     TestScope scope;
     Application *application = scope.application();
     BX_UNUSED_1(application);
+    SECTION("Main can be hidden even without a custom effect")
+    {
+        ByteArray bytes;
+        SaveBlock(scope, bytes, [](Project *project) {
+            Model *model = project->createModel();
+            model->setFileURI(URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/test.pmx"));
+            project->addModel(model);
+            model->setActiveEffect(nullptr);
+            model->setOffscreenPassiveRenderTargetEffectEnabled("Main", false);
+            Accessory *accessory = project->createAccessory();
+            accessory->setFileURI(URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/test.x"));
+            project->addAccessory(accessory);
+            accessory->setActiveEffect(nullptr);
+            accessory->setOffscreenPassiveRenderTargetEffectEnabled("Main", false);
+        });
+        LoadBlock(scope, bytes, [](Project *project) {
+            REQUIRE(project->allModels()->size() == 1);
+            REQUIRE(project->allAccessories()->size() == 1);
+            CHECK_FALSE(project->allModels()->front()->isOffscreenPassiveRenderTargetEffectEnabled("Main"));
+            CHECK_FALSE(project->allAccessories()->front()->isOffscreenPassiveRenderTargetEffectEnabled("Main"));
+        });
+    }
     SECTION("models followed by an accessory must not reuse newly allocated handles")
     {
         ByteArray bytes;

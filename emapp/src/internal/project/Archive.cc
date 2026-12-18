@@ -467,6 +467,7 @@ Archive::loadOffscreenEffectAttachment(
                 effect->setFileURI(URI::createFromFilePath(drawable->fileURI().absolutePath(), entryPath));
                 if (effect->upload(effect::kAttachmentTypeOffscreenPassive, m_archiver, *m_progress, error)) {
                     m_project->setOffscreenPassiveRenderTargetEffect(attachment.m_name, drawable, effect);
+                    drawable->setOffscreenPassiveRenderTargetEffectEnabled(attachment.m_name, attachment.m_enabled);
                     continuable = !error.hasReason();
                 }
             }

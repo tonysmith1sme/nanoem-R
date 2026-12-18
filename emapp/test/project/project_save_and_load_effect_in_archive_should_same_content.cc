@@ -46,6 +46,7 @@ TEST_CASE("project_save_and_load_effect_in_archive_should_same_content", "[emapp
             model->rename("main", NANOEM_LANGUAGE_TYPE_FIRST_ENUM);
             first->createSourceEffect(model, "effects/main.fx");
             project->addModel(model);
+            model->setOffscreenPassiveRenderTargetEffectEnabled("Main", false);
         }
         {
             Model *model = first->createModel("effects/offscreen.pmx");
@@ -86,6 +87,8 @@ TEST_CASE("project_save_and_load_effect_in_archive_should_same_content", "[emapp
             {
                 CHECK(allModels[0]->fileURI().fragment() == String("Model/main/main.pmx"));
                 CHECK(allModels[0]->activeEffect());
+                CHECK_FALSE(allModels[0]->isOffscreenPassiveRenderTargetEffectEnabled("Main"));
+                CHECK(allModels[1]->isOffscreenPassiveRenderTargetEffectEnabled("Main"));
             }
             {
                 CHECK(allModels[1]->fileURI().fragment() == String("Model/offscreen/offscreen.pmx"));

@@ -1288,6 +1288,12 @@ Native::Context::loadOffscreenRenderTargetEffectAttachment(
         effect.m_name = ownerName;
         effect.m_target = target;
         effect.m_filePath = attachment->path;
+        effect.m_enabled = !attachment->has_enabled || attachment->enabled;
+        if (effect.m_filePath.empty() && !attachment->file_uri) {
+            // Built-in passes and automatically loaded owners need only the visibility bit.
+            target->setOffscreenPassiveRenderTargetEffectEnabled(ownerName, effect.m_enabled);
+            return;
+        }
         for (nanoem_rsize_t i = 0, numIncludePaths = attachment->n_include_paths; i < numIncludePaths; i++) {
             effect.m_includePaths.push_back(attachment->include_paths[i]);
         }
@@ -1295,8 +1301,7 @@ Native::Context::loadOffscreenRenderTargetEffectAttachment(
         if (uri && (uri->absolute_path || uri->relative_path)) {
             const URI fileURI(toURI(uri, m_project->fileURI(), isAbsolutePath));
             if (loadOffscreenRenderTargetEffectAttachmentFromFile(fileURI, ownerName, target, error)) {
-                target->setOffscreenPassiveRenderTargetEffectEnabled(
-                    ownerName, attachment->has_enabled ? attachment->enabled : true);
+                target->setOffscreenPassiveRenderTargetEffectEnabled(ownerName, effect.m_enabled);
             }
             if (!fileURI.isEmpty() && isAbsolutePath) {
                 m_project->setFilePathMode(Project::kFilePathModeAbsolute);
@@ -1936,11 +1941,15 @@ Native::Context::saveOffscreenRenderTargetEffect(
         e->owner_handle = ownerEffect->handle();
     }
     const Project::DrawableList *drawables = m_project->drawableOrderList();
+    const auto needsAttachment = [this, &ownerName](const IDrawable *drawable) {
+        const IEffect *binding = drawable->findOffscreenPassiveRenderTargetEffect(ownerName);
+        const Effect *effect = m_project->upcastEffect(binding);
+        return (effect && effect->scriptOrder() == IEffect::kScriptOrderTypeStandard) ||
+            (binding && !drawable->isOffscreenPassiveRenderTargetEffectEnabled(ownerName));
+    };
     nanoem_rsize_t actualItems = 0, index = 0;
-    for (Project::DrawableList::const_iterator it = drawables->begin(), end = drawables->end(); it != end; ++it) {
-        const IDrawable *drawable = *it;
-        const Effect *effect = m_project->upcastEffect(drawable->findOffscreenPassiveRenderTargetEffect(ownerName));
-        if (effect && effect->scriptOrder() == IEffect::kScriptOrderTypeStandard) {
+    for (const IDrawable *drawable : *drawables) {
+        if (needsAttachment(drawable)) {
             actualItems++;
         }
     }
@@ -1950,13 +1959,17 @@ Native::Context::saveOffscreenRenderTargetEffect(
         for (Project::DrawableList::const_iterator it = drawables->begin(), end = drawables->end(); it != end; ++it) {
             const IDrawable *drawable = *it;
             const Effect *effect = m_project->upcastEffect(drawable->findOffscreenPassiveRenderTargetEffect(ownerName));
-            if (effect && effect->scriptOrder() == IEffect::kScriptOrderTypeStandard) {
+            if (needsAttachment(drawable)) {
                 Nanoem__Project__OffscreenRenderTargetEffect__Attachment *attachment = e->attachments[index++] =
                     nanoem_new(Nanoem__Project__OffscreenRenderTargetEffect__Attachment);
                 nanoem__project__offscreen_render_target_effect__attachment__init(attachment);
                 attachment->handle = drawable->handle();
                 attachment->enabled = drawable->isOffscreenPassiveRenderTargetEffectEnabled(ownerName);
                 attachment->has_enabled = 1;
+                if (!effect || effect->scriptOrder() != IEffect::kScriptOrderTypeStandard) {
+                    copyString(attachment->path, String());
+                    continue;
+                }
                 const String filename(effect->filename());
                 copyString(attachment->path, filename);
                 const URI fileURI(effect->fileURI());

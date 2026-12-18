@@ -23,6 +23,7 @@ public:
         String m_name;
         String m_filePath;
         StringList m_includePaths;
+        bool m_enabled;
     };
     enum FileType {
         kFileTypeFirstEnum,
