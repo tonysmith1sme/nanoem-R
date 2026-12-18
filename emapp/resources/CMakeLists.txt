@@ -23,6 +23,10 @@ function(nanoem_emapp_build_emarb suffix)
                                     ${PROJECT_SOURCE_DIR}/emapp/resources/font.cc
                                     ${PROJECT_SOURCE_DIR}/emapp/resources/translation.cc
                                    ${PROJECT_SOURCE_DIR}/emapp/resources/credits.cc)
+  # MSVC's localized /showIncludes output may not be recognized by Ninja.
+  # Rebuild the embedded strings whenever the generated translation header changes.
+  set_source_files_properties(${PROJECT_SOURCE_DIR}/emapp/resources/translation.cc PROPERTIES
+    OBJECT_DEPENDS "${PROJECT_BINARY_DIR}/emapp/resources/include/emapp/private/resources/pb_translations.h")
   nanoem_cmake_enable_lto(emarb)
   set_property(TARGET ${_emarb_name} PROPERTY FOLDER nanoem)
   if(MSVC)
