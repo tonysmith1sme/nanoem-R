@@ -10,14 +10,13 @@
 #include "emapp/Effect.h"
 #include "emapp/Error.h"
 #include "emapp/IEventPublisher.h"
+#include "emapp/ListUtils.h"
 #include "emapp/Model.h"
 #include "emapp/Progress.h"
 #include "emapp/internal/ModelEffectSetting.h"
 #include "emapp/private/CommonInclude.h"
 
-extern "C" {
-#include "wildcardcmp.h"
-}
+#include "bx/handlealloc.h"
 
 namespace nanoem {
 namespace internal {
@@ -38,20 +37,6 @@ static const char *const kPredefinedOffscreenRenderTargetNames[] = {
     "PSSM3",
     "PSSM4",
 };
-static const char *const kPredefinedOffscreenRenderTargetDescriptions[] = {
-    "Material Map",
-    "Fog Map",
-    "Light Map",
-    "Environment Light Map",
-    "Outline Map",
-    "Screen Space Ambient Occlusion Map",
-    "Parallel-Split Shadow Map 1",
-    "Parallel-Split Shadow Map 2",
-    "Parallel-Split Shadow Map 3",
-    "Parallel-Split Shadow Map 4",
-};
-static const int kNumPredefinedOffscreenRenderTargets =
-    sizeof(kPredefinedOffscreenRenderTargetNames) / sizeof(kPredefinedOffscreenRenderTargetNames[0]);
 
 void
 EffectParameterDialog::handleLoadingModelEffectSetting(
@@ -88,8 +73,9 @@ EffectParameterDialog::handleSaveingModelEffectSetting(
 EffectParameterDialog::EffectParameterDialog(BaseApplicationService *applicationPtr, ImGuiWindow *parent)
     : BaseNonModalDialogWindow(applicationPtr)
     , m_parent(parent)
-    , m_activeOffscreenRenderTargetIndex(0)
-    , m_activeModelTargetIndex(-1)
+    , m_activeOffscreenRenderTargetName(Effect::kOffscreenOwnerNameMain)
+    , m_activeModelHandle(bx::kInvalidHandle)
+    , m_parameterEffect(nullptr)
     , m_activeParameterIndex(0)
 {
 }
@@ -148,182 +134,97 @@ EffectParameterDialog::draw(Project *project)
 void
 EffectParameterDialog::layoutAllOffscreenRenderTargets(Project *project)
 {
-    const Project::DrawableList *drawables = project->drawableOrderList();
-    typedef tinystl::pair<effect::OffscreenRenderTargetOption, const Effect *> OffscreenRenderTargetPair;
-    typedef tinystl::vector<OffscreenRenderTargetPair, TinySTLAllocator> OffscreenRenderTargetPairList;
-    OffscreenRenderTargetPairList allOptions;
+    // Attachments are keyed by target name. List each live target once, in the familiar order.
+    const String &main = Effect::kOffscreenOwnerNameMain;
+    effect::OffscreenRenderTargetOptionList options;
+    tinystl::unordered_map<String, nanoem_rsize_t, TinySTLAllocator> indices;
     nanoem_f32_t maxTextWidth = 0;
-    for (int i = 0; i < kNumPredefinedOffscreenRenderTargets; i++) {
-        maxTextWidth = glm::max(
-            maxTextWidth, ImGui::CalcTextSize(kPredefinedOffscreenRenderTargetNames[i]).x);
-    }
-    maxTextWidth = glm::max(maxTextWidth, ImGui::CalcTextSize(Effect::kOffscreenOwnerNameMain.c_str()).x);
-    for (Project::DrawableList::const_iterator it = drawables->begin(), end = drawables->end(); it != end; ++it) {
-        const IDrawable *drawable = *it;
+    for (const IDrawable *drawable : *project->drawableOrderList()) {
+        maxTextWidth = glm::max(maxTextWidth, ImGui::CalcTextSize(drawable->nameConstString()).x);
         if (const Effect *effect = project->resolveEffect(drawable)) {
-            effect::OffscreenRenderTargetOptionList options;
-            effect->getAllOffscreenRenderTargetOptions(options);
-            for (effect::OffscreenRenderTargetOptionList::const_iterator it2 = options.begin(), end2 = options.end();
-                 it2 != end2; ++it2) {
-                const effect::OffscreenRenderTargetOption &option = *it2;
-                maxTextWidth = glm::max(maxTextWidth, ImGui::CalcTextSize(option.m_name.c_str()).x);
-                if (drawable->isVisible()) {
-                    allOptions.push_back(tinystl::make_pair(option, effect));
+            effect::OffscreenRenderTargetOptionList targets;
+            effect->getAllOffscreenRenderTargetOptions(targets);
+            for (const auto &target : targets) {
+                if (!target.m_name.empty() && !(target.m_name == main) &&
+                    indices.insert(tinystl::make_pair(target.m_name, options.size())).second) {
+                    options.push_back(target);
                 }
             }
         }
-        else {
-            maxTextWidth = glm::max(maxTextWidth, ImGui::CalcTextSize(drawable->nameConstString()).x);
+    }
+    StringList names;
+    names.push_back(main);
+    for (const char *name : kPredefinedOffscreenRenderTargetNames) {
+        if (indices.find(name) != indices.end()) {
+            names.push_back(name);
         }
     }
-    const int numFixedTargets = 1 + kNumPredefinedOffscreenRenderTargets;
-    const int totalItems = numFixedTargets + Inline::saturateInt32(allOptions.size());
-    ImGui::BeginChild("left-pane", ImVec2(ImGuiWindow::kLeftPaneWidth * project->windowDevicePixelRatio(), 0), true);
-    ImGuiListClipper clipper;
+    for (const auto &option : options) {
+        if (!ListUtils::contains(option.m_name, names)) {
+            names.push_back(option.m_name);
+        }
+    }
+    int activeIndex = 0;
+    for (int i = 0, count = Inline::saturateInt32(names.size()); i < count; ++i) {
+        if (names[i] == m_activeOffscreenRenderTargetName) {
+            activeIndex = i;
+        }
+    }
+    ImGui::BeginChild("offscreen-list", ImVec2(ImGuiWindow::kLeftPaneWidth * project->windowDevicePixelRatio(), 0), true);
     bool up, down;
     detectUpDown(up, down);
-    selectIndex(up, down, totalItems, m_activeOffscreenRenderTargetIndex);
-    clipper.Begin(totalItems);
-    while (clipper.Step()) {
-        for (int i = clipper.DisplayStart, end = clipper.DisplayEnd; i < end; i++) {
-            const char *name = nullptr;
-            if (i == 0) {
-                name = Effect::kOffscreenOwnerNameMain.c_str();
-            }
-            else if (i <= kNumPredefinedOffscreenRenderTargets) {
-                name = kPredefinedOffscreenRenderTargetNames[i - 1];
-            }
-            else {
-                name = allOptions[i - numFixedTargets].first.m_name.c_str();
-            }
-            const bool selected = m_activeOffscreenRenderTargetIndex == i;
-            if (ImGui::Selectable(name, selected) || ((up || down) && selected)) {
-                m_activeOffscreenRenderTargetIndex = i;
-            }
+    selectIndex(up, down, names.size(), activeIndex);
+    for (int i = 0, count = Inline::saturateInt32(names.size()); i < count; ++i) {
+        const bool selected = activeIndex == i;
+        if (ImGui::Selectable(names[i].c_str(), selected) || ((up || down) && selected)) {
+            activeIndex = i;
+            ImGui::SetScrollHereY();
         }
     }
     ImGui::EndChild();
+    const String &name = names[activeIndex];
+    if (!(m_activeOffscreenRenderTargetName == name)) {
+        m_activeOffscreenRenderTargetName = name;
+        project->clearAllDrawablesToAttachOffscreenRenderTargetEffect(String());
+    }
     ImGui::SameLine();
-    ImGui::BeginChild("right-pane", ImGui::GetContentRegionAvail());
+    ImGui::BeginChild("offscreen-bindings", ImGui::GetContentRegionAvail());
+    ImGui::PushID(name.c_str());
     ImGui::PushItemWidth(-1);
-    if (m_activeOffscreenRenderTargetIndex == 0) {
-        layoutOffscreenMainRenderTargetAttachments(project, maxTextWidth);
-    }
-    else if (m_activeOffscreenRenderTargetIndex <= kNumPredefinedOffscreenRenderTargets) {
-        const int predefinedIndex = m_activeOffscreenRenderTargetIndex - 1;
-        layoutPredefinedOffscreenRenderTargetAttachments(project,
-            String(kPredefinedOffscreenRenderTargetNames[predefinedIndex]),
-            String(kPredefinedOffscreenRenderTargetDescriptions[predefinedIndex]), maxTextWidth);
-    }
-    else if (m_activeOffscreenRenderTargetIndex - numFixedTargets < Inline::saturateInt32(allOptions.size())) {
-        const OffscreenRenderTargetPair &item = allOptions[m_activeOffscreenRenderTargetIndex - numFixedTargets];
-        layoutAllOffscreenRenderTargetAttachments(project, item.second, item.first, maxTextWidth);
-    }
-    ImGui::PopItemWidth();
-    ImGui::EndChild();
-}
-
-void
-EffectParameterDialog::layoutOffscreenMainRenderTargetAttachments(Project *project, nanoem_f32_t maxTextWidth)
-{
-    const char descPtr[] = "Main Render Target";
-    MutableString desc(descPtr, descPtr + sizeof(descPtr));
-    desc.push_back(0);
-    ImGui::InputTextMultiline("##desc", desc.data(), desc.size(), ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 3),
-        ImGuiInputTextFlags_ReadOnly);
-    layoutDefaultOffscreenRenderTargetAttachment(project, Effect::kOffscreenOwnerNameMain);
-    const Project::DrawableList *drawables = project->drawableOrderList();
-    for (Project::DrawableList::const_iterator it = drawables->begin(), end = drawables->end(); it != end; ++it) {
-        IDrawable *drawable = *it;
-        char buffer[Inline::kLongNameStackBufferSize];
-        const String &name = Effect::kOffscreenOwnerNameMain;
-        StringUtils::format(buffer, sizeof(buffer), "##%s/%p/enabled", name.c_str(), drawable);
-        const IEffect *effect = drawable->findOffscreenPassiveRenderTargetEffect(name);
-        bool enabled = drawable->isOffscreenPassiveRenderTargetEffectEnabled(name);
-        if (ImGuiWindow::handleCheckBox(buffer, &enabled, effect != nullptr)) {
-            drawable->setOffscreenPassiveRenderTargetEffectEnabled(name, enabled);
-            project->forceResetAllPasses();
-        }
-        layoutOffscreenRenderTargetAttachment(project, drawable, name, maxTextWidth);
-    }
-}
-
-void
-EffectParameterDialog::layoutPredefinedOffscreenRenderTargetAttachments(
-    Project *project, const String &name, const String &description, nanoem_f32_t maxTextWidth)
-{
+    const auto it = indices.find(name);
+    const auto *option = it != indices.end() ? &options[it->second] : nullptr;
+    const String description = !option ? String("Main Render Target")
+        : option->m_description.empty() ? name : option->m_description;
     MutableString desc(description.c_str(), description.c_str() + description.size());
     desc.push_back(0);
     ImGui::InputTextMultiline("##desc", desc.data(), desc.size(), ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 3),
         ImGuiInputTextFlags_ReadOnly);
-    layoutDefaultOffscreenRenderTargetAttachment(project, name);
-    const Project::DrawableList *drawables = project->drawableOrderList();
-    for (Project::DrawableList::const_iterator it = drawables->begin(), end = drawables->end(); it != end; ++it) {
-        IDrawable *drawable = *it;
-        char buffer[Inline::kLongNameStackBufferSize];
-        StringUtils::format(buffer, sizeof(buffer), "##%s/%p/enabled", name.c_str(), drawable);
-        const Effect *effect = project->upcastEffect(drawable->findOffscreenPassiveRenderTargetEffect(name.c_str()));
+    maxTextWidth = glm::min(maxTextWidth, ImGui::GetContentRegionAvail().x * 0.35f);
+    for (IDrawable *drawable : *project->drawableOrderList()) {
+        ImGui::PushID(drawable);
         bool enabled = drawable->isOffscreenPassiveRenderTargetEffectEnabled(name);
-        if (ImGuiWindow::handleCheckBox(buffer, &enabled, effect != nullptr)) {
+        const bool bound = drawable->findOffscreenPassiveRenderTargetEffect(name) != nullptr;
+        if (ImGuiWindow::handleCheckBox("##enabled", &enabled, bound)) {
             drawable->setOffscreenPassiveRenderTargetEffectEnabled(name, enabled);
             project->forceResetAllPasses();
         }
         layoutOffscreenRenderTargetAttachment(project, drawable, name, maxTextWidth);
+        ImGui::PopID();
     }
-}
-
-void
-EffectParameterDialog::layoutAllOffscreenRenderTargetAttachments(Project *project, const Effect * /* ownerEffect */,
-    const effect::OffscreenRenderTargetOption &option, nanoem_f32_t maxTextWidth)
-{
-    const String &d = option.m_description;
-    MutableString desc(d.c_str(), d.c_str() + d.size());
-    desc.push_back(0);
-    ImGui::InputTextMultiline("##desc", desc.data(), desc.size(), ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 3),
-        ImGuiInputTextFlags_ReadOnly);
-    layoutDefaultOffscreenRenderTargetAttachment(project, option.m_name);
-    const Project::DrawableList *drawables = project->drawableOrderList();
-    for (Project::DrawableList::const_iterator it = drawables->begin(), end = drawables->end(); it != end; ++it) {
-        IDrawable *drawable = *it;
-        char buffer[Inline::kLongNameStackBufferSize];
-        const String &name = option.m_name;
-        StringUtils::format(buffer, sizeof(buffer), "##%s/%p/visible", name.c_str(), drawable);
-        const Effect *effect = project->upcastEffect(drawable->findOffscreenPassiveRenderTargetEffect(name.c_str()));
-        bool enabled = drawable->isOffscreenPassiveRenderTargetEffectEnabled(name);
-        if (ImGuiWindow::handleCheckBox(buffer, &enabled, effect != nullptr)) {
-            drawable->setOffscreenPassiveRenderTargetEffectEnabled(name, enabled);
-            project->forceResetAllPasses();
+    if (option && sg::is_valid(option->m_colorImage)) {
+        addSeparator();
+        const ImTextureID textureID = reinterpret_cast<ImTextureID>(option->m_colorImage.id);
+        if (ImGui::TreeNode(textureID, "%s", tr("nanoem.gui.window.project.effect.offscreen.display-texture"))) {
+            ImVec2 uv0, uv1;
+            ImGuiWindow::getImageCoordinate(uv0, uv1);
+            ImGui::Image(textureID, calcExpandedImageSize(option->m_colorImageDescription, 1.0f), uv0, uv1,
+                ImVec4(1, 1, 1, 1), ImGui::ColorConvertU32ToFloat4(ImGuiWindow::kColorBorder));
+            ImGui::TreePop();
         }
-        layoutOffscreenRenderTargetAttachment(project, drawable, name, maxTextWidth);
     }
-    addSeparator();
-    const ImTextureID textureID = reinterpret_cast<ImTextureID>(option.m_colorImage.id);
-    if (ImGui::TreeNode(textureID, "%s", tr("nanoem.gui.window.project.effect.offscreen.display-texture"))) {
-        ImVec2 uv0, uv1;
-        ImGuiWindow::getImageCoordinate(uv0, uv1);
-        ImGui::Image(textureID, calcExpandedImageSize(option.m_colorImageDescription, 1.0f), uv0, uv1,
-            ImVec4(1, 1, 1, 1), ImGui::ColorConvertU32ToFloat4(ImGuiWindow::kColorBorder));
-        ImGui::TreePop();
-    }
-}
-
-void
-EffectParameterDialog::layoutDefaultOffscreenRenderTargetAttachment(Project *project, const String &offscreenOwnerName)
-{
-#if 0
-    bool dummy = false;
-    ImGuiWindow::handleCheckBox("##dummy", &dummy, false);
-    ImGui::SameLine();
-    ImGui::Text(tr("nanoem.gui.window.project.effect.offscreen.default"));
-    ImGui::SameLine();
-    if (m_parent->handleTranslatedButton("nanoem.gui.window.project.effect.offscreen.none", -1, true)) {
-        project->setOffscreenRenderTargetDrawable(
-                    tinystl::make_pair(offscreenOwnerName, static_cast<IDrawable *>(nullptr)));
-        queryFileDialog(IFileManager::kDialogTypeOpenEffectFile, project);
-    }
-#else
-    BX_UNUSED_2(project, offscreenOwnerName);
-#endif
+    ImGui::PopItemWidth();
+    ImGui::PopID();
+    ImGui::EndChild();
 }
 
 void
@@ -364,6 +265,13 @@ EffectParameterDialog::layoutOffscreenRenderTargetAttachment(
     const nanoem_f32_t clearIconWidth = ImGui::CalcTextSize(reinterpret_cast<const char *>(kClearIcon)).x * 1.5f,
                        openButtonWidth = ImGui::GetContentRegionAvail().x -
         (style.ItemSpacing.x + style.FramePadding.x * 2 + clearIconWidth * devicePixelRatio);
+    auto chooseEffect = [&]() {
+        if (!wasSelected && !ImGui::GetIO().KeyShift) {
+            project->clearAllDrawablesToAttachOffscreenRenderTargetEffect(offscreenOwnerName);
+        }
+        project->addDrawableToAttachOffscreenRenderTargetEffect(offscreenOwnerName, drawable);
+        queryFileDialog(IFileManager::kDialogTypeOpenEffectFile, project);
+    };
     if (effect) {
         const URI &fileURI = effect->fileURI();
         const String &filename =
@@ -371,8 +279,7 @@ EffectParameterDialog::layoutOffscreenRenderTargetAttachment(
         StringUtils::format(buffer, sizeof(buffer), "%s##%s/%p/%s/attach", filename.c_str(), offscreenOwnerName.c_str(),
             drawable, fileURI.absolutePathConstString());
         if (ImGuiWindow::handleButton(buffer, openButtonWidth, selectable)) {
-            project->addDrawableToAttachOffscreenRenderTargetEffect(offscreenOwnerName, drawable);
-            queryFileDialog(IFileManager::kDialogTypeOpenEffectFile, project);
+            chooseEffect();
         }
         else if (ImGui::GetIO().KeyShift && ImGui::IsItemHovered()) {
             m_parent->drawTextTooltip(fileURI.absolutePathConstString());
@@ -390,9 +297,7 @@ EffectParameterDialog::layoutOffscreenRenderTargetAttachment(
         StringUtils::format(buffer, sizeof(buffer), "%s##%s/%p/%s/attach", noneText, offscreenOwnerName.c_str(),
             drawable, offscreenOwnerName.c_str());
         if (ImGuiWindow::handleButton(buffer, openButtonWidth, true)) {
-            project->clearAllDrawablesToAttachOffscreenRenderTargetEffect(offscreenOwnerName);
-            project->addDrawableToAttachOffscreenRenderTargetEffect(offscreenOwnerName, drawable);
-            queryFileDialog(IFileManager::kDialogTypeOpenEffectFile, project);
+            chooseEffect();
         }
         ImGui::SameLine();
         StringUtils::format(buffer, sizeof(buffer), "%s##%s/%p/%s/clear", kClearIcon, offscreenOwnerName.c_str(),
@@ -414,22 +319,32 @@ EffectParameterDialog::layoutAllModelMaterialEffectAttachments(Project *project)
     ImGuiListClipper clipper;
     bool up, down;
     detectUpDown(up, down);
-    selectIndex(up, down, models->size(), m_activeModelTargetIndex);
+    int activeModelIndex = -1;
+    for (int i = 0; i < Inline::saturateInt32(numModels); ++i) {
+        if (models->data()[i]->handle() == m_activeModelHandle) {
+            activeModelIndex = i;
+            break;
+        }
+    }
+    selectIndex(up, down, numModels, activeModelIndex);
     clipper.Begin(Inline::saturateInt32(numModels));
     while (clipper.Step()) {
         for (int i = clipper.DisplayStart, end = clipper.DisplayEnd; i < end; i++) {
-            const bool selected = m_activeModelTargetIndex == i;
+            ImGui::PushID(i);
+            const bool selected = activeModelIndex == i;
             if (ImGui::Selectable(models->data()[i]->nameConstString(), selected) || ((up || down) && selected)) {
                 ImGui::SetScrollHereY();
-                m_activeModelTargetIndex = i;
+                activeModelIndex = i;
             }
+            ImGui::PopID();
         }
     }
     ImGui::EndChild();
-    bool isModelSelected = m_activeModelTargetIndex >= 0 && m_activeModelTargetIndex < Inline::saturateInt32(numModels);
+    const bool isModelSelected = activeModelIndex >= 0 && activeModelIndex < Inline::saturateInt32(numModels);
+    m_activeModelHandle = isModelSelected ? models->data()[activeModelIndex]->handle() : bx::kInvalidHandle;
     if (ImGuiWindow::handleButton(tr("nanoem.gui.window.project.effect.emd.load"),
             ImGui::GetContentRegionAvail().x * 0.5f, isModelSelected)) {
-        Model *model = models->data()[m_activeModelTargetIndex];
+        Model *model = models->data()[activeModelIndex];
         const IFileManager::QueryFileDialogCallbacks callbacks = { model, handleLoadingModelEffectSetting, nullptr,
             nullptr };
         project->fileManager()->setTransientQueryFileDialogCallback(callbacks);
@@ -441,7 +356,7 @@ EffectParameterDialog::layoutAllModelMaterialEffectAttachments(Project *project)
     ImGui::SameLine();
     if (ImGuiWindow::handleButton(
             tr("nanoem.gui.window.project.effect.emd.save"), ImGui::GetContentRegionAvail().x, isModelSelected)) {
-        Model *model = models->data()[m_activeModelTargetIndex];
+        Model *model = models->data()[activeModelIndex];
         const IFileManager::QueryFileDialogCallbacks callbacks = { model, handleSaveingModelEffectSetting, nullptr,
             nullptr };
         project->fileManager()->setTransientQueryFileDialogCallback(callbacks);
@@ -457,7 +372,7 @@ EffectParameterDialog::layoutAllModelMaterialEffectAttachments(Project *project)
     if (isModelSelected) {
         static const nanoem_u8_t kClearIcon[] = { 0xEF, 0x84, 0xAD, 0x0 };
         const ImGuiStyle &style = ImGui::GetStyle();
-        Model *model = models->data()[m_activeModelTargetIndex];
+        Model *model = models->data()[activeModelIndex];
         nanoem_rsize_t numMaterials;
         nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(model->data(), &numMaterials);
         nanoem_f32_t maxTextWidth = 0;
@@ -472,6 +387,7 @@ EffectParameterDialog::layoutAllModelMaterialEffectAttachments(Project *project)
             const nanoem_model_material_t *materialPtr = materials[i];
             const nanoem_rsize_t materialIndex = static_cast<nanoem_rsize_t>(i);
             model::Material *material = model::Material::cast(materialPtr);
+            ImGui::PushID(Inline::saturateInt32(i));
             const char *materialName = material->nameConstString();
             const bool wasSelected = project->containsIndexOfMaterialToAttachEffect(modelHandle, materialIndex);
             if (wasSelected) {
@@ -503,7 +419,9 @@ EffectParameterDialog::layoutAllModelMaterialEffectAttachments(Project *project)
                                openButtonWidth = ImGui::GetContentRegionAvail().x -
                 (style.ItemSpacing.x + style.FramePadding.x * 2 + clearIconWidth * project->windowDevicePixelRatio());
             if (ImGuiWindow::handleButton(buffer, openButtonWidth, true)) {
-                project->clearAllIndicesOfMaterialToAttachEffect(modelHandle);
+                if (!wasSelected && !ImGui::GetIO().KeyShift) {
+                    project->clearAllIndicesOfMaterialToAttachEffect(modelHandle);
+                }
                 project->addIndexOfMaterialToAttachEffect(modelHandle, materialIndex);
                 queryFileDialog(IFileManager::kDialogTypeOpenEffectFile, project);
             }
@@ -517,6 +435,7 @@ EffectParameterDialog::layoutAllModelMaterialEffectAttachments(Project *project)
                 project->attachModelMaterialEffect(material, nullptr);
                 project->forceResetAllPasses();
             }
+            ImGui::PopID();
         }
     }
     ImGui::PopItemWidth();
@@ -526,6 +445,10 @@ EffectParameterDialog::layoutAllModelMaterialEffectAttachments(Project *project)
 void
 EffectParameterDialog::layoutAllParameters(Project *project, Effect *effect, bool &needsReload)
 {
+    if (m_parameterEffect != effect) {
+        m_parameterEffect = effect;
+        m_activeParameterIndex = 0;
+    }
     static const String kDefault("Default");
     StringPtrList names;
     names.push_back(&kDefault);
@@ -572,11 +495,13 @@ EffectParameterDialog::layoutAllParameters(Project *project, Effect *effect, boo
     clipper.Begin(Inline::saturateInt32(names.size()));
     while (clipper.Step()) {
         for (int i = clipper.DisplayStart, end = clipper.DisplayEnd; i < end; i++) {
+            ImGui::PushID(i);
             const bool selected = m_activeParameterIndex == i;
             if (ImGui::Selectable(names[i]->c_str(), selected) || ((up || down) && selected)) {
                 ImGui::SetScrollHereY();
                 m_activeParameterIndex = i;
             }
+            ImGui::PopID();
         }
     }
     ImGui::EndChild();

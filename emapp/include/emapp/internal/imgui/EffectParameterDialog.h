@@ -42,16 +42,9 @@ struct EffectParameterDialog : BaseNonModalDialogWindow {
 
     bool draw(Project *project);
     void layoutAllOffscreenRenderTargets(Project *project);
-    void layoutOffscreenMainRenderTargetAttachments(Project *project, nanoem_f32_t maxTextWidth);
-    void layoutPredefinedOffscreenRenderTargetAttachments(
-        Project *project, const String &name, const String &description, nanoem_f32_t maxTextWidth);
-    void layoutAllOffscreenRenderTargetAttachments(Project *project, const Effect *ownerEffect,
-        const effect::OffscreenRenderTargetOption &option, nanoem_f32_t maxTextWidth);
-    void layoutDefaultOffscreenRenderTargetAttachment(Project *project, const String &offscreenOwnerName);
     void layoutOffscreenRenderTargetAttachment(
         Project *project, IDrawable *drawable, const String &offscreenOwnerName, nanoem_f32_t maxTextWidth);
     void layoutAllModelMaterialEffectAttachments(Project *project);
-    void layoutModelMaterialAttachment(Model *model, Project *project);
     void layoutAllParameters(Project *project, Effect *effect, bool &needsReload);
     void layoutRenderTargetImage(sg_image handle, const Vector2UI16 &size, const String &name, const String &desc);
     void layoutParameterEditor(const effect::UIWidgetParameter *it);
@@ -59,8 +52,9 @@ struct EffectParameterDialog : BaseNonModalDialogWindow {
     void queryFileDialog(IFileManager::DialogType type, Project *project);
 
     ImGuiWindow *m_parent;
-    int m_activeOffscreenRenderTargetIndex;
-    int m_activeModelTargetIndex;
+    String m_activeOffscreenRenderTargetName;
+    nanoem_u16_t m_activeModelHandle;
+    const Effect *m_parameterEffect;
     int m_activeParameterIndex;
 };
 
