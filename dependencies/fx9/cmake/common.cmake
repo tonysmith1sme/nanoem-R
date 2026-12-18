@@ -141,11 +141,11 @@ target_link_libraries(fx9 fx9_protobuf
                           optimized ${GLSLANG_GENERIC_CODE_GEN_LIBRARY_RELEASE}
                           optimized ${GLSLANG_OGLCOMPILER_LIBRARY_RELEASE}
                           optimized ${GLSLANG_OSDEPENDENT_LIBRARY_RELEASE}
-                          optimized ${SPIRV_CROSS_CORE_LIBRARY_RELEASE}
                           optimized ${SPIRV_CROSS_CPP_LIBRARY_RELEASE}
-                          optimized ${SPIRV_CROSS_GLSL_LIBRARY_RELEASE}
                           optimized ${SPIRV_CROSS_HLSL_LIBRARY_RELEASE}
                           optimized ${SPIRV_CROSS_MSL_LIBRARY_RELEASE}
+                          optimized ${SPIRV_CROSS_GLSL_LIBRARY_RELEASE}
+                          optimized ${SPIRV_CROSS_CORE_LIBRARY_RELEASE}
                           debug ${GLSLANG_GLSLANG_LIBRARY_DEBUG}
                           debug ${GLSLANG_SPIRV_LIBRARY_DEBUG}
                           debug ${GLSLANG_SPV_REMAPPER_LIBRARY_DEBUG}
@@ -153,11 +153,11 @@ target_link_libraries(fx9 fx9_protobuf
                           debug ${GLSLANG_GENERIC_CODE_GEN_LIBRARY_DEBUG}
                           debug ${GLSLANG_OGLCOMPILER_LIBRARY_DEBUG}
                           debug ${GLSLANG_OSDEPENDENT_LIBRARY_DEBUG}
-                          debug ${SPIRV_CROSS_CORE_LIBRARY_DEBUG}
                           debug ${SPIRV_CROSS_CPP_LIBRARY_DEBUG}
-                          debug ${SPIRV_CROSS_GLSL_LIBRARY_DEBUG}
                           debug ${SPIRV_CROSS_HLSL_LIBRARY_DEBUG}
-                          debug ${SPIRV_CROSS_MSL_LIBRARY_DEBUG})
+                          debug ${SPIRV_CROSS_MSL_LIBRARY_DEBUG}
+                          debug ${SPIRV_CROSS_GLSL_LIBRARY_DEBUG}
+                          debug ${SPIRV_CROSS_CORE_LIBRARY_DEBUG})
 if(NOT WIN32)
   find_package(Iconv QUIET)
   if(Iconv_FOUND)
@@ -178,7 +178,9 @@ set_property(TARGET fx9 APPEND PROPERTY COMPILE_DEFINITIONS
                         "FX9_DUMP=$<BOOL:${DUMP}>"
                         "FX9_INTERMEDIATE=$<BOOL:${INTERMEDIATE}>"
                         $<$<BOOL:${WIN32}>:_CRT_SECURE_NO_WARNINGS=1>)
-set_property(TARGET fx9 APPEND PROPERTY COMPILE_OPTIONS -fno-rtti)
+if(NOT MSVC)
+  set_property(TARGET fx9 APPEND PROPERTY COMPILE_OPTIONS -fno-rtti)
+endif()
 if(WIN32 AND "${CMAKE_CXX_COMPILER_ID}" STREQUAL "Clang")
   set_property(TARGET ${_plugin_name} PROPERTY CXX_STANDARD 14)
 else()
