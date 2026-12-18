@@ -31,6 +31,14 @@ configure_file(${CMAKE_CURRENT_SOURCE_DIR}/version.rc.in ${CMAKE_CURRENT_BINARY_
 set(NANOEM_EXECUTABLE_NAME ${PROJECT_NAME}_win32)
 aux_source_directory(${CMAKE_CURRENT_SOURCE_DIR}/src WIN32_SOURCES)
 add_executable(${NANOEM_EXECUTABLE_NAME} WIN32 ${CMAKE_CURRENT_SOURCE_DIR}/main.cc ${WIN32_SOURCES} ${CMAKE_CURRENT_BINARY_DIR}/version.rc)
+if(MSVC AND CMAKE_GENERATOR STREQUAL "Ninja")
+  # Ninja writes the response file before running PRE_LINK. Without a BOM,
+  # link.exe interprets UTF-8 library paths using the system code page.
+  add_custom_command(TARGET ${NANOEM_EXECUTABLE_NAME} PRE_LINK
+    COMMAND ${CMAKE_COMMAND} "-DRSP=${CMAKE_BINARY_DIR}/CMakeFiles/${NANOEM_EXECUTABLE_NAME}.rsp"
+            -P "${PROJECT_SOURCE_DIR}/cmake/MarkUtf8Response.cmake"
+    VERBATIM)
+endif()
 set_target_properties(${NANOEM_EXECUTABLE_NAME} PROPERTIES OUTPUT_NAME ${PROJECT_NAME})
 set_property(DIRECTORY PROPERTY VS_STARTUP_PROJECT ${NANOEM_EXECUTABLE_NAME})
 target_compile_definitions(${NANOEM_EXECUTABLE_NAME} PRIVATE UNICODE _UNICODE)
