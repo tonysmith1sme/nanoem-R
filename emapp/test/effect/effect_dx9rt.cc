@@ -7,8 +7,43 @@
 #include "../common.h"
 
 #include "emapp/effect/Common.h"
+#include "emapp/effect/Technique.h"
 
 using namespace nanoem;
+
+TEST_CASE("effect_object_pass_inherits_blending_for_explicit_factors", "[emapp][effect][dx9rt]")
+{
+    test::TestScope scope;
+    test::ProjectPtr project = scope.createProject();
+    Accessory *accessory = project->createAccessory();
+    project->m_project->addAccessory(accessory);
+    effect::Technique technique(nullptr, "MainTec", effect::AnnotationMap(), effect::PassList());
+    effect::PipelineDescriptor pd;
+    const auto setState = [&pd](nanoem_u32_t key, nanoem_u32_t value) {
+        pd.m_stateVector.setRenderState(key, value);
+        effect::RenderState::convertPipeline(key, value, pd);
+    };
+    setState(dx9rt::kRenderStateSrcBlend, dx9rt::kBlendSrcAlpha);
+    setState(dx9rt::kRenderStateDestBlend, dx9rt::kBlendOne);
+    SECTION("additive particles")
+    {
+        technique.overrideObjectPipelineDescription(accessory, pd);
+        CHECK(pd.m_body.colors[0].blend.enabled);
+        CHECK(pd.m_body.colors[0].blend.src_factor_rgb == SG_BLENDFACTOR_SRC_ALPHA);
+        CHECK(pd.m_body.colors[0].blend.dst_factor_rgb == SG_BLENDFACTOR_ONE);
+    }
+    SECTION("explicit override")
+    {
+        setState(dx9rt::kRenderStateAlphaBlendEnable, 0);
+        technique.overrideObjectPipelineDescription(accessory, pd);
+        CHECK_FALSE(pd.m_body.colors[0].blend.enabled);
+    }
+    SECTION("scene passes retain the default")
+    {
+        technique.overrideScenePipelineDescription(accessory, pd);
+        CHECK_FALSE(pd.m_body.colors[0].blend.enabled);
+    }
+}
 
 TEST_CASE("effect_dx9rt_apply_defaults", "[emapp][effect][dx9rt]")
 {

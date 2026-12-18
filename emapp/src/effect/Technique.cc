@@ -507,6 +507,10 @@ Technique::overrideObjectPipelineDescription(
     if (isDX9RuntimeEffectEnabled()) {
         applyDX9StateVector(pd);
     }
+    // MME object passes can specify the blend equation and inherit alpha blending from the host.
+    if (!pd.m_hasBlendEnabled && pd.m_hasBlendSourceFactorRGB && pd.m_hasBlendDestFactorRGB) {
+        body.colors[0].blend.enabled = true;
+    }
     SG_POP_GROUP();
 }
 
