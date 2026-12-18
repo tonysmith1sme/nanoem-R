@@ -4,7 +4,10 @@ add_library(dx9rt STATIC
   ${CMAKE_CURRENT_SOURCE_DIR}/src/Resolver.cc
   ${CMAKE_CURRENT_SOURCE_DIR}/src/StateVector.cc
   ${CMAKE_CURRENT_SOURCE_DIR}/src/Types.cc)
-set_property(TARGET dx9rt PROPERTY CXX_STANDARD 11)
+target_compile_features(dx9rt PRIVATE cxx_std_17)
+if(WIN32)
+  target_compile_definitions(dx9rt PRIVATE NOMINMAX)
+endif()
 target_include_directories(dx9rt
   PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
   PUBLIC ${PROJECT_SOURCE_DIR}/emapp/include
