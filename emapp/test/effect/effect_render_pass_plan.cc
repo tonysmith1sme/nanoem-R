@@ -33,6 +33,49 @@ TEST_CASE("effect_shared_color_targets_keep_their_sampling_policy_on_resize", "[
     CHECK(alias.colorImageDescription().sample_count == 2);
 }
 
+TEST_CASE("effect_offscreen_mrt_initializes_each_image_once_per_frame", "[emapp][effect]")
+{
+    internal::OffscreenColorWrites writes;
+    sg_pass_desc desc = {};
+    desc.color_attachments[0].image.id = 1;
+    sg_pass_action clear = {}, load = {};
+    clear.colors[0].action = SG_ACTION_CLEAR;
+    clear.colors[0].value.r = 0.5f;
+    writes.recordClear(desc, clear);
+    load.colors[0].action = load.colors[1].action = SG_ACTION_LOAD;
+    load.depth.action = load.stencil.action = SG_ACTION_LOAD;
+    desc.color_attachments[1].image.id = 2;
+    sg_pass_action action = load;
+    writes.prepareDraw(desc, action);
+    CHECK(action.colors[0].action == SG_ACTION_LOAD);
+    CHECK(action.colors[1].action == SG_ACTION_CLEAR);
+    CHECK(action.colors[1].value.r == 0.0f);
+    CHECK(action.colors[1].value.a == 0.0f);
+    CHECK(action.depth.action == SG_ACTION_LOAD);
+    CHECK(action.stencil.action == SG_ACTION_LOAD);
+    action = load;
+    writes.prepareDraw(desc, action);
+    CHECK(action.colors[1].action == SG_ACTION_LOAD);
+    // A second set can bind a fresh RT0 and reuse a previously drawn target in another slot.
+    desc.color_attachments[0].image.id = 3;
+    desc.color_attachments[1].image.id = 1;
+    action = load;
+    writes.prepareDraw(desc, action);
+    CHECK(action.colors[0].action == SG_ACTION_CLEAR);
+    CHECK(action.colors[1].action == SG_ACTION_LOAD);
+    writes.reset();
+    action = load;
+    writes.prepareDraw(desc, action);
+    CHECK(action.colors[0].action == SG_ACTION_CLEAR);
+    CHECK(action.colors[1].action == SG_ACTION_CLEAR);
+    // Leave explicit, single-target accumulation alone.
+    desc.color_attachments[0].image.id = 4;
+    desc.color_attachments[1].image.id = SG_INVALID_ID;
+    action = load;
+    writes.prepareDraw(desc, action);
+    CHECK(action.colors[0].action == SG_ACTION_LOAD);
+}
+
 TEST_CASE("effect_pass_order_only_extends_a_preserving_tail", "[emapp][effect]")
 {
     const sg_pass first = { 1 }, second = { 2 };

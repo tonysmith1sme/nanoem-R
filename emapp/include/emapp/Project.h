@@ -372,6 +372,7 @@ public:
     void flushAllCommandBuffers();
 
     sg_pass beginRenderPass(sg_pass pass);
+    void prepareOffscreenDraw(sg_pass pass, sg_pass_action &action);
     void blitRenderPass(sg::PassBlock::IDrawQueue *drawQueue, sg_pass destRenderPass, sg_pass sourceRenderPass);
     void clearRenderPass(
         sg::PassBlock::IDrawQueue *drawQueue, sg_pass pass, const sg_pass_action &action, const PixelFormat &format);

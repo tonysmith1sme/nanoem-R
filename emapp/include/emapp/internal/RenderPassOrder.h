@@ -11,6 +11,42 @@
 namespace nanoem {
 namespace internal {
 
+// An offscreen owner clears its primary target. Object techniques can attach additional
+// buffers later, including a second MRT set whose first slot is a different texture.
+struct OffscreenColorWrites {
+    void
+    reset()
+    {
+        m_images.clear();
+    }
+
+    void
+    recordClear(const sg_pass_desc &desc, const sg_pass_action &action)
+    {
+        for (int i = 0; i < SG_MAX_COLOR_ATTACHMENTS; ++i) {
+            const nanoem_u32_t id = desc.color_attachments[i].image.id;
+            if (id && action.colors[i].action == SG_ACTION_CLEAR) {
+                m_images.insert(id);
+            }
+        }
+    }
+
+    void
+    prepareDraw(const sg_pass_desc &desc, sg_pass_action &action)
+    {
+        const bool multiple = desc.color_attachments[1].image.id != SG_INVALID_ID;
+        for (int i = 0; i < SG_MAX_COLOR_ATTACHMENTS; ++i) {
+            const nanoem_u32_t id = desc.color_attachments[i].image.id;
+            if (id && m_images.insert(id).second && multiple && action.colors[i].action == SG_ACTION_LOAD) {
+                action.colors[i] = sg_color_attachment_action();
+                action.colors[i].action = SG_ACTION_CLEAR;
+            }
+        }
+    }
+
+    tinystl::unordered_set<nanoem_u32_t, TinySTLAllocator> m_images;
+};
+
 struct RenderPassOrder {
     static bool
     preserves(sg_action action)

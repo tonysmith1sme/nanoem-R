@@ -6127,6 +6127,9 @@ Effect::internalDrawRenderPass(const IDrawable *drawable, effect::Pass *pass, in
         pa.colors[i].action = SG_ACTION_LOAD;
     }
     pa.depth.action = pa.stencil.action = SG_ACTION_LOAD;
+    if (!scene && m_project->isOffscreenRenderPassActive()) {
+        m_project->prepareOffscreenDraw(plan.m_handle, pa);
+    }
     plan.read();
     {
         sg::PassBlock pb(m_project->sharedSerialDrawQueue(), m_project->beginRenderPass(plan.m_handle), pa);

@@ -376,6 +376,7 @@ struct Project::DrawQueue {
 
     static void release(CommandBuffer *items);
     PassCommandBufferList m_commandBuffers;
+    internal::OffscreenColorWrites m_offscreenColorWrites;
 };
 
 void
@@ -2831,6 +2832,7 @@ Project::drawAllOffscreenRenderTargets()
 {
     if (m_drawType == IDrawable::kDrawTypeColor && !m_allOffscreenRenderTargets.empty()) {
         SG_PUSH_GROUPF("Project::drawAllOffscreenRenderTargets(size=%d)", m_allOffscreenRenderTargets.size());
+        m_drawQueue->m_offscreenColorWrites.reset();
         for (OffscreenRenderTargetConditionListMap::const_iterator it = m_allOffscreenRenderTargets.begin(),
                                                                    end = m_allOffscreenRenderTargets.end();
              it != end; ++it) {
@@ -2965,7 +2967,20 @@ Project::clearRenderPass(
     sg::PassBlock::IDrawQueue *drawQueue, sg_pass pass, const sg_pass_action &action, const PixelFormat &format)
 {
     sg_pass handle = sg::is_valid(pass) ? pass : m_viewportPrimaryPass.m_handle;
+    sg_pass_desc desc;
+    if (isOffscreenRenderPassActive() && getRenderPassDescription(handle, desc)) {
+        m_drawQueue->m_offscreenColorWrites.recordClear(desc, action);
+    }
     m_renderPassCleaner->clear(drawQueue, handle, action, format);
+}
+
+void
+Project::prepareOffscreenDraw(sg_pass pass, sg_pass_action &action)
+{
+    sg_pass_desc desc;
+    if (getRenderPassDescription(pass, desc)) {
+        m_drawQueue->m_offscreenColorWrites.prepareDraw(desc, action);
+    }
 }
 
 PixelFormat
