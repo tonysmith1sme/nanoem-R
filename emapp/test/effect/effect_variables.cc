@@ -134,6 +134,38 @@ TEST_CASE("effect_material_map_only_masks_builtin_main_in_scene_capture", "[emap
     CHECK(hasTechnique(Effect::kPassTypeObject));
 }
 
+TEST_CASE("effect_first_external_pass_captures_the_scene", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr o = scope.createProject();
+    Project *project = o->m_project;
+    const sg_pass scene = { 101 }, filter = { 102 };
+    project->setScriptExternalRenderPass(scene, Vector4(0), 1.0f);
+    project->setScriptExternalRenderPass(filter, Vector4(1), 1.0f);
+    CHECK(project->scriptExternalRenderPass().id == scene.id);
+    CHECK(project->currentRenderPass().id == scene.id);
+    project->resetScriptExternalRenderPass();
+    project->setScriptExternalRenderPass(filter, Vector4(1), 1.0f);
+    CHECK(project->currentRenderPass().id == filter.id);
+    project->resetScriptExternalRenderPass();
+}
+
+TEST_CASE("effect_main_visibility_controls_script_order", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr o = scope.createProject();
+    Accessory *accessory = o->createAccessory();
+    o->m_project->addAccessory(accessory);
+    const String &main = Effect::kOffscreenOwnerNameMain;
+    REQUIRE(o->m_project->hasActiveScriptOrderEffect(IEffect::kScriptOrderTypeStandard));
+    accessory->setOffscreenPassiveRenderTargetEffectEnabled(main, false);
+    CHECK_FALSE(o->m_project->hasActiveScriptOrderEffect(IEffect::kScriptOrderTypeStandard));
+    accessory->setOffscreenPassiveRenderTargetEffectEnabled(main, true);
+    CHECK(o->m_project->hasActiveScriptOrderEffect(IEffect::kScriptOrderTypeStandard));
+    accessory->setVisible(false);
+    CHECK_FALSE(o->m_project->hasActiveScriptOrderEffect(IEffect::kScriptOrderTypeStandard));
+}
+
 TEST_CASE("effect_main_visibility_survives_offscreen_swaps", "[emapp][effect]")
 {
     TestScope scope;

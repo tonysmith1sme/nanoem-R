@@ -392,7 +392,7 @@ public:
     /* 1x resolved copies of the viewport images feeding the post process effect chain */
     void getViewportRenderPassResolvedColorImageDescription(sg_pass_desc &pd, sg_image_desc &id) const NANOEM_DECL_NOEXCEPT;
     void getViewportRenderPassResolvedDepthImageDescription(sg_pass_desc &pd, sg_image_desc &id) const NANOEM_DECL_NOEXCEPT;
-    /* true when any drawable registers an effect of the given script order */
+    /* true when a visible drawable participates in this Main pass */
     bool hasActiveScriptOrderEffect(IEffect::ScriptOrderType order) const NANOEM_DECL_NOEXCEPT;
     /* resolve chain inserts an Nx -> 1x boundary so the whole post process effect chain
        runs at 1x like D3D9/MMD does (NANOEM_DISABLE_EFFECT_RESOLVE_CHAIN turns it off) */
@@ -885,7 +885,6 @@ private:
     void drawAllEffectsDependsOnScriptExternal();
     void getAllOffscreenRenderTargetOptions(const Effect *ownerEffect, effect::OffscreenRenderTargetOptionList &value,
         SortedOffscreenRenderTargetOptionList &sorted) const;
-    bool hasAnyDependsOnScriptExternalEffect() const NANOEM_DECL_NOEXCEPT;
     void clearViewportPrimaryPass();
     void drawBackgroundVideo();
     void drawGrid();
@@ -1002,7 +1001,6 @@ private:
     EffectOrderSet m_effectOrderSet;
     EffectReferenceMap m_effectReferences;
     LoadedEffectSet m_loadedEffectSet;
-    DrawableList m_dependsOnScriptExternal;
     TransformPerformIndex m_transformPerformedAt;
     ModelMaterialIndexSetPair m_indicesOfMaterialToAttachEffect;
     tinystl::pair<nanoem_f32_t, nanoem_f32_t> m_windowDevicePixelRatio;

@@ -1299,7 +1299,6 @@ Project::destroy() NANOEM_DECL_NOEXCEPT
     m_redoObjectHandles.clear();
     m_effectReferences.clear();
     m_effectOrderSet.clear();
-    m_dependsOnScriptExternal.clear();
     m_drawable2MotionPtrs.clear();
     m_indicesOfMaterialToAttachEffect.second.clear();
     m_drawablesToAttachOffscreenRenderTargetEffect.first = String();
@@ -1875,10 +1874,6 @@ Project::reloadDrawableEffect(IDrawable *drawable, Progress &progress, Error &er
 {
     bool succeeded = false;
     if (Effect *lastEffect = resolveEffect(drawable)) {
-        const bool hasScriptExternal = lastEffect->hasScriptExternal();
-        if (hasScriptExternal) {
-            ListUtils::removeItem(drawable, m_dependsOnScriptExternal);
-        }
         if (loadAttachedDrawableEffect(drawable, false, progress, error)) {
             /* Why: internalSetDrawableActiveEffect already releases the previous active effect when the
              * new instance differs. Extra manual -- plus destroyEffect double-decremented refcount and
@@ -1890,9 +1885,6 @@ Project::reloadDrawableEffect(IDrawable *drawable, Progress &progress, Error &er
                 applyAllDrawablesToOffscreenRenderTargetEffect(drawable, ownerEffect);
             }
             succeeded = true;
-        }
-        else if (hasScriptExternal) {
-            m_dependsOnScriptExternal.push_back(drawable);
         }
     }
     return succeeded;
@@ -2790,6 +2782,9 @@ Project::drawShadowMap()
             BX_UNUSED_2(scope, scope2);
             for (nanoem_rsize_t j = 0; j < numDrawables; j++) {
                 IDrawable *drawable = m_drawableOrderList[j];
+                if (!drawable->isOffscreenPassiveRenderTargetEffectEnabled(Effect::kOffscreenOwnerNameMain)) {
+                    continue;
+                }
                 if (const IEffect *effect = drawable->activeEffect()) {
                     if (Effect::isScriptClassObject(effect->scriptClass())) {
                         drawable->draw(IDrawable::kDrawTypeShadowMap);
@@ -2813,7 +2808,10 @@ Project::drawViewport()
         Matrix4x4 viewMatrix, projectionMatrix;
         activeCamera()->getViewTransform(viewMatrix, projectionMatrix);
         drawAllEffectsDependsOnScriptExternal();
-        clearViewportPrimaryPass();
+        // ScriptExternal owns the scene's clear color and depth, including transparent black.
+        if (!sg::is_valid(m_scriptExternalRenderPass)) {
+            clearViewportPrimaryPass();
+        }
         if (isDrawingColorType) {
             drawBackgroundVideo();
             drawGrid();
@@ -3102,7 +3100,15 @@ bool
 Project::hasActiveScriptOrderEffect(IEffect::ScriptOrderType order) const NANOEM_DECL_NOEXCEPT
 {
     EffectOrderSet::const_iterator it = m_effectOrderSet.find(order);
-    return it != m_effectOrderSet.end() && !it->second.empty();
+    if (it != m_effectOrderSet.end()) {
+        for (const IDrawable *drawable : it->second) {
+            if (drawable->isVisible() &&
+                drawable->isOffscreenPassiveRenderTargetEffectEnabled(Effect::kOffscreenOwnerNameMain)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 bool
@@ -5133,9 +5139,11 @@ Project::setScriptExternalRenderPass(sg_pass value, const Vector4 &clearColor, n
             const PixelFormat format(findRenderPassPixelFormat(value, pd.m_format.numSamples()));
             m_renderPassCleaner->clear(sharedBatchDrawQueue(), value, pa, format);
         }
+        // Later post-process passes consume the preceding result via ScriptExternal::blit.
+        // Only the first destination receives the scene geometry.
+        setCurrentRenderPass(value);
+        m_scriptExternalRenderPass = value;
     }
-    setCurrentRenderPass(value);
-    m_scriptExternalRenderPass = value;
 }
 
 void
@@ -6448,9 +6456,6 @@ Project::internalSetDrawableActiveEffect(IDrawable *drawable, Effect *effect, co
     if (previousEffect && previousEffect != effect) {
         destroyEffect(previousEffect);
     }
-    if (effect->hasScriptExternal()) {
-        m_dependsOnScriptExternal.push_back(drawable);
-    }
     createAllOffscreenRenderTargets(
         effect, archiver, includeEffectSources, enableEffectPlugin, enableSourceCache, progress, error);
     applyDrawableToOffscreenRenderTargetEffect(drawable, effect);
@@ -6960,7 +6965,6 @@ void
 Project::removeDrawable(IDrawable *drawable)
 {
     nanoem_parameter_assert(drawable, "must not be nullptr");
-    ListUtils::removeItem(drawable, m_dependsOnScriptExternal);
     removeEffectOrderSet(drawable);
     if (ListUtils::removeItem(drawable, m_drawableOrderList)) {
         drawable->setActiveEffect(nullptr);
@@ -7195,17 +7199,14 @@ Project::drawObjectToOffscreenRenderTarget(IDrawable *drawable, Effect *ownerEff
 void
 Project::drawAllEffectsDependsOnScriptExternal()
 {
-    if (hasAnyDependsOnScriptExternalEffect()) {
-        SG_PUSH_GROUPF("Project::drawDependsOnScriptExternal(size=%d)", m_dependsOnScriptExternal.size());
-        for (DrawableList::const_iterator it = m_dependsOnScriptExternal.begin(), end = m_dependsOnScriptExternal.end();
-             it != end; ++it) {
-            IDrawable *drawable = *it;
+    // Capture in the same order as drawViewport, even after reordering or replacing effects.
+    resetScriptExternalRenderPass();
+    for (IDrawable *drawable : m_drawableOrderList) {
+        const IEffect *effect = drawable->activeEffect();
+        if (effect && effect->hasScriptExternal() && drawable->isVisible() &&
+            drawable->isOffscreenPassiveRenderTargetEffectEnabled(Effect::kOffscreenOwnerNameMain)) {
             drawable->draw(IDrawable::kDrawTypeScriptExternalColor);
         }
-        SG_POP_GROUP();
-    }
-    else {
-        resetCurrentRenderPass();
     }
 }
 
@@ -7223,23 +7224,6 @@ Project::getAllOffscreenRenderTargetOptions(const Effect *ownerEffect, effect::O
         }
         qsort(sorted.data(), sorted.size(), sizeof(sorted[0]), compareOffscreenRenderTargetOption);
     }
-}
-
-bool
-Project::hasAnyDependsOnScriptExternalEffect() const NANOEM_DECL_NOEXCEPT
-{
-    bool result = false;
-    if (!m_dependsOnScriptExternal.empty()) {
-        for (DrawableList::const_iterator it = m_dependsOnScriptExternal.begin(), end = m_dependsOnScriptExternal.end();
-             it != end; ++it) {
-            IDrawable *drawable = *it;
-            if (drawable->isVisible()) {
-                result = true;
-                break;
-            }
-        }
-    }
-    return result;
 }
 
 void
@@ -7300,8 +7284,7 @@ Project::drawViewport(IEffect::ScriptOrderType order, IDrawable::DrawType type)
              it2 != end2; ++it2) {
             IDrawable *drawable = *it2;
             if (drawableSet.find(drawable) != drawableSet.end()) {
-                if (order == IEffect::kScriptOrderTypeStandard &&
-                    !drawable->isOffscreenPassiveRenderTargetEffectEnabled(Effect::kOffscreenOwnerNameMain)) {
+                if (!drawable->isOffscreenPassiveRenderTargetEffectEnabled(Effect::kOffscreenOwnerNameMain)) {
                     continue;
                 }
                 drawable->draw(type);
