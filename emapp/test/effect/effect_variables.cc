@@ -168,10 +168,11 @@ TEST_CASE("effect_dialog_reload_preserves_main_and_offscreen_overrides", "[emapp
     Model *model = o->createModel();
     project->addAccessory(source);
     project->addModel(model);
-    Effect *owner = o->createSourceEffect(source, "effects/offscreen.fx", true);
+    Effect *owner = o->createSourceEffect(source, "effects/shared-offscreen.fx", true);
     REQUIRE(owner);
     const URI uri(owner->fileURI());
     const String name("s_normalMapRenderTarget");
+    REQUIRE(project->findSharedRenderTargetImageContainer(name, owner));
     REQUIRE(model->findOffscreenPassiveRenderTargetEffect(name));
     source->setOffscreenPassiveRenderTargetEffectEnabled(Effect::kOffscreenOwnerNameMain, false);
     project->setOffscreenPassiveRenderTargetEffect(name, model, nullptr);
@@ -185,12 +186,19 @@ TEST_CASE("effect_dialog_reload_preserves_main_and_offscreen_overrides", "[emapp
     CHECK(replacement != owner);
     CHECK(replacement->fileURI().equalsTo(uri));
     CHECK(replacement->isPassUniformBufferInspectionEnabled());
+    const auto *sharedTarget = project->findSharedRenderTargetImageContainer(name, replacement);
+    REQUIRE(sharedTarget);
+    effect::OffscreenRenderTargetOptionList targets;
+    replacement->getAllOffscreenRenderTargetOptions(targets);
+    REQUIRE(targets.size() == 1);
+    CHECK(targets.front().m_name == name);
     CHECK_FALSE(source->isOffscreenPassiveRenderTargetEffectEnabled(Effect::kOffscreenOwnerNameMain));
     CHECK_FALSE(model->isOffscreenPassiveRenderTargetEffectEnabled(name));
     CHECK_FALSE(model->findOffscreenPassiveRenderTargetEffect(name));
     replacement->setFileURI(URI::createFromFilePath("missing-reload-effect.fx"));
     CHECK_FALSE(project->reloadDrawableEffect(source, progress, error));
     CHECK(project->resolveEffect(source) == replacement);
+    CHECK(project->findSharedRenderTargetImageContainer(name, replacement) == sharedTarget);
 }
 
 TEST_CASE("effect_dialog_emd_none_clears_previous_assignments", "[emapp][effect]")

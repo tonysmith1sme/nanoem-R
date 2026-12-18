@@ -2458,19 +2458,17 @@ void
 Effect::resetAllSharedRenderTargetColorImages(const StringSet &names)
 {
     sg_image invalid = { SG_INVALID_ID };
-    NamedRenderTargetColorImageContainerMap &containers = m_drawableNamedRenderTargetColorImages[nullptr];
-    for (StringSet::const_iterator it = names.begin(), end = names.end(); it != end; ++it) {
-        const String &name = *it;
-        NamedRenderTargetColorImageContainerMap::iterator it2 = containers.find(name);
-        if (it2 != containers.end()) {
-            RenderTargetColorImageContainer *container = it2->second,
-                                            *sharedContainer =
-                                                m_project->findSharedRenderTargetImageContainer(name, nullptr);
-            if (sharedContainer) {
-                container->inherit(sharedContainer);
-            }
-            else {
-                container->setColorImageHandle(invalid);
+    // Per-drawable clones also hold shared handles. Only update views, never unrelated local targets.
+    for (auto &item : m_drawableNamedRenderTargetColorImages) {
+        for (auto &entry : item.second) {
+            RenderTargetColorImageContainer *container = entry.second;
+            if (container->isSharedTexture() && names.find(entry.first) != names.end()) {
+                if (const auto *shared = m_project->findSharedRenderTargetImageContainer(entry.first, nullptr)) {
+                    container->inherit(shared);
+                }
+                else {
+                    container->setColorImageHandle(invalid);
+                }
             }
         }
     }
@@ -2483,11 +2481,13 @@ Effect::resetAllSharedOffscreenRenderTargets(const StringSet &names)
     for (StringSet::const_iterator it = names.begin(), end = names.end(); it != end; ++it) {
         const String &name = *it;
         OffscreenRenderTargetImageContainerMap::iterator it2 = m_offscreenRenderTargetImages.find(name);
-        if (it2 != m_offscreenRenderTargetImages.end()) {
-            RenderTargetColorImageContainer *container = it2->second,
-                                            *sharedContainer =
-                                                m_project->findSharedRenderTargetImageContainer(name, nullptr);
-            container->setColorImageHandle(sharedContainer ? sharedContainer->colorImageHandle() : invalid);
+        if (it2 != m_offscreenRenderTargetImages.end() && it2->second->isSharedTexture()) {
+            if (const auto *shared = m_project->findSharedRenderTargetImageContainer(name, nullptr)) {
+                it2->second->inherit(shared);
+            }
+            else {
+                it2->second->setColorImageHandle(invalid);
+            }
         }
     }
 }

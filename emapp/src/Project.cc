@@ -1885,13 +1885,27 @@ Project::reloadDrawableEffect(IDrawable *drawable, Progress &progress, Error &er
     }
     // A manually assigned Main effect need not share the model or accessory's basename.
     const URI fileURI(previous->fileURI());
+    // A shared declaration becomes a read-only view if the old owner's image is still registered.
+    // Keep the old images alive for rollback, but let the replacement create its own render targets.
+    const SharedRenderTargetImageContainerMap originalImages(m_sharedRenderTargetImageContainers);
+    StringSet sharedNames;
+    for (const auto &item : originalImages) {
+        if (item.second.m_parent == previous) {
+            sharedNames.insert(item.first);
+            m_sharedRenderTargetImageContainers.erase(m_sharedRenderTargetImageContainers.find(item.first));
+        }
+    }
     Effect *replacement = createEffect();
+    const auto rollback = [this, replacement, &originalImages]() {
+        destroyDetachedEffect(replacement);
+        m_sharedRenderTargetImageContainers = originalImages;
+    };
     URI sourceURI;
     const bool loaded = StringUtils::equalsIgnoreCase(fileURI.pathExtension().c_str(), Effect::kBinaryFileExtension)
         ? loadEffectFromBinary(fileURI, replacement, progress, error)
         : loadEffectFromSource(fileURI, replacement, false, sourceURI, progress, error);
     if (!loaded || error.hasReason() || error.isCancelled()) {
-        destroyDetachedEffect(replacement);
+        rollback();
         return false;
     }
     replacement->setPassUniformBufferInspectionEnabled(previous->isPassUniformBufferInspectionEnabled());
@@ -1906,10 +1920,16 @@ Project::reloadDrawableEffect(IDrawable *drawable, Progress &progress, Error &er
     createAllOffscreenRenderTargets(
         replacement, nullptr, IncludeEffectSourceMap(), isEffectPluginEnabled(), false, progress, error);
     if (error.hasReason() || error.isCancelled()) {
-        destroyDetachedEffect(replacement);
+        rollback();
         return false;
     }
     setOffscreenPassiveRenderTargetEffect(Effect::kOffscreenOwnerNameMain, drawable, replacement);
+    if (!sharedNames.empty()) {
+        for (Effect *consumer : m_loadedEffectSet) {
+            consumer->resetAllSharedRenderTargetColorImages(sharedNames);
+            consumer->resetAllSharedOffscreenRenderTargets(sharedNames);
+        }
+    }
     for (IDrawable *item : m_drawableOrderList) {
         applyDrawableToOffscreenRenderTargetEffect(item, replacement, &preservedTargets);
     }
