@@ -327,6 +327,8 @@ private:
 
     const NamedRenderTargetColorImageContainerMap *findNamedRenderTargetColorImageContainerMap(
         const IDrawable *drawable) const;
+    effect::Technique *matchAccessoryTechnique(const String &passType, nanoem_rsize_t numMaterials,
+        nanoem_rsize_t materialIndex, const nanodxm_material_t *material, const Accessory *accessory) const;
     effect::Technique *internalFindTechnique(const String &passType, nanoem_rsize_t numMaterials,
         nanoem_rsize_t materialIndex, const nanodxm_material_t *material, Accessory *accessory);
     effect::Technique *internalFindTechnique(

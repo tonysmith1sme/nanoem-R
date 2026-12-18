@@ -4799,46 +4799,49 @@ Effect::findNamedRenderTargetColorImageContainerMap(const IDrawable *drawable) c
 }
 
 effect::Technique *
-Effect::internalFindTechnique(const String &passType, nanoem_rsize_t numMaterials, nanoem_rsize_t materialIndex,
-    const nanodxm_material_t *material, Accessory *accessory)
+Effect::matchAccessoryTechnique(const String &passType, nanoem_rsize_t numMaterials, nanoem_rsize_t materialIndex,
+    const nanodxm_material_t *material, const Accessory *accessory) const
 {
-    TechniqueListMap::const_iterator it = m_techniqueByPassTypes.find(passType);
-    effect::Technique *foundTechnique = nullptr;
+    const auto it = m_techniqueByPassTypes.find(passType);
     if (it != m_techniqueByPassTypes.end()) {
-        tinystl::unordered_set<int, TinySTLAllocator> subset;
+        MaterialIndexSet subset;
         const Accessory::Material *materialPtr = accessory->findMaterial(material);
-        const nanodxm_color_t color = nanodxmMaterialGetEmissive(material);
-        const bool isCullingEnabled = !(color.a < 1.0f);
-        const TechniqueList &techniques = it->second;
-        for (TechniqueList::const_iterator it2 = techniques.begin(), end2 = techniques.end(); it2 != end2; ++it2) {
-            effect::Technique *technique = *it2;
+        for (effect::Technique *technique : it->second) {
             subset.clear();
-            parseSubset(technique->subset(), size_t(numMaterials), subset);
+            parseSubset(technique->subset(), numMaterials, subset);
             const bool matchSubset =
                 subset.empty() || subset.find(Inline::saturateInt32(materialIndex)) != subset.end();
             if (matchSubset && technique->match(materialPtr)) {
-                sg_pipeline_desc &desc = technique->mutablePipelineDescription();
-                Accessory::setStandardPipelineDescription(desc);
-                desc.face_winding = SG_FACEWINDING_CCW;
-                desc.cull_mode = SG_CULLMODE_NONE;
-                desc.primitive_type = SG_PRIMITIVETYPE_TRIANGLES;
-                if (passType == kPassTypeZplot) {
-                    m_project->setCurrentRenderPass(m_project->shadowCamera()->pass());
-                }
-                else if (passType == kPassTypeShadow) {
-                    Project::setShadowDepthStencilState(desc.depth, desc.stencil);
-                }
-                else if (isCullingEnabled) {
-                    desc.face_winding = SG_FACEWINDING_CCW;
-                    desc.cull_mode = SG_CULLMODE_BACK;
-                }
-                resetPassDescription();
-                foundTechnique = technique;
-                break;
+                return technique;
             }
         }
     }
-    return foundTechnique;
+    return nullptr;
+}
+
+effect::Technique *
+Effect::internalFindTechnique(const String &passType, nanoem_rsize_t numMaterials, nanoem_rsize_t materialIndex,
+    const nanodxm_material_t *material, Accessory *accessory)
+{
+    effect::Technique *technique = matchAccessoryTechnique(passType, numMaterials, materialIndex, material, accessory);
+    if (technique) {
+        sg_pipeline_desc &desc = technique->mutablePipelineDescription();
+        Accessory::setStandardPipelineDescription(desc);
+        desc.face_winding = SG_FACEWINDING_CCW;
+        desc.cull_mode = SG_CULLMODE_NONE;
+        desc.primitive_type = SG_PRIMITIVETYPE_TRIANGLES;
+        if (passType == kPassTypeZplot) {
+            m_project->setCurrentRenderPass(m_project->shadowCamera()->pass());
+        }
+        else if (passType == kPassTypeShadow) {
+            Project::setShadowDepthStencilState(desc.depth, desc.stencil);
+        }
+        else if (!(nanodxmMaterialGetEmissive(material).a < 1.0f)) {
+            desc.cull_mode = SG_CULLMODE_BACK;
+        }
+        resetPassDescription();
+    }
+    return technique;
 }
 
 effect::Technique *
