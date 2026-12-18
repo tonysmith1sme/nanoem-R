@@ -81,7 +81,8 @@ TEST_CASE("effect_mme_hlsl_compiles_selected_samples", "[emapp][effect][probe]")
         "ikDiffusion/ikDiffusion/Diffusion1/ikDiffusion1.fx",
         "ikDiffusion/ikDiffusion/Diffusion2/ikDiffusion2.fx",
         "PostAdultShaderS2_v013/PostAdultShader.fx",
-        "PostMovie夵曄/墿宯/嬥巺悵怓.fx",
+        // Keep the fixture path in UTF-8 even when MSVC uses a different source code page.
+        u8"PostMovie\u5935\u66c4/\u58bf\u5baf/\u5b25\u5dfa\u60b5\u6013.fx",
         "ray-mmd-1.5.2/Main/main.fx",
         "ray-mmd-1.5.2/Main/main_ex_with_sphmap.fx",
         "ray-mmd-1.5.2/Materials/Toon/material_2.0.fx",
