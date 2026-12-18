@@ -452,6 +452,7 @@ if(NOT NANOEM_MINIMAL)
                               ${PROJECT_SOURCE_DIR}/dependencies/fx9/test/syntax.cc)
       set_property(TARGET fx9_test PROPERTY CXX_STANDARD 11)
       set_property(TARGET fx9_test APPEND PROPERTY INCLUDE_DIRECTORIES
+        ${PROJECT_SOURCE_DIR}/emapp/src/protoc
         ${PROJECT_SOURCE_DIR}/dependencies/fx9/include
         ${PROJECT_SOURCE_DIR}/dependencies/fx9/thirdparty
         ${PROJECT_SOURCE_DIR}/dependencies/glslang

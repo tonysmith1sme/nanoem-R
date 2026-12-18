@@ -2648,7 +2648,9 @@ EffectPipeline::convertAnnotation(const TString &name, const TIntermNode *value,
                 }
             }
             else if (!values.empty()) {
-                switch (values[0]->getType().getBasicType()) {
+                const auto firstType = values[0]->getBasicType();
+                const bool floatVector = values.size() > 1 && valueNode->getBasicType() == EbtFloat;
+                switch (floatVector && firstType == EbtInt ? EbtFloat : firstType) {
                 case EbtBool:
                     annotationPtr->value_case = FX9__EFFECT__ANNOTATION__VALUE_BVAL;
                     annotationPtr->bval = values[0]->getConstArray()[0].getBConst();

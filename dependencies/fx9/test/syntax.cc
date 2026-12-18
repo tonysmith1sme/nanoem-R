@@ -9,6 +9,7 @@
 
 #include "fx9_test_common.h"
 #include "fx9/EffectSourcePipeline.h"
+#include "effect.pb-c.h"
 
 #include <string>
 #include <vector>
@@ -45,6 +46,47 @@ TEST_CASE("ray-mmd preserves both packed lighting layers and their decoder", "[f
     CHECK(result.find(decode) != std::string::npos);
     CHECK(result.find("diffuse += material.albedo") == std::string::npos);
     CHECK(result.find(output) != std::string::npos);
+}
+
+TEST_CASE("fx9 keeps fractional channels in a float4 annotation starting with zero", "[fx9][ray-mmd]")
+{
+    const char *source = R"(
+#define MIDPOINT_8_BIT (127.0f / 255.0f)
+texture EnvLightMap : OFFSCREENRENDERTARGET <
+    float4 ClearColor = { 0, MIDPOINT_8_BIT, 0, MIDPOINT_8_BIT };
+>;
+float4 vs(float4 pos : POSITION) : POSITION { return pos; }
+float4 ps() : COLOR0 { return 1; }
+technique Main {
+    pass P {
+        VertexShader = compile vs_3_0 vs();
+        PixelShader = compile ps_3_0 ps();
+    }
+}
+)";
+    Compiler::initialize();
+    Compiler::EffectProduct product;
+    bool compiled = false;
+    {
+        Compiler compiler(ECoreProfile, EShMsgDefault);
+        compiled = compiler.compile(source, "clear.fx", product);
+    }
+    Compiler::terminate();
+    INFO(product.sink.info);
+    REQUIRE(compiled);
+    auto release = [](Fx9__Effect__Effect *effect) { fx9__effect__effect__free_unpacked(effect, nullptr); };
+    std::unique_ptr<Fx9__Effect__Effect, decltype(release)> effect(
+        fx9__effect__effect__unpack(nullptr, product.message.size(), product.message.data()), release);
+    REQUIRE(effect);
+    REQUIRE(effect->n_parameters == 1);
+    const auto *parameter = effect->parameters[0];
+    REQUIRE(parameter->n_annotations == 1);
+    const auto *color = parameter->annotations[0];
+    REQUIRE(color->value_case == FX9__EFFECT__ANNOTATION__VALUE_FVAL4);
+    CHECK(color->fval4->x == 0.0f);
+    CHECK(color->fval4->y == Approx(127.0f / 255.0f));
+    CHECK(color->fval4->z == 0.0f);
+    CHECK(color->fval4->w == Approx(127.0f / 255.0f));
 }
 
 TEST_CASE("syntax")

@@ -2341,7 +2341,12 @@ ParserContext::createAnnotation(atom_t type, atom_t identifier, atom_t initializ
         annotationNode = new TIntermBinary(EOpNull);
         annotationNode->setLoc(identifierNode->getLoc());
         annotationNode->setLeft(identifierNode);
-        annotationNode->setRight(resolveIntermNode(initializer)->getAsTyped());
+        TIntermTyped *valueNode = resolveIntermNode(initializer)->getAsTyped();
+        if (valueNode && valueNode->getAsAggregate()) {
+            // A braced initializer may start with an integer even for a float vector.
+            valueNode->setType(typeNode->getType());
+        }
+        annotationNode->setRight(valueNode);
     }
     return allocateIntermNode(annotationNode);
 }
