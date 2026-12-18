@@ -36,7 +36,8 @@ function(rewrite_cmake_cache_for_win32 _build_path)
 endfunction()
 
 function(rewrite_cmake_cache_type _build_path)
-  file(STRINGS ${_build_path}/CMakeCache.txt input_cmake_cache NEWLINE_CONSUME)
+  # Keep UTF-8 paths intact when rewriting the generated cache.
+  file(READ ${_build_path}/CMakeCache.txt input_cmake_cache)
   # quote input_cmake_cache to prevent trailing semicolons
   string(REPLACE ":UNINITIALIZED=" ":STRING=" output_cmake_cache "${input_cmake_cache}")
   file(WRITE ${_build_path}/CMakeCache.txt ${output_cmake_cache})
