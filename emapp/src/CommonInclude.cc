@@ -5,6 +5,7 @@
  */
 
 #include "emapp/private/CommonInclude.h"
+#include "emapp/internal/PluginLibrary.h"
 
 #include "emapp/Constants.h"
 #include "emapp/StringUtils.h"
@@ -353,7 +354,7 @@ openSharedLibrary(const char *dllPath)
     update_buffer = sgx_update_buffer;
     update_image = sgx_update_image;
 #else
-    void *handle = bx::dlopen(dllPath);
+    void *handle = nanoem::internal::openPluginLibrary(dllPath);
     if (handle) {
         activate_context = reinterpret_cast<PFN_sgx_activate_context>(bx::dlsym(handle, "sgx_activate_context"));
         add_commit_listener =

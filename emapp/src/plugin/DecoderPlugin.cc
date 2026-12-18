@@ -11,6 +11,7 @@
 #include "emapp/StringUtils.h"
 #include "emapp/URI.h"
 #include "emapp/private/CommonInclude.h"
+#include "emapp/internal/PluginLibrary.h"
 #include "emapp/sdk/Decoder.h"
 
 #include "bx/os.h"
@@ -62,7 +63,7 @@ DecoderPlugin::load(const URI &fileURI)
     bool succeeded = m_handle != nullptr;
     if (!succeeded) {
         bool valid = true;
-        if (void *handle = bx::dlopen(fileURI.absolutePathConstString())) {
+        if (void *handle = nanoem::internal::openPluginLibrary(fileURI.absolutePathConstString())) {
             PFN_nanoemApplicationPluginDecoderGetABIVersion _decoderGetABIVersion = nullptr;
             EMLOG_DEBUG("Loading decoder plugin path={} handle={}", fileURI.absolutePathConstString(), handle);
             Inline::resolveSymbol(handle, "nanoemApplicationPluginDecoderGetABIVersion", _decoderGetABIVersion, valid);

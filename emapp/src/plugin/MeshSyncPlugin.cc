@@ -8,6 +8,7 @@
 
 #include "emapp/URI.h"
 #include "emapp/private/CommonInclude.h"
+#include "emapp/internal/PluginLibrary.h"
 
 namespace nanoem {
 namespace plugin {
@@ -28,7 +29,7 @@ MeshSyncPlugin::load(const URI &fileURI)
     bool succeeded = m_handle != nullptr;
     if (!succeeded) {
         bool valid = true;
-        if (void *handle = bx::dlopen(fileURI.absolutePath().c_str())) {
+        if (void *handle = nanoem::internal::openPluginLibrary(fileURI.absolutePath().c_str())) {
             if (valid) {
                 Inline::resolveSymbol(handle, "msServerStart", _msServerStart, valid);
                 Inline::resolveSymbol(handle, "msServerStop", _msServerStop, valid);

@@ -11,6 +11,7 @@
 #include "emapp/StringUtils.h"
 #include "emapp/URI.h"
 #include "emapp/private/CommonInclude.h"
+#include "emapp/internal/PluginLibrary.h"
 #include "emapp/sdk/Encoder.h"
 
 namespace nanoem {
@@ -69,7 +70,7 @@ EncoderPlugin::load(const URI &fileURI)
     bool succeeded = m_handle != nullptr;
     if (!succeeded) {
         bool valid = true;
-        if (void *handle = bx::dlopen(fileURI.absolutePathConstString())) {
+        if (void *handle = nanoem::internal::openPluginLibrary(fileURI.absolutePathConstString())) {
             PFN_nanoemApplicationPluginEncoderGetABIVersion _encoderGetABIVersion = nullptr;
             EMLOG_DEBUG("Loading encoder plugin path={} handle={}", fileURI.absolutePathConstString(), handle);
             Inline::resolveSymbol(handle, "nanoemApplicationPluginEncoderGetABIVersion", _encoderGetABIVersion, valid);

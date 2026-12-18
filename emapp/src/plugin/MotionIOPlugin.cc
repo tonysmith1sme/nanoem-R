@@ -13,6 +13,7 @@
 #include "emapp/StringUtils.h"
 #include "emapp/URI.h"
 #include "emapp/private/CommonInclude.h"
+#include "emapp/internal/PluginLibrary.h"
 #include "emapp/sdk/Motion.h"
 
 #include "nanoem/ext/mutable.h"
@@ -70,7 +71,7 @@ MotionIOPlugin::load(const URI &fileURI)
     bool succeeded = m_handle != nullptr;
     if (!succeeded) {
         bool valid = true;
-        if (void *handle = bx::dlopen(fileURI.absolutePathConstString())) {
+        if (void *handle = nanoem::internal::openPluginLibrary(fileURI.absolutePathConstString())) {
             PFN_nanoemApplicationPluginMotionIOGetABIVersion _motionIOGetABIVersion = nullptr;
             EMLOG_DEBUG("Loading motion I/O plugin path={} handle={}", fileURI.absolutePathConstString(), handle);
             Inline::resolveSymbol(

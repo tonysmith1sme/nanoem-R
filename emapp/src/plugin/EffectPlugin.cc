@@ -11,6 +11,7 @@
 #include "emapp/StringUtils.h"
 #include "emapp/URI.h"
 #include "emapp/private/CommonInclude.h"
+#include "emapp/internal/PluginLibrary.h"
 #include "emapp/sdk/Effect.h"
 
 namespace nanoem {
@@ -64,7 +65,7 @@ EffectPlugin::load(const URI &fileURI)
     bool succeeded = m_handle != nullptr;
     if (!succeeded) {
         bool valid = true;
-        if (void *handle = bx::dlopen(fileURI.absolutePathConstString())) {
+        if (void *handle = nanoem::internal::openPluginLibrary(fileURI.absolutePathConstString())) {
             PFN_nanoemApplicationPluginEffectCompilerGetABIVersion _effectCompilerGetABIVersion = nullptr;
             EMLOG_DEBUG("Loading effect plugin path={} handle={}", fileURI.absolutePathConstString(), handle);
             Inline::resolveSymbol(
