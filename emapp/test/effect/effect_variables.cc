@@ -105,6 +105,28 @@ extractMatrix(const Effect::NamedByteArrayMap &uniformBuffer, const char *name)
 
 } /* namespace anonymous */
 
+TEST_CASE("effect_empty_shadow_technique_suppresses_the_default_draw", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr o = scope.createProject();
+    Model *model = o->createModel();
+    o->m_project->addModel(model);
+    Effect *effect = o->createSourceEffect(model, "effects/empty-shadow.fx");
+    REQUIRE(effect);
+    nanoem_rsize_t numMaterials;
+    nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(model->data(), &numMaterials);
+    REQUIRE(numMaterials > 0);
+    ITechnique *object = effect->findTechnique(Effect::kPassTypeObject, materials[0], 0, numMaterials, model);
+    REQUIRE(object);
+    CHECK(object->execute(model, false) != nullptr);
+    object->resetScriptCommandState();
+    ITechnique *shadow = effect->findTechnique(Effect::kPassTypeShadow, materials[0], 0, numMaterials, model);
+    REQUIRE(shadow);
+    CHECK(shadow != object);
+    CHECK(shadow->execute(model, false) == nullptr);
+    CHECK_FALSE(shadow->hasNextScriptCommand());
+}
+
 TEST_CASE("effect_parameters_camera_matrix", "[emapp][effect]")
 {
     TestScope scope;

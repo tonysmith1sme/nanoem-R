@@ -2166,7 +2166,11 @@ Effect::load(const nanoem_u8_t *data, size_t size, Progress &progress, Error &er
                             techniquePtr->name, passPtr->name, error.reasonConstString());
                     }
                 }
-                if (!passes.empty()) {
+                // An explicitly empty MMDPass masks the generic technique and the built-in fallback.
+                // Do not treat passes that failed to compile as intentional no-ops.
+                const bool emptyMMDPass =
+                    numPasses == 0 && !techniqueAnnotations.stringAnnotation("MMDPass", String()).empty();
+                if (!passes.empty() || emptyMMDPass) {
                     effect::Technique *technique =
                         nanoem_new(Technique(this, techniquePtr->name, techniqueAnnotations, passes));
                     m_hasScriptExternal |= technique->hasScriptExternal();
