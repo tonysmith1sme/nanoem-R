@@ -429,6 +429,10 @@ bool
 Archive::loadOffscreenEffectAttachment(
     const Native::OffscreenRenderTargetEffectAttachment &attachment, plugin::EffectPlugin *plugin, Error &error)
 {
+    if (attachment.m_filePath.empty()) {
+        m_project->setOffscreenDefaultRenderTargetEffect(attachment.m_name, attachment.m_target, attachment.m_enabled);
+        return true;
+    }
     SG_PUSH_GROUPF("internal::project::Archive::loadOffscreenEffectAttachment(name=%s, filePath=%s, target=%s)",
         attachment.m_name.c_str(), attachment.m_filePath.c_str(), attachment.m_target->nameConstString());
     String entryPath;

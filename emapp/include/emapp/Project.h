@@ -412,6 +412,7 @@ public:
     void attachEffectToSelectedDrawable(Effect *effect, Error &error);
     void attachModelMaterialEffect(model::Material *material, Effect *effect);
     void setOffscreenPassiveRenderTargetEffect(const String &name, IDrawable *drawable, Effect *targetEffect);
+    void setOffscreenDefaultRenderTargetEffect(const String &name, IDrawable *drawable, bool enabled);
 
     void setRedoDrawable(nanoem_u32_t key, IDrawable *value);
     Accessory *resolveRedoAccessory(nanoem_u32_t key);

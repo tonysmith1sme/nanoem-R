@@ -60,6 +60,29 @@ TEST_CASE("project_save_and_load_binary_should_success", "[emapp][project]")
     TestScope scope;
     Application *application = scope.application();
     BX_UNUSED_1(application);
+    SECTION("cleared offscreen files stay cleared when defaults are reapplied")
+    {
+        ByteArray bytes;
+        SaveBlock(scope, bytes, [](Project *project) {
+            project->setEffectPluginEnabled(true);
+            Model *model = TestScope::createModel(project, "test.pmx");
+            project->addModel(model);
+            Accessory *owner = TestScope::createAccessory(project, "effects/offscreen.x");
+            project->addAccessory(owner);
+            REQUIRE(TestScope::createSourceEffect(project, owner, "effects/offscreen.fx"));
+            const String name("s_normalMapRenderTarget");
+            REQUIRE(project->upcastEffect(model->findOffscreenPassiveRenderTargetEffect(name)));
+            project->setOffscreenDefaultRenderTargetEffect(name, model, false);
+        });
+        LoadBlock(scope, bytes, [](Project *project) {
+            REQUIRE(project->allModels()->size() == 1);
+            const Model *model = project->allModels()->front();
+            const String name("s_normalMapRenderTarget");
+            REQUIRE(model->findOffscreenPassiveRenderTargetEffect(name));
+            CHECK_FALSE(project->upcastEffect(model->findOffscreenPassiveRenderTargetEffect(name)));
+            CHECK_FALSE(model->isOffscreenPassiveRenderTargetEffectEnabled(name));
+        });
+    }
     SECTION("Main can be hidden even without a custom effect")
     {
         ByteArray bytes;

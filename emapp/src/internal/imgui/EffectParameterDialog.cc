@@ -289,7 +289,12 @@ EffectParameterDialog::layoutOffscreenRenderTargetAttachment(
         StringUtils::format(buffer, sizeof(buffer), "%s##%s/%p/%s/clear", kClearIcon, offscreenOwnerName.c_str(),
             drawable, fileURI.absolutePathConstString());
         if (ImGuiWindow::handleButton(buffer, clearIconWidth, selectable)) {
-            project->setOffscreenPassiveRenderTargetEffect(offscreenOwnerName, drawable, nullptr);
+            if (offscreenOwnerName == Effect::kOffscreenOwnerNameMain) {
+                project->setOffscreenPassiveRenderTargetEffect(offscreenOwnerName, drawable, nullptr);
+            }
+            else {
+                project->setOffscreenDefaultRenderTargetEffect(offscreenOwnerName, drawable, false);
+            }
             project->forceResetAllPasses();
         }
     }

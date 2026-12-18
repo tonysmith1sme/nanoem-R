@@ -3225,7 +3225,8 @@ Project::attachEffectToSelectedDrawable(Effect *targetEffect, Error &error)
             for (DrawableSet::const_iterator it = drawables.begin(), end = drawables.end(); it != end; ++it) {
                 IDrawable *drawable = *it;
                 const String &name = m_drawablesToAttachOffscreenRenderTargetEffect.first;
-                const bool wasEmpty = !drawable->findOffscreenPassiveRenderTargetEffect(name);
+                const bool wasEmpty = !(name == Effect::kOffscreenOwnerNameMain) &&
+                    !upcastEffect(drawable->findOffscreenPassiveRenderTargetEffect(name));
                 if (targetEffect && name == Effect::kOffscreenOwnerNameMain && drawable->activeEffect() != targetEffect) {
                     Progress progress(this, 0);
                     attachActiveEffect(drawable, targetEffect, progress, error);
@@ -3299,6 +3300,18 @@ Project::setOffscreenPassiveRenderTargetEffect(
             destroyEffect(previous);
         }
     }
+}
+
+void
+Project::setOffscreenDefaultRenderTargetEffect(const String &name, IDrawable *drawable, bool enabled)
+{
+    if (!drawable || name.empty()) {
+        return;
+    }
+    // Keep a real, toggleable built-in slot even when the user erases its custom file.
+    setOffscreenPassiveRenderTargetEffect(name, drawable, nullptr);
+    drawable->setOffscreenDefaultRenderTargetEffect(name);
+    drawable->setOffscreenPassiveRenderTargetEffectEnabled(name, enabled);
 }
 
 void
@@ -7506,10 +7519,7 @@ Project::applyDrawableToOffscreenRenderTargetEffect(
                             setOffscreenPassiveRenderTargetEffect(ownerName, drawable, condition.m_passiveEffect);
                         }
                         else {
-                            /* Why: default/none paths do not go through setOffscreenPassive which
-                             * balances refs; drop any previous custom passive ref first. */
-                            setOffscreenPassiveRenderTargetEffect(ownerName, drawable, nullptr);
-                            drawable->setOffscreenDefaultRenderTargetEffect(ownerName);
+                            setOffscreenDefaultRenderTargetEffect(ownerName, drawable, true);
                         }
                     }
                     drawable->setOffscreenPassiveRenderTargetEffectEnabled(ownerName, enabled);
@@ -7517,8 +7527,7 @@ Project::applyDrawableToOffscreenRenderTargetEffect(
                 }
             }
             if (!matched) {
-                setOffscreenPassiveRenderTargetEffect(ownerName, drawable, nullptr);
-                drawable->setOffscreenDefaultRenderTargetEffect(ownerName);
+                setOffscreenDefaultRenderTargetEffect(ownerName, drawable, true);
             }
         }
     }

@@ -55,6 +55,7 @@ TEST_CASE("project_save_and_load_effect_in_archive_should_same_content", "[emapp
             first->createSourceEffect(model, "effects/offscreen.fx");
             project->addModel(model);
         }
+        project->setOffscreenDefaultRenderTargetEffect("s_normalMapRenderTarget", project->allModels()->front(), false);
         project->setFileURI(fileURI);
         CHECK(project->saveAsArchive(&writer, error));
     }
@@ -88,6 +89,10 @@ TEST_CASE("project_save_and_load_effect_in_archive_should_same_content", "[emapp
                 CHECK(allModels[0]->fileURI().fragment() == String("Model/main/main.pmx"));
                 CHECK(allModels[0]->activeEffect());
                 CHECK_FALSE(allModels[0]->isOffscreenPassiveRenderTargetEffectEnabled("Main"));
+                const String name("s_normalMapRenderTarget");
+                REQUIRE(allModels[0]->findOffscreenPassiveRenderTargetEffect(name));
+                CHECK_FALSE(newProject->upcastEffect(allModels[0]->findOffscreenPassiveRenderTargetEffect(name)));
+                CHECK_FALSE(allModels[0]->isOffscreenPassiveRenderTargetEffectEnabled(name));
                 CHECK(allModels[1]->isOffscreenPassiveRenderTargetEffectEnabled("Main"));
             }
             {
