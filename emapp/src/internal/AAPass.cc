@@ -15,7 +15,10 @@ namespace internal {
 namespace {
 #include "emapp/private/shaders/fxaa_fs_glsl_core33.h"
 #include "emapp/private/shaders/fxaa_fs_glsl_es3.h"
+#if defined(__APPLE__)
 #include "emapp/private/shaders/fxaa_fs_msl_macos.h"
+#include "emapp/private/shaders/blit_vs_msl_macos.h"
+#endif
 #include "emapp/private/shaders/fxaa_fs_spirv.h"
 #if defined(_WIN32)
 #include "emapp/private/shaders/fxaa_ps_dxbc.h"
@@ -23,7 +26,6 @@ namespace {
 #endif /* _WIN32 */
 #include "emapp/private/shaders/blit_vs_glsl_core33.h"
 #include "emapp/private/shaders/blit_vs_glsl_es3.h"
-#include "emapp/private/shaders/blit_vs_msl_macos.h"
 #include "emapp/private/shaders/blit_vs_spirv.h"
 } /* namespace anonymous */
 
@@ -104,6 +106,7 @@ AAPass::setupShaderDescription(sg_shader_desc &desc)
     }
     else
 #endif /* _WIN32 */
+#if defined(__APPLE__)
     if (sg::is_backend_metal(backend)) {
         desc.fs.bytecode.ptr = g_nanoem_fxaa_fs_msl_macos_data;
         desc.fs.bytecode.size = g_nanoem_fxaa_fs_msl_macos_size;
@@ -111,7 +114,9 @@ AAPass::setupShaderDescription(sg_shader_desc &desc)
         desc.vs.bytecode.size = g_nanoem_blit_vs_msl_macos_size;
         desc.fs.images[0] = sg_shader_image_desc { nullptr, SG_IMAGETYPE_2D, SG_SAMPLERTYPE_FLOAT };
     }
-    else if (backend == SG_BACKEND_GLCORE33) {
+    else
+#endif
+    if (backend == SG_BACKEND_GLCORE33) {
         desc.fs.source = reinterpret_cast<const char *>(g_nanoem_fxaa_fs_glsl_core33_data);
         desc.vs.source = reinterpret_cast<const char *>(g_nanoem_blit_vs_glsl_core33_data);
 #if defined(NANOEM_ENABLE_SHADER_OPTIMIZED)
