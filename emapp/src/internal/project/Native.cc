@@ -836,6 +836,9 @@ void
 Native::Context::loadAccessory(const Nanoem__Project__Accessory *a, Accessory *accessory, int numDrawables,
     Project::DrawableList &drawableOrderList, Accessory *&activeAccessoryPtr)
 {
+    if (a->name && *a->name) {
+        accessory->setName(a->name);
+    }
     if (a->draw_order_index >= 0 && numDrawables > a->draw_order_index) {
         drawableOrderList[a->draw_order_index] = accessory;
     }
@@ -1380,6 +1383,11 @@ Native::Context::load(
     loadAllOffscreenRenderTargetEffects(p, fileType, error);
     m_project->setActiveModel(activeModelPtr);
     m_project->setDrawableOrderList(drawableOrderList);
+    if (m_project->allModels()->empty()) {
+        const auto it = m_annotations.find("order.accessories-before-models");
+        m_project->setNumAccessoriesBeforeModels(
+            it != m_annotations.end() ? StringUtils::parseInteger(it->second, nullptr) : 0);
+    }
     m_project->setTransformOrderList(transformOrderList);
     const nanoem_frame_index_t currentLocalFrameIndex(p->timeline->current_frame_index);
     m_project->seek(currentLocalFrameIndex, true);
@@ -2073,6 +2081,10 @@ Native::Context::save(Nanoem__Project__Project *p, FileType fileType, Error &err
     saveAllMotions(p, fileType, m2a, m2m, error);
     saveAllEffects(p, fileType, error);
     StringMap annotations(m_annotations);
+    // Without a model the global indices alone cannot encode the insertion point.
+    if (m_project->allModels()->empty() && m_project->numAccessoriesBeforeModels() > 0) {
+        StringUtils::format(annotations["order.accessories-before-models"], "%d", m_project->numAccessoriesBeforeModels());
+    }
     char dateTimeBuffer[32];
     StringUtils::formatDateTimeUTC(dateTimeBuffer, sizeof(dateTimeBuffer), "%Y-%m-%dT%H:%M:%SZ");
     const String dateTimeString(dateTimeBuffer);

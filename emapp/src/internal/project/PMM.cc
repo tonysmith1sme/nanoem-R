@@ -63,6 +63,7 @@ struct PMM::Context {
         static int sortByDraw(const void *left, const void *right);
         static int sortByTransform(const void *left, const void *right);
         IDrawable *m_drawable;
+        int m_drawGroup = 1;
         int m_drawIndex;
         int m_transformIndex;
     };
@@ -198,7 +199,8 @@ PMM::Context::OrderedDrawable::sortByDraw(const void *left, const void *right)
 {
     const OrderedDrawable *lo = static_cast<const OrderedDrawable *>(left);
     const OrderedDrawable *ro = static_cast<const OrderedDrawable *>(right);
-    return lo->m_drawIndex - ro->m_drawIndex;
+    // PMM uses independent indices for models and accessories, with different index bases.
+    return lo->m_drawGroup != ro->m_drawGroup ? lo->m_drawGroup - ro->m_drawGroup : lo->m_drawIndex - ro->m_drawIndex;
 }
 
 int
@@ -623,6 +625,9 @@ PMM::Context::load(const nanoem_u8_t *data, size_t size, Error &error, Project::
             drawableOrderList.push_back(drawable);
         }
         m_project->setDrawableOrderList(drawableOrderList);
+        if (m_project->allModels()->empty()) {
+            m_project->setNumAccessoriesBeforeModels(nanoemDocumentGetAccessoryIndexAfterModel(document));
+        }
         qsort(drawables.data(), drawables.size(), sizeof(drawables[0]), Context::OrderedDrawable::sortByTransform);
         Project::ModelList transformOrderList;
         for (Context::OrderedDrawableList::const_iterator it = drawables.begin(), end = drawables.end(); it != end;
@@ -959,9 +964,8 @@ PMM::Context::loadAllAccessories(const nanoem_document_t *document, OrderedDrawa
     PMMAccessoryHandleMap &accessoryHandles, EffectMap &effectMap, Progress &progress, StringSet &reservedNameSet,
     Error &error, Project::IDiagnostics *diagnostics)
 {
-    nanoem_rsize_t numAccessories, numModels;
+    nanoem_rsize_t numAccessories;
     nanoem_document_accessory_t *const *accessories = nanoemDocumentGetAllAccessoryObjects(document, &numAccessories);
-    nanoemDocumentGetAllModelObjects(document, &numModels);
     IFileManager *fileManager = m_project->fileManager();
     Accessory *activeAccessory = nullptr;
     const nanoem_rsize_t selectedAccessoryIndex =
@@ -992,8 +996,8 @@ PMM::Context::loadAllAccessories(const nanoem_document_t *document, OrderedDrawa
                 if (status == NANOEM_STATUS_SUCCESS) {
                     effectMap.attachEffect(accessory, fileURI.absolutePath(), progress, innerError);
                     OrderedDrawable ordered(accessory, ao);
-                    if (accessoryIndexAfterModel > -1 && ordered.m_drawIndex >= accessoryIndexAfterModel) {
-                        ordered.m_drawIndex += Inline::saturateInt32(numModels);
+                    if (accessoryIndexAfterModel >= 0) {
+                        ordered.m_drawGroup = ordered.m_drawIndex < accessoryIndexAfterModel ? 0 : 2;
                     }
                     drawables.push_back(ordered);
                     if (selectedAccessoryIndex == i) {
@@ -1070,7 +1074,6 @@ PMM::Context::loadAllModels(const nanoem_document_t *document, OrderedDrawableLi
     const nanoem_rsize_t selectedModelIndex = nanoemDocumentIsEditingCLAEnabled(document)
         ? NANOEM_RSIZE_MAX
         : static_cast<nanoem_rsize_t>(nanoemDocumentGetSelectedModelIndex(document));
-    const int accessoryIndexAfterModel = nanoemDocumentGetAccessoryIndexAfterModel(document);
     for (nanoem_rsize_t i = 0; i < numModels; i++) {
         const nanoem_document_model_t *mo = modelItems[i];
         const URI &fileURI = resolveFileURI(nanoemDocumentModelGetPath(mo));
@@ -1094,11 +1097,7 @@ PMM::Context::loadAllModels(const nanoem_document_t *document, OrderedDrawableLi
                 loadModel(mo, model, reservedNameSet, &status);
                 if (status == NANOEM_STATUS_SUCCESS) {
                     effectMap.attachEffect(model, fileURI.absolutePath(), progress, innerError);
-                    OrderedDrawable ordered(model, mo);
-                    if (accessoryIndexAfterModel > -1) {
-                        ordered.m_drawIndex += accessoryIndexAfterModel;
-                    }
-                    drawables.push_back(ordered);
+                    drawables.push_back(OrderedDrawable(model, mo));
                     if (selectedModelIndex == i) {
                         activeModel = model;
                     }
@@ -1771,6 +1770,8 @@ PMM::Context::saveAllAccessories(
         }
         saveAccessory(*it, resolveMap, drawOrderIndex++, document, status);
     }
+    // The document validates this boundary against the number of accessories already inserted.
+    nanoemMutableDocumentSetAccessoryIndexAfterModel(document, m_project->numAccessoriesBeforeModels());
     if (!accessories.empty()) {
         nanoemMutableDocumentSetSelectedAccessoryIndex(document, selectedAccessoryIndex);
     }
@@ -1800,7 +1801,6 @@ PMM::Context::saveAllModels(nanoem_mutable_document_t *document, ModelResolveMap
         saveModel(model, drawOrderIndex++, transformOrder, document, resolveMap, status);
         model->setDirty(false);
     }
-    nanoemMutableDocumentSetAccessoryIndexAfterModel(document, drawOrderIndex);
     if (!models.empty()) {
         nanoemMutableDocumentSetSelectedModelIndex(document, selectedModelIndex);
     }

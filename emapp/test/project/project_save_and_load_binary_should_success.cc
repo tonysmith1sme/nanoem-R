@@ -14,6 +14,7 @@
 #include "emapp/IAudioPlayer.h"
 #include "emapp/IFileManager.h"
 #include "emapp/ITrack.h"
+#include "nanoem/ext/document.h"
 #include "emapp/ListUtils.h"
 #include "emapp/Model.h"
 #include "emapp/PerspectiveCamera.h"
@@ -55,6 +56,45 @@ struct SaveBlock {
     ProjectPtr m_ptr;
     ByteArray &m_bytes;
 };
+
+TEST_CASE("project_draw_order_preserves_names_and_accessory_boundary", "[emapp][project]")
+{
+    TestScope scope;
+    ProjectPtr o = scope.createProject();
+    Project *project = o->m_project;
+    Accessory *a = o->createAccessory(), *b = o->createAccessory("effects/main.x");
+    project->addAccessory(a);
+    project->addAccessory(b);
+    a->setName("A");
+    b->setName("B");
+    project->setNumAccessoriesBeforeModels(1);
+    Error error;
+    ByteArray bytes;
+    REQUIRE(project->saveAsBinary(bytes, Project::kBinaryFormatNative, error));
+    LoadBlock(scope, bytes, [](Project *loaded) {
+        REQUIRE(loaded->allAccessories()->size() == 2);
+        CHECK(loaded->numAccessoriesBeforeModels() == 1);
+        CHECK(loaded->drawableOrderList()->front()->name() == String("A"));
+        CHECK(loaded->drawableOrderList()->back()->name() == String("B"));
+    });
+    project->addModel(o->createModel());
+    CHECK(project->findDrawableOrderIndex(a) == 0);
+    CHECK(project->findDrawableOrderIndex(b) == 2);
+    project->setFileURI(URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/order.pmm"));
+    for (int count = 0; count <= 2; ++count) {
+        project->setNumAccessoriesBeforeModels(count);
+        ByteArray pmm;
+        REQUIRE(project->saveAsBinary(pmm, Project::kBinaryFormatPMM, error));
+        nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+        nanoem_document_t *document = nanoemDocumentCreate(project->unicodeStringFactory(), &status);
+        nanoem_buffer_t *buffer = nanoemBufferCreate(pmm.data(), pmm.size(), &status);
+        nanoemDocumentLoadFromBuffer(document, buffer, &status);
+        CHECK(status == NANOEM_STATUS_SUCCESS);
+        CHECK(nanoemDocumentGetAccessoryIndexAfterModel(document) == count);
+        nanoemBufferDestroy(buffer);
+        nanoemDocumentDestroy(document);
+    }
+}
 
 TEST_CASE("project_draw_order_places_models_between_accessory_groups", "[emapp][project]")
 {

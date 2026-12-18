@@ -6378,7 +6378,8 @@ void APIENTRY
 nanoemMutableDocumentSetAccessoryIndexAfterModel(nanoem_mutable_document_t *document, int value)
 {
     if (nanoem_is_not_null(document)) {
-        document->origin->accessory_index_after_models = (nanoem_rsize_t) value < document->origin->num_accessories ? value : -1;
+        document->origin->accessory_index_after_models =
+            (nanoem_rsize_t) value <= document->origin->num_accessories ? value : -1;
     }
 }
 
