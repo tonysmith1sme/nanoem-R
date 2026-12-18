@@ -174,8 +174,8 @@ Type::parseBuiltin(const std::string &name, Type &out)
         out = textureType(kSamplerCube);
         return true;
     }
-    if (name.size() >= 5 && (name.compare(0, 5, "float") == 0 || name.compare(0, 4, "half") == 0 ||
-                                name.compare(0, 3, "int") == 0 || name.compare(0, 4, "bool") == 0)) {
+    // The shortest vector names are int1 through int4.
+    if (name.size() >= 4) {
         TypeKind scalarKind = kTypeFloat;
         size_t prefix = 5;
         if (name.compare(0, 4, "half") == 0) {

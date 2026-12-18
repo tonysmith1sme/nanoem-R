@@ -127,6 +127,19 @@ TEST_CASE("fx9next preprocessor resolves adjacent includes without expanding quo
     CHECK(error.find("ambiguous include") != std::string::npos);
 }
 
+TEST_CASE("fx9next recognizes all signed integer vector widths")
+{
+    Type type;
+    for (int width = 1; width <= 4; ++width) {
+        REQUIRE(Type::parseBuiltin("int" + std::to_string(width), type));
+        REQUIRE(type.isVector());
+        CHECK(type.scalar == kTypeInt);
+        CHECK(type.componentCount() == width);
+    }
+    CHECK_FALSE(Type::parseBuiltin("int0", type));
+    CHECK_FALSE(Type::parseBuiltin("int5", type));
+}
+
 TEST_CASE("fx9next serializes numeric annotations, initializers and D3D9 states")
 {
     const std::string source =
