@@ -14,12 +14,13 @@
 #include "emapp/IAudioPlayer.h"
 #include "emapp/IFileManager.h"
 #include "emapp/ITrack.h"
-#include "nanoem/ext/document.h"
 #include "emapp/ListUtils.h"
 #include "emapp/Model.h"
 #include "emapp/PerspectiveCamera.h"
 #include "emapp/PhysicsEngine.h"
 #include "emapp/ShadowCamera.h"
+#include "emapp/internal/imgui/DrawOrderState.h"
+#include "nanoem/ext/document.h"
 
 #include "bx/handlealloc.h"
 
@@ -93,6 +94,81 @@ TEST_CASE("project_draw_order_preserves_names_and_accessory_boundary", "[emapp][
         CHECK(nanoemDocumentGetAccessoryIndexAfterModel(document) == count);
         nanoemBufferDestroy(buffer);
         nanoemDocumentDestroy(document);
+    }
+}
+
+TEST_CASE("project_draw_order_dialogs_cancel_independently", "[emapp][project]")
+{
+    using internal::imgui::DrawOrderState;
+    TestScope scope;
+    ProjectPtr o = scope.createProject();
+    Project *project = o->m_project;
+    Accessory *a = o->createAccessory(), *b = o->createAccessory("effects/main.x");
+    Model *first = o->createModel(), *second = o->createModel();
+    project->addModel(first);
+    project->addModel(second);
+    project->addAccessory(a);
+    project->addAccessory(b);
+    project->setActiveModel(nullptr);
+    project->setActiveAccessory(a);
+    Project::DrawableList mixed;
+    mixed.push_back(first);
+    mixed.push_back(a);
+    mixed.push_back(second);
+    mixed.push_back(b);
+    project->setDrawableOrderList(mixed);
+    const Project::DrawableList &order = *project->drawableOrderList();
+    DrawOrderState models(project, DrawOrderState::kModel), accessories(project, DrawOrderState::kAccessory);
+    models.move(project, -1);
+    CHECK(order[0] == first);
+    models.move(project, 1);
+    CHECK(order[0] == second);
+    CHECK(order[1] == a);
+    CHECK(order[2] == first);
+    CHECK(project->transformOrderList()->front() == first);
+    accessories.move(project, 1);
+    CHECK(order[0] == second);
+    CHECK(order[1] == first);
+    CHECK(order[2] == b);
+    CHECK(order[3] == a);
+    accessories.setBoundary(project, 1);
+    CHECK(order[0] == b);
+    CHECK(order[1] == second);
+    CHECK(order[2] == first);
+    CHECK(order[3] == a);
+    SECTION("cancelling accessories restores the original slots without reverting model edits")
+    {
+        accessories.cancel(project);
+        CHECK(order[0] == second);
+        CHECK(order[1] == a);
+        CHECK(order[2] == first);
+        CHECK(order[3] == b);
+        CHECK(project->numAccessoriesBeforeModels() == 0);
+        models.cancel(project);
+        CHECK(order[0] == first);
+        CHECK(order[2] == second);
+    }
+    SECTION("cancelling models preserves the accessory split and order")
+    {
+        models.cancel(project);
+        CHECK(order[0] == b);
+        CHECK(order[1] == first);
+        CHECK(order[2] == second);
+        CHECK(order[3] == a);
+        CHECK(project->numAccessoriesBeforeModels() == 1);
+    }
+    SECTION("an open dialog cannot restore a deleted accessory or lose a new one")
+    {
+        Accessory *added = o->createAccessory();
+        project->addAccessory(added);
+        project->removeAccessory(b);
+        project->destroyAccessory(b);
+        accessories.cancel(project);
+        REQUIRE(order.size() == 4);
+        CHECK(order[0] == second);
+        CHECK(order[1] == a);
+        CHECK(order[2] == first);
+        CHECK(order[3] == added);
     }
 }
 

@@ -212,6 +212,9 @@ ApplicationMenuBuilder::menuItemString(MenuItemType type) NANOEM_DECL_NOEXCEPT
     case kMenuItemTypeProjectOpenDrawOrderDialog:
         text = "nanoem.menu.project.order.draw";
         break;
+    case kMenuItemTypeProjectOpenAccessoryDrawOrderDialog:
+        text = "nanoem.menu.accessory.draw-order-dialog";
+        break;
     case kMenuItemTypeProjectOpenTransformOrderDialog:
         text = "nanoem.menu.project.order.transform";
         break;

@@ -17,11 +17,9 @@ namespace imgui {
 
 struct ModelDrawOrderDialog : BaseNonModalDialogWindow {
     static const char *const kIdentifier;
-
     ModelDrawOrderDialog(Project *project, BaseApplicationService *applicationPtr);
-    bool draw(Project *project);
+    bool draw(Project *project) NANOEM_DECL_OVERRIDE;
 
-    Project::DrawableList m_lastDrawableOrderList;
     DrawOrderState m_orderState;
 };
 

@@ -1,5 +1,5 @@
 
-��@
+��@
 nanoem.gui.unimplemented$未実装のため現在利用不可
 nanoem.gui.camera	カメラ%
 nanoem.gui.keyframe.copy	コピー'
@@ -223,8 +223,8 @@ $nanoem.gui.viewport.parameter.camera	カメラ4
 .nanoem.gui.window.project.viewport.size.presetプリセットから設定@
 3nanoem.gui.window.project.viewport.size.preset.from	選択...A
 .nanoem.gui.window.project.viewport.color.title出力背景色V
-4nanoem.gui.window.project.viewport.transparent.title透過背景を有効にするY
-.nanoem.gui.window.project.order.drawable.title'モデル・アクセサリの描画順H
+4nanoem.gui.window.project.viewport.transparent.title透過背景を有効にするG
+.nanoem.gui.window.project.order.drawable.titleモデルの描画順H
 /nanoem.gui.window.project.order.transform.titleモデルの変形順>
 .nanoem.gui.window.project.physics-engine.title物理演算B
 5nanoem.gui.window.project.physics-engine.acceleration	加速度<
@@ -813,8 +813,8 @@ $nanoem.menu.file.export.motion.light照明モーション(&L)*
 再生(&P)&
 nanoem.menu.project.stop
 停止(&S)P
-nanoem.menu.project.viewport0ビューポート設定ダイアログを開くC
-nanoem.menu.project.order.draw!描画順ダイアログを開くH
+nanoem.menu.project.viewport0ビューポート設定ダイアログを開く7
+nanoem.menu.project.order.drawモデルの描画順H
 #nanoem.menu.project.order.transform!変形順ダイアログを開くU
 #nanoem.menu.project.viewport.detach.ビューポートウィンドウを分離(&D)H
 nanoem.menu.project.enable.loop%ループ再生を有効にする(&L)B
@@ -916,8 +916,8 @@ $nanoem.menu.model.select.morph.title	モーフL
 nanoem.menu.model.edgeエッジ設定'
 nanoem.menu.model.resetリセットK
 nanoem.menu.model.delete-active(現在選択中のモデルを削除(&D)(
-nanoem.menu.model.titleモデル(&M)L
-'nanoem.menu.accessory.draw-order-dialog!描画順ダイアログを開く>
+nanoem.menu.model.titleモデル(&M)F
+'nanoem.menu.accessory.draw-order-dialogアクセサリの描画順>
 "nanoem.menu.accessory.select.titleアクセサリを選択J
 'nanoem.menu.accessory.register-keyframeキーフレームを登録(&R)S
 %nanoem.menu.accessory.remove-keyframe*選択されたキーフレームを削除R
@@ -1186,8 +1186,17 @@ Ananoem.status.ERROR_DOCUMENT_MODEL_OUTSIDE_PARENT_STATE_NOT_FOUND3モーフの
 8nanoem.status.ERROR_DOCUMENT_MODEL_MORPH_STATE_CORRUPTED*モーフの状態が破損していますl
 ;nanoem.status.ERROR_DOCUMENT_MODEL_OUTSIDE_PARENT_CORRUPTED-モデルの外部親が破損していますl
 2nanoem.status.ERROR_DOCUMENT_SELF_SHADOW_CORRUPTED6セルフシャドウデータが破損しています�
-;nanoem.status.ERROR_DOCUMENT_SELF_SHADOW_KEYFRAME_CORRUPTEDBセルフシャドウのキーフレームが破損しています
-��F
+;nanoem.status.ERROR_DOCUMENT_SELF_SHADOW_KEYFRAME_CORRUPTEDBセルフシャドウのキーフレームが破損していますP
+7nanoem.gui.window.project.order.accessorydrawable.titleアクセサリ編集1
+$nanoem.gui.window.project.order.draw	描画順)
+"nanoem.gui.window.project.order.up上+
+$nanoem.gui.window.project.order.down下L
+.nanoem.gui.window.project.order.accessory.name名前（Enterで確定）X
+0nanoem.gui.window.project.order.accessory.before$モデルより前に描画する数[
+/nanoem.gui.window.project.order.accessory.after(残り %d 個はモデルの後に描画,
+"nanoem.gui.window.project.order.ok決定9
+&nanoem.gui.window.project.order.cancelキャンセル
+��F
 nanoem.gui.unimplemented*Currently Unavailable due to unimplemented
 nanoem.gui.cameraCamera 
 nanoem.gui.keyframe.copyCopy
@@ -1417,8 +1426,8 @@ Initialize5
 .nanoem.gui.window.project.viewport.size.presetSet from PresetF
 3nanoem.gui.window.project.viewport.size.preset.fromSelect from ...I
 .nanoem.gui.window.project.viewport.color.titleOutput Background ColorU
-4nanoem.gui.window.project.viewport.transparent.titleEnable Transparent BackgroundO
-.nanoem.gui.window.project.order.drawable.titleDrawing Model/Accessory OrderH
+4nanoem.gui.window.project.viewport.transparent.titleEnable Transparent BackgroundB
+.nanoem.gui.window.project.order.drawable.titleModel Draw OrderH
 /nanoem.gui.window.project.order.transform.titleTransform Model OrderD
 .nanoem.gui.window.project.physics-engine.titlePhysics SimulationE
 5nanoem.gui.window.project.physics-engine.accelerationAcceleration?
@@ -2021,8 +2030,8 @@ $nanoem.menu.file.export.motion.light&Light Motion&
 nanoem.menu.edit.title&Edit!
 nanoem.menu.project.play&Play!
 nanoem.menu.project.stop&Stop<
-nanoem.menu.project.viewportOpen Viewport Setting Dialog8
-nanoem.menu.project.order.drawOpen Draw Order DialogB
+nanoem.menu.project.viewportOpen Viewport Setting Dialog2
+nanoem.menu.project.order.drawModel Draw OrderB
 #nanoem.menu.project.order.transformOpen Transform Order Dialog>
 #nanoem.menu.project.viewport.detach&Detach Viewport Window<
 nanoem.menu.project.enable.loopEnable Playing with &Loop/
@@ -2123,8 +2132,8 @@ $nanoem.menu.model.select.morph.titleMorph?
 nanoem.menu.model.edgeEdge Configuration 
 nanoem.menu.model.resetReset7
 nanoem.menu.model.delete-active&Delete Active Model!
-nanoem.menu.model.title&ModelA
-'nanoem.menu.accessory.draw-order-dialogOpen Draw Order Dialog>
+nanoem.menu.model.title&Model?
+'nanoem.menu.accessory.draw-order-dialogAccessory Draw Order>
 "nanoem.menu.accessory.select.titleSelect Accessory from...N
 'nanoem.menu.accessory.register-keyframe#&Register Keyframe at Current FrameD
 %nanoem.menu.accessory.remove-keyframeRemove Selected Keyframe(s);
@@ -2396,8 +2405,18 @@ Ananoem.status.ERROR_DOCUMENT_MODEL_OUTSIDE_PARENT_STATE_NOT_FOUND'Model outsid
 8nanoem.status.ERROR_DOCUMENT_MODEL_MORPH_STATE_CORRUPTEDThe morph state is corruptedd
 ;nanoem.status.ERROR_DOCUMENT_MODEL_OUTSIDE_PARENT_CORRUPTED%The model outside parent is corruptedS
 2nanoem.status.ERROR_DOCUMENT_SELF_SHADOW_CORRUPTEDSelf shadow data is corruptedd
-;nanoem.status.ERROR_DOCUMENT_SELF_SHADOW_KEYFRAME_CORRUPTED%The self shadow keyframe is corrupted
-��=
+;nanoem.status.ERROR_DOCUMENT_SELF_SHADOW_KEYFRAME_CORRUPTED%The self shadow keyframe is corruptedK
+7nanoem.gui.window.project.order.accessorydrawable.titleEdit Accessories2
+$nanoem.gui.window.project.order.draw
+Draw order(
+"nanoem.gui.window.project.order.upUp,
+$nanoem.gui.window.project.order.downDownG
+.nanoem.gui.window.project.order.accessory.nameName (Enter to apply)S
+0nanoem.gui.window.project.order.accessory.beforeAccessories drawn before modelsV
+/nanoem.gui.window.project.order.accessory.after#Draw the remaining %d after models.(
+"nanoem.gui.window.project.order.okOK0
+&nanoem.gui.window.project.order.cancelCancel
+��=
 nanoem.gui.unimplemented!由于未实现，当前不可用
 nanoem.gui.camera相机"
 nanoem.gui.keyframe.copy复制!
@@ -2621,8 +2640,8 @@ $nanoem.gui.viewport.parameter.camera相机4
 .nanoem.gui.window.project.viewport.size.preset从预设设置@
 3nanoem.gui.window.project.viewport.size.preset.from	选择...D
 .nanoem.gui.window.project.viewport.color.title输出背景颜色J
-4nanoem.gui.window.project.viewport.transparent.title启用透明背景K
-.nanoem.gui.window.project.order.drawable.title模型/附件绘制顺序E
+4nanoem.gui.window.project.viewport.transparent.title启用透明背景D
+.nanoem.gui.window.project.order.drawable.title模型绘制顺序E
 /nanoem.gui.window.project.order.transform.title模型变形顺序>
 .nanoem.gui.window.project.physics-engine.title物理演算B
 5nanoem.gui.window.project.physics-engine.acceleration	加速度<
@@ -3219,8 +3238,8 @@ $nanoem.menu.file.export.motion.light照明动作(&L)'
 播放(&P)&
 nanoem.menu.project.stop
 停止(&S);
-nanoem.menu.project.viewport打开视口设置对话框=
-nanoem.menu.project.order.draw打开绘制顺序对话框B
+nanoem.menu.project.viewport打开视口设置对话框4
+nanoem.menu.project.order.draw模型绘制顺序B
 #nanoem.menu.project.order.transform打开变形顺序对话框=
 #nanoem.menu.project.viewport.detach分离视口窗口(&D)9
 nanoem.menu.project.enable.loop启用循环播放(&L)9
@@ -3324,8 +3343,8 @@ $nanoem.menu.model.select.morph.title表情 (Morph)@
 nanoem.menu.model.reset重置?
 nanoem.menu.model.delete-active删除当前选中模型(&D)%
 nanoem.menu.model.title
-模型(&M)F
-'nanoem.menu.accessory.draw-order-dialog打开绘制顺序对话框5
+模型(&M)=
+'nanoem.menu.accessory.draw-order-dialog附件绘制顺序5
 "nanoem.menu.accessory.select.title选择附件...J
 'nanoem.menu.accessory.register-keyframe在当前帧注册关键帧(&R)A
 %nanoem.menu.accessory.remove-keyframe删除选中的关键帧@
@@ -3600,4 +3619,13 @@ Ananoem.status.ERROR_DOCUMENT_MODEL_OUTSIDE_PARENT_STATE_NOT_FOUND$找不到模
 8nanoem.status.ERROR_DOCUMENT_MODEL_MORPH_STATE_CORRUPTED表情状态损坏Z
 ;nanoem.status.ERROR_DOCUMENT_MODEL_OUTSIDE_PARENT_CORRUPTED模型外部父节点损坏K
 2nanoem.status.ERROR_DOCUMENT_SELF_SHADOW_CORRUPTED自阴影数据损坏W
-;nanoem.status.ERROR_DOCUMENT_SELF_SHADOW_KEYFRAME_CORRUPTED自阴影关键帧损坏
+;nanoem.status.ERROR_DOCUMENT_SELF_SHADOW_KEYFRAME_CORRUPTED自阴影关键帧损坏G
+7nanoem.gui.window.project.order.accessorydrawable.title编辑附件4
+$nanoem.gui.window.project.order.draw绘制顺序,
+"nanoem.gui.window.project.order.up上移.
+$nanoem.gui.window.project.order.down下移T
+.nanoem.gui.window.project.order.accessory.name"附件名称（按 Enter 确认）R
+0nanoem.gui.window.project.order.accessory.before在模型前绘制的附件数X
+/nanoem.gui.window.project.order.accessory.after%其余 %d 个附件在模型后绘制,
+"nanoem.gui.window.project.order.ok确定0
+&nanoem.gui.window.project.order.cancel取消

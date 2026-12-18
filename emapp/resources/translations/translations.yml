@@ -1120,9 +1120,49 @@
     zh_CN: 启用透明背景
 - key: nanoem.gui.window.project.order.drawable.title
   phrase:
-    en_US: Drawing Model/Accessory Order
-    ja_JP: モデル・アクセサリの描画順
-    zh_CN: 模型/附件绘制顺序
+    en_US: Model Draw Order
+    ja_JP: モデルの描画順
+    zh_CN: 模型绘制顺序
+- key: nanoem.gui.window.project.order.draw
+  phrase:
+    en_US: Draw order
+    ja_JP: 描画順
+    zh_CN: 绘制顺序
+- key: nanoem.gui.window.project.order.up
+  phrase:
+    en_US: Up
+    ja_JP: 上
+    zh_CN: 上移
+- key: nanoem.gui.window.project.order.down
+  phrase:
+    en_US: Down
+    ja_JP: 下
+    zh_CN: 下移
+- key: nanoem.gui.window.project.order.accessory.name
+  phrase:
+    en_US: Name (Enter to apply)
+    ja_JP: 名前（Enterで確定）
+    zh_CN: 附件名称（按 Enter 确认）
+- key: nanoem.gui.window.project.order.accessory.before
+  phrase:
+    en_US: Accessories drawn before models
+    ja_JP: モデルより前に描画する数
+    zh_CN: 在模型前绘制的附件数
+- key: nanoem.gui.window.project.order.accessory.after
+  phrase:
+    en_US: Draw the remaining %d after models.
+    ja_JP: 残り %d 個はモデルの後に描画
+    zh_CN: 其余 %d 个附件在模型后绘制
+- key: nanoem.gui.window.project.order.ok
+  phrase:
+    en_US: OK
+    ja_JP: 決定
+    zh_CN: 确定
+- key: nanoem.gui.window.project.order.cancel
+  phrase:
+    en_US: Cancel
+    ja_JP: キャンセル
+    zh_CN: 取消
 - key: nanoem.gui.window.project.order.transform.title
   phrase:
     en_US: Transform Model Order
@@ -1130,9 +1170,9 @@
     zh_CN: 模型变形顺序
 - key: nanoem.gui.window.project.order.accessorydrawable.title
   phrase:
-    en_US: Accessory Draw Order
-    ja_JP: アクセサリの描画順
-    zh_CN: 附件绘制顺序
+    en_US: Edit Accessories
+    ja_JP: アクセサリ編集
+    zh_CN: 编辑附件
 - key: nanoem.gui.window.project.physics-engine.title
   phrase:
     en_US: Physics Simulation
@@ -4142,9 +4182,9 @@
   description: ''
 - key: nanoem.menu.project.order.draw
   phrase:
-    en_US: 'Open Draw Order Dialog'
-    ja_JP: '描画順ダイアログを開く'
-    zh_CN: '打开绘制顺序对话框'
+    en_US: Model Draw Order
+    ja_JP: モデルの描画順
+    zh_CN: 模型绘制顺序
   description: ''
 - key: nanoem.menu.project.order.transform
   phrase:
@@ -4754,9 +4794,9 @@
   description: ''
 - key: nanoem.menu.accessory.draw-order-dialog
   phrase:
-    en_US: 'Open Draw Order Dialog'
-    ja_JP: '描画順ダイアログを開く'
-    zh_CN: '打开绘制顺序对话框'
+    en_US: Accessory Draw Order
+    ja_JP: アクセサリの描画順
+    zh_CN: 附件绘制顺序
   description: ''
 - key: nanoem.menu.accessory.select.title
   phrase:
