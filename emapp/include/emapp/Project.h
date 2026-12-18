@@ -829,7 +829,7 @@ private:
     typedef tinystl::unordered_map<nanoem_u32_t, nanoem_u16_t, TinySTLAllocator> RedoObjectHandleMap;
     typedef tinystl::vector<const effect::OffscreenRenderTargetOption *, TinySTLAllocator>
         SortedOffscreenRenderTargetOptionList;
-    typedef tinystl::unordered_map<String, tinystl::pair<Effect *, int>, TinySTLAllocator> EffectReferenceMap;
+    typedef tinystl::unordered_map<Effect *, int, TinySTLAllocator> EffectReferenceMap;
     typedef tinystl::pair<String, DrawableSet> OffscreenRenderTargetDrawableSet;
 
     static Vector4UI16 internalQueryRectangle(RectangleType type, const Vector4UI16 &viewportRect,

@@ -1266,6 +1266,10 @@ Project::destroy() NANOEM_DECL_NOEXCEPT
          ++it) {
         deletingEffects.push_back(*it);
     }
+    // All effects are already scheduled for destruction. Do not release the same passives recursively.
+    m_allOffscreenRenderTargetEffectSets.clear();
+    m_allOffscreenRenderTargets.clear();
+    m_effectReferences.clear();
     m_loadedEffectSet.clear();
     for (EffectList::const_iterator it = deletingEffects.begin(), end = deletingEffects.end(); it != end; ++it) {
         destroyDetachedEffect(*it);
@@ -1297,7 +1301,6 @@ Project::destroy() NANOEM_DECL_NOEXCEPT
     m_renderPassStringMap.clear();
     m_renderPipelineStringMap.clear();
     m_redoObjectHandles.clear();
-    m_effectReferences.clear();
     m_effectOrderSet.clear();
     m_drawable2MotionPtrs.clear();
     m_indicesOfMaterialToAttachEffect.second.clear();
@@ -4225,8 +4228,13 @@ Project::createEffect()
 Effect *
 Project::findEffect(const URI &fileURI)
 {
-    EffectReferenceMap::iterator it = m_effectReferences.find(fileURI.absolutePath());
-    return it != m_effectReferences.end() ? it->second.first : nullptr;
+    // Archive entries share an absolute path but have distinct fragments.
+    for (Effect *effect : m_loadedEffectSet) {
+        if (effect->fileURI().equalsTo(fileURI)) {
+            return effect;
+        }
+    }
+    return nullptr;
 }
 
 const Effect *
@@ -4255,24 +4263,15 @@ void
 Project::destroyEffect(Effect *effect)
 {
     if (effect) {
-        EffectReferenceMap::iterator it2 = m_effectReferences.find(effect->fileURI().absolutePath());
-        bool deletable = true;
+        // Count references to the instance, including when a reload creates a second instance at the same URI.
+        EffectReferenceMap::iterator it2 = m_effectReferences.find(effect);
         if (it2 != m_effectReferences.end()) {
-            /* Why: Only decrement when the map still points at this instance. Stale path entries after a
-             * prior destroy left count 0 with a dangling Effect*; the next load reused the path, bumped
-             * the count on the dead pointer, and never freed the live effect's GPU resources. */
-            if (it2->second.first != effect) {
-                deletable = m_loadedEffectSet.find(effect) != m_loadedEffectSet.end();
+            if (--it2->second > 0) {
+                return;
             }
-            else if (--it2->second.second <= 0) {
-                m_effectReferences.erase(it2);
-                deletable = true;
-            }
-            else {
-                deletable = false;
-            }
+            m_effectReferences.erase(it2);
         }
-        if (deletable) {
+        {
             LoadedEffectSet::iterator it = m_loadedEffectSet.find(effect);
             if (it != m_loadedEffectSet.end()) {
                 m_loadedEffectSet.erase(effect);
@@ -6007,9 +6006,7 @@ Project::setEffectPluginEnabled(bool value)
 {
     if (isEffectPluginEnabled() != value) {
         EnumUtils::setEnabled(kEnableEffectPlugin, m_stateFlags, value);
-        for (EffectReferenceMap::const_iterator it = m_effectReferences.begin(), end = m_effectReferences.end();
-             it != end; ++it) {
-            Effect *effect = it->second.first;
+        for (Effect *effect : m_loadedEffectSet) {
             effect->setEnabled(value);
         }
         Error error;
@@ -6511,10 +6508,9 @@ Project::loadOffscreenRenderTargetEffect(Effect *ownerEffect, const Archiver *ar
                     cond.m_passiveEffect = targetEffect;
                     cond.m_hidden = cond.m_none = false;
                     newConditions.push_back(cond);
-                    m_allOffscreenRenderTargetEffectSets[ownerEffect].insert(targetEffect);
-                    /* Why: register load-time owner ref so releaseAll can destroyEffect once per passive
-                     * even if no drawable matched the condition. Slot assigns add separate refs. */
-                    addLoadedEffectSet(targetEffect);
+                    if (m_allOffscreenRenderTargetEffectSets[ownerEffect].insert(targetEffect).second) {
+                        addLoadedEffectSet(targetEffect);
+                    }
                 }
                 else {
                     bool hitCache = enableSourceCache && findSourceEffectCache(resolvedURI, output, error);
@@ -6530,10 +6526,9 @@ Project::loadOffscreenRenderTargetEffect(Effect *ownerEffect, const Archiver *ar
                                     ? FileUtils::canonicalizePath(URI::stringByDeletingLastPathComponent(filename),
                                           URI::lastPathComponent(filename))
                                     : filename);
-                            m_allOffscreenRenderTargetEffectSets[ownerEffect].insert(targetEffect);
-                            /* Why: register load-time owner ref so releaseAll can destroyEffect once per passive
-                             * even if no drawable matched the condition. Slot assigns add separate refs. */
-                            addLoadedEffectSet(targetEffect);
+                            if (m_allOffscreenRenderTargetEffectSets[ownerEffect].insert(targetEffect).second) {
+                                addLoadedEffectSet(targetEffect);
+                            }
                             if (enableSourceCache && !hitCache) {
                                 setSourceEffectCache(resolvedURI, output, error);
                             }
@@ -6558,10 +6553,9 @@ Project::loadOffscreenRenderTargetEffect(Effect *ownerEffect, const Archiver *ar
                     Effect *targetEffect = createEffect();
                     if (loadOffscreenRenderTargetEffectFromByteArray(
                             targetEffect, archiver, fileURI, condition, bytes, newConditions, progress, error)) {
-                        m_allOffscreenRenderTargetEffectSets[ownerEffect].insert(targetEffect);
-                        /* Why: register load-time owner ref so releaseAll can destroyEffect once per passive
-                         * even if no drawable matched the condition. Slot assigns add separate refs. */
-                        addLoadedEffectSet(targetEffect);
+                        if (m_allOffscreenRenderTargetEffectSets[ownerEffect].insert(targetEffect).second) {
+                            addLoadedEffectSet(targetEffect);
+                        }
                     }
                     else {
                         destroyDetachedEffect(targetEffect);
@@ -6618,10 +6612,9 @@ Project::loadOffscreenRenderTargetEffectFromEffectSourceMap(const Effect *ownerE
         }
     }
     if (loaded) {
-        m_allOffscreenRenderTargetEffectSets[ownerEffect].insert(targetEffect);
-        /* Why: register load-time owner ref so releaseAll can destroyEffect once per passive
-         * even if no drawable matched the condition. Slot assigns add separate refs. */
-        addLoadedEffectSet(targetEffect);
+        if (m_allOffscreenRenderTargetEffectSets[ownerEffect].insert(targetEffect).second) {
+            addLoadedEffectSet(targetEffect);
+        }
     }
     else {
         destroyDetachedEffect(targetEffect);
@@ -7599,22 +7592,7 @@ void
 Project::addLoadedEffectSet(Effect *value)
 {
     nanoem_parameter_assert(value, "value must not be NULL");
-    const String path(value->fileURI().absolutePath());
-    EffectReferenceMap::iterator it2 = m_effectReferences.find(path);
-    if (it2 != m_effectReferences.end()) {
-        /* Why: if a stale path entry pointed at a destroyed instance, rebind to the live effect
-         * instead of inflating a count that can never free this object. */
-        if (it2->second.first != value) {
-            it2->second.first = value;
-            it2->second.second = 1;
-        }
-        else {
-            it2->second.second++;
-        }
-    }
-    else {
-        m_effectReferences.insert(tinystl::make_pair(path, tinystl::make_pair(value, 1)));
-    }
+    ++m_effectReferences[value];
     m_loadedEffectSet.insert(value);
 }
 
