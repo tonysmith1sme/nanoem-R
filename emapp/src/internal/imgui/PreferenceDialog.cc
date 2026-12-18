@@ -8,7 +8,12 @@
 
 #include "emapp/Error.h"
 #include "emapp/Grid.h"
+#include "emapp/StringUtils.h"
 #include "emapp/private/CommonInclude.h"
+
+#if defined(_WIN32)
+#include "emapp/internal/Win32RendererPreference.h"
+#endif
 
 #include "undo/undo.h"
 
@@ -48,6 +53,59 @@ systemFontLabel(ITranslator *translator) NANOEM_DECL_NOEXCEPT
     return "Use System Font";
 }
 
+#if defined(_WIN32)
+static void
+drawRendererAdapter(BaseApplicationService *application, const ITranslator *translator)
+{
+    namespace gpu = win32renderer;
+    JSON_Object *pending = json_object(application->applicationPendingChangeConfiguration());
+    const JSON_Object *adapters = json_object_dotget_object(pending, gpu::kAdapters);
+    if (!adapters) {
+        return;
+    }
+    const char *highPerformance = translator->translate("nanoem.gui.window.preference.global.adapter.high-performance");
+    const char *system = translator->translate("nanoem.gui.window.preference.global.adapter.system");
+    const String requested(gpu::requestedAdapter(pending));
+    const char *preview = json_object_get_string(adapters, requested.c_str());
+    if (StringUtils::equals(requested.c_str(), gpu::kHighPerformance)) {
+        preview = highPerformance;
+    }
+    else if (StringUtils::equals(requested.c_str(), gpu::kSystem)) {
+        preview = system;
+    }
+    else if (!preview) {
+        preview = translator->translate("nanoem.gui.window.preference.global.adapter.unavailable");
+    }
+    ImGui::TextUnformatted(translator->translate("nanoem.gui.window.preference.global.adapter"));
+    if (ImGui::BeginCombo("##renderer-adapter", preview)) {
+        const auto addOption = [&](const char *id, const char *label) {
+            const bool selected = StringUtils::equals(requested.c_str(), id);
+            ImGui::PushID(id);
+            if (ImGui::Selectable(label, selected)) {
+                json_object_dotset_string(pending, gpu::kRequested, id);
+            }
+            if (selected) {
+                ImGui::SetItemDefaultFocus();
+            }
+            ImGui::PopID();
+        };
+        addOption(gpu::kHighPerformance, highPerformance);
+        addOption(gpu::kSystem, system);
+        for (size_t i = 0, count = json_object_get_count(adapters); i < count; ++i) {
+            const char *id = json_object_get_name(adapters, i);
+            addOption(id, json_object_get_string(adapters, id));
+        }
+        ImGui::EndCombo();
+    }
+    if (const char *active = json_object_dotget_string(pending, gpu::kActive)) {
+        ImGui::TextWrapped("%s  %s", translator->translate("nanoem.gui.window.preference.global.adapter.active"), active);
+    }
+    if (json_object_dotget_boolean(pending, gpu::kFallback) == 1) {
+        ImGui::TextWrapped("%s", translator->translate("nanoem.gui.window.preference.global.adapter.fallback"));
+    }
+}
+#endif
+
 static void
 requestFontReload(Project *project, ImGuiWindow *parent)
 {
@@ -69,8 +127,11 @@ bool
 PreferenceDialog::draw(Project *project)
 {
     bool visible = true;
-    if (open(
-            tr("nanoem.gui.window.preference.title"), kIdentifier, &visible, ImGui::GetFrameHeightWithSpacing() * 21)) {
+    float height = ImGui::GetFrameHeightWithSpacing() * 21;
+#if defined(_WIN32)
+    height += ImGui::GetFrameHeightWithSpacing() * 3;
+#endif
+    if (open(tr("nanoem.gui.window.preference.title"), kIdentifier, &visible, height)) {
         ITranslator *translator = application()->translator();
         ImGui::BeginTabBar("tabbar");
         if (ImGui::BeginTabItem(tr("nanoem.gui.window.preference.tab.global"))) {
@@ -87,6 +148,11 @@ PreferenceDialog::draw(Project *project)
                 }
                 ImGui::EndCombo();
             }
+#if defined(_WIN32)
+            if (StringUtils::equalsIgnoreCase(preference.rendererBackend(), BaseApplicationService::kRendererDirectX)) {
+                drawRendererAdapter(application(), translator);
+            }
+#endif
             ImGui::TextUnformatted(tr("nanoem.gui.window.preference.global.color-format"));
             if (ImGui::BeginCombo("##color-format", selectedPixelFormatString(preference.defaultColorPixelFormat()))) {
                 static const sg_pixel_format kPreferredColorPixelFormatMenuItems[] = {

@@ -1408,6 +1408,36 @@
     en_US: Renderer * Restarting the application required after changed
     ja_JP: レンダラ ※ 変更後要アプリケーション再起動
     zh_CN: 渲染器 * 更改后需要重启应用程序
+- key: nanoem.gui.window.preference.global.adapter
+  phrase:
+    en_US: Rendering GPU (restart required)
+    ja_JP: レンダリング用 GPU（変更後に再起動）
+    zh_CN: 渲染显卡（更改后重启生效）
+- key: nanoem.gui.window.preference.global.adapter.high-performance
+  phrase:
+    en_US: Prefer high performance
+    ja_JP: 高パフォーマンスを優先
+    zh_CN: 高性能优先
+- key: nanoem.gui.window.preference.global.adapter.system
+  phrase:
+    en_US: System default
+    ja_JP: システム既定
+    zh_CN: 系统默认
+- key: nanoem.gui.window.preference.global.adapter.active
+  phrase:
+    en_US: Active GPU
+    ja_JP: 使用中の GPU
+    zh_CN: 当前使用
+- key: nanoem.gui.window.preference.global.adapter.unavailable
+  phrase:
+    en_US: Selected GPU unavailable
+    ja_JP: 選択した GPU は使用できません
+    zh_CN: 所选显卡不可用
+- key: nanoem.gui.window.preference.global.adapter.fallback
+  phrase:
+    en_US: Using a fallback GPU for this session.
+    ja_JP: 現在は代替 GPU を使用しています。
+    zh_CN: 本次启动已改用备用显卡。
 - key: nanoem.gui.window.preference.global.color-format
   phrase:
     en_US: Color Format

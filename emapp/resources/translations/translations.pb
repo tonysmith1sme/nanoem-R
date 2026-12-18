@@ -1,5 +1,5 @@
 
-��@
+��@
 nanoem.gui.unimplemented$未実装のため現在利用不可
 nanoem.gui.camera	カメラ%
 nanoem.gui.keyframe.copy	コピー'
@@ -280,7 +280,13 @@ $nanoem.gui.window.model.menu.type.uv拡張 UV モーフ;
 "nanoem.gui.window.model.menu.jointジョイント<
 &nanoem.gui.window.model.menu.soft-bodyソフトボディD
 "nanoem.gui.window.preference.titleアプリケーション設定n
-,nanoem.gui.window.preference.global.renderer>レンダラ ※ 変更後要アプリケーション再起動O
+,nanoem.gui.window.preference.global.renderer>レンダラ ※ 変更後要アプリケーション再起動c
++nanoem.gui.window.preference.global.adapter4レンダリング用 GPU（変更後に再起動）a
+<nanoem.gui.window.preference.global.adapter.high-performance!高パフォーマンスを優先H
+2nanoem.gui.window.preference.global.adapter.systemシステム既定F
+2nanoem.gui.window.preference.global.adapter.active使用中の GPUd
+7nanoem.gui.window.preference.global.adapter.unavailable)選択した GPU は使用できませんg
+4nanoem.gui.window.preference.global.adapter.fallback/現在は代替 GPU を使用しています。O
 0nanoem.gui.window.preference.global.color-formatカラーフォーマットE
 6nanoem.gui.window.preference.global.color-format.rgba8RGBA8 (SDR)I
 8nanoem.gui.window.preference.global.color-format.rgb10a2RGB10A2 (HDR)H
@@ -1181,7 +1187,7 @@ Ananoem.status.ERROR_DOCUMENT_MODEL_OUTSIDE_PARENT_STATE_NOT_FOUND3モーフの
 ;nanoem.status.ERROR_DOCUMENT_MODEL_OUTSIDE_PARENT_CORRUPTED-モデルの外部親が破損していますl
 2nanoem.status.ERROR_DOCUMENT_SELF_SHADOW_CORRUPTED6セルフシャドウデータが破損しています�
 ;nanoem.status.ERROR_DOCUMENT_SELF_SHADOW_KEYFRAME_CORRUPTEDBセルフシャドウのキーフレームが破損しています
-��F
+��F
 nanoem.gui.unimplemented*Currently Unavailable due to unimplemented
 nanoem.gui.cameraCamera 
 nanoem.gui.keyframe.copyCopy
@@ -1472,7 +1478,14 @@ Rigid Body+
 "nanoem.gui.window.model.menu.jointJoint3
 &nanoem.gui.window.model.menu.soft-body	Soft Body<
 "nanoem.gui.window.preference.titleApplication Preferencel
-,nanoem.gui.window.preference.global.renderer<Renderer * Restarting the application required after changed@
+,nanoem.gui.window.preference.global.renderer<Renderer * Restarting the application required after changedO
++nanoem.gui.window.preference.global.adapter Rendering GPU (restart required)W
+<nanoem.gui.window.preference.global.adapter.high-performancePrefer high performanceD
+2nanoem.gui.window.preference.global.adapter.systemSystem default@
+2nanoem.gui.window.preference.global.adapter.active
+Active GPUS
+7nanoem.gui.window.preference.global.adapter.unavailableSelected GPU unavailable^
+4nanoem.gui.window.preference.global.adapter.fallback&Using a fallback GPU for this session.@
 0nanoem.gui.window.preference.global.color-formatColor FormatE
 6nanoem.gui.window.preference.global.color-format.rgba8RGBA8 (SDR)I
 8nanoem.gui.window.preference.global.color-format.rgb10a2RGB10A2 (HDR)H
@@ -2384,7 +2397,7 @@ Ananoem.status.ERROR_DOCUMENT_MODEL_OUTSIDE_PARENT_STATE_NOT_FOUND'Model outsid
 ;nanoem.status.ERROR_DOCUMENT_MODEL_OUTSIDE_PARENT_CORRUPTED%The model outside parent is corruptedS
 2nanoem.status.ERROR_DOCUMENT_SELF_SHADOW_CORRUPTEDSelf shadow data is corruptedd
 ;nanoem.status.ERROR_DOCUMENT_SELF_SHADOW_KEYFRAME_CORRUPTED%The self shadow keyframe is corrupted
-��=
+��=
 nanoem.gui.unimplemented!由于未实现，当前不可用
 nanoem.gui.camera相机"
 nanoem.gui.keyframe.copy复制!
@@ -2665,7 +2678,13 @@ $nanoem.gui.window.model.menu.type.uv附加 UV 表情G
 "nanoem.gui.window.model.menu.joint关节 (Joint)0
 &nanoem.gui.window.model.menu.soft-body软体8
 "nanoem.gui.window.preference.title应用程序设置]
-,nanoem.gui.window.preference.global.renderer-渲染器 * 更改后需要重启应用程序@
+,nanoem.gui.window.preference.global.renderer-渲染器 * 更改后需要重启应用程序V
++nanoem.gui.window.preference.global.adapter'渲染显卡（更改后重启生效）O
+<nanoem.gui.window.preference.global.adapter.high-performance高性能优先B
+2nanoem.gui.window.preference.global.adapter.system系统默认B
+2nanoem.gui.window.preference.global.adapter.active当前使用P
+7nanoem.gui.window.preference.global.adapter.unavailable所选显卡不可用\
+4nanoem.gui.window.preference.global.adapter.fallback$本次启动已改用备用显卡。@
 0nanoem.gui.window.preference.global.color-format颜色格式E
 6nanoem.gui.window.preference.global.color-format.rgba8RGBA8 (SDR)I
 8nanoem.gui.window.preference.global.color-format.rgb10a2RGB10A2 (HDR)H
