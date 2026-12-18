@@ -578,68 +578,50 @@ EffectParameterDialog::layoutRenderTargetImage(
 void
 EffectParameterDialog::layoutParameterEditor(const effect::UIWidgetParameter *it)
 {
-    if (it->m_visible) {
-        const String &name = it->m_name;
-        ImGui::TextUnformatted(name.c_str());
+    if (!it->m_visible || !it->m_valuePtr || it->m_valuePtr->empty()) {
+        return;
+    }
+    ImGui::PushID(it->m_valuePtr);
+    ImGui::TextUnformatted(it->m_name.c_str());
+    Vector4 &values = it->m_valuePtr->front();
+    const char *label = "##value";
+    if (it->m_widgetType == effect::UIWidgetParameter::kUIWidgetTypeCheckbox) {
+        bool checked = values.x != 0;
+        if (ImGui::Checkbox(label, &checked)) {
+            values = Vector4(checked ? 1.0f : 0.0f);
+        }
+    }
+    else if (it->m_widgetType == effect::UIWidgetParameter::kUIWidgetTypeColor) {
+        ImGui::ColorEdit3(label, glm::value_ptr(values));
+    }
+    else {
+        const bool integer = it->m_parameterType == effect::kParameterTypeInt;
+        const int count = it->m_parameterType == effect::kParameterTypeFloat4 ? 4 : 1;
+        const ImGuiDataType type = integer ? ImGuiDataType_S32 : ImGuiDataType_Float;
+        int intValue = integer ? static_cast<int>(values.x) : 0;
+        const glm::ivec2 bounds = integer ? glm::ivec2(it->range) : glm::ivec2(0);
+        void *data = integer ? static_cast<void *>(&intValue) : glm::value_ptr(values);
+        const void *minimum = integer ? static_cast<const void *>(&bounds.x) : &it->range.x;
+        const void *maximum = integer ? static_cast<const void *>(&bounds.y) : &it->range.y;
+        bool changed = false;
         switch (it->m_widgetType) {
-        case effect::UIWidgetParameter::kUIWidgetTypeCheckbox: {
-            bool checked = it->m_valuePtr->data()[0].x != 0;
-            if (ImGui::Checkbox(name.c_str(), &checked)) {
-                it->m_valuePtr->data()[0].x = checked ? 1.0f : 0.0f;
-            }
+        case effect::UIWidgetParameter::kUIWidgetTypeNumeric:
+            changed = ImGui::InputScalarN(label, type, data, count);
             break;
-        }
-        case effect::UIWidgetParameter::kUIWidgetTypeColor: {
-            ImGui::ColorEdit3(name.c_str(), glm::value_ptr(it->m_valuePtr->data()[0]));
+        case effect::UIWidgetParameter::kUIWidgetTypeSlider:
+            changed = ImGui::SliderScalarN(label, type, data, count, minimum, maximum);
             break;
-        }
-        case effect::UIWidgetParameter::kUIWidgetTypeNumeric: {
-            effect::ParameterType type = it->m_parameterType;
-            Vector4 &values = it->m_valuePtr->data()[0];
-            if (type >= effect::kParameterTypeFloat && type <= effect::kParameterTypeFloat4) {
-                ImGui::InputFloat4(name.c_str(), glm::value_ptr(values));
-            }
-            else if (type >= effect::kParameterTypeInt && type <= effect::kParameterTypeInt4) {
-                const glm::ivec2 range(it->range);
-                Vector4SI32 v(values);
-                ImGui::InputInt4(name.c_str(), glm::value_ptr(v));
-                values = Vector4(v);
-            }
+        case effect::UIWidgetParameter::kUIWidgetTypeSpinner:
+            changed = ImGui::DragScalarN(label, type, data, count, integer ? 1.0f : 0.01f, minimum, maximum);
             break;
-        }
-        case effect::UIWidgetParameter::kUIWidgetTypeSlider: {
-            effect::ParameterType type = it->m_parameterType;
-            Vector4 &values = it->m_valuePtr->data()[0];
-            if (type >= effect::kParameterTypeFloat && type <= effect::kParameterTypeFloat4) {
-                ImGui::SliderFloat4(name.c_str(), glm::value_ptr(values), it->range.x, it->range.y, "%.3f");
-            }
-            else if (type >= effect::kParameterTypeInt && type <= effect::kParameterTypeInt4) {
-                const glm::ivec2 range(it->range);
-                Vector4SI32 v(values);
-                ImGui::SliderInt4(name.c_str(), glm::value_ptr(v), range.x, range.y, "%d");
-                values = Vector4(v);
-            }
-            break;
-        }
-        case effect::UIWidgetParameter::kUIWidgetTypeSpinner: {
-            const nanoem_f32_t step = 0.01f;
-            effect::ParameterType type = it->m_parameterType;
-            Vector4 &values = it->m_valuePtr->data()[0];
-            if (type >= effect::kParameterTypeFloat && type <= effect::kParameterTypeFloat4) {
-                ImGui::DragFloat4(name.c_str(), glm::value_ptr(values), it->range.x, it->range.y, step);
-            }
-            else if (type >= effect::kParameterTypeInt && type <= effect::kParameterTypeInt4) {
-                const glm::ivec2 range(it->range);
-                Vector4SI32 v(values);
-                ImGui::DragInt4(name.c_str(), glm::value_ptr(v), range.x, range.y);
-                values = Vector4(v);
-            }
-            break;
-        }
         default:
             break;
         }
+        if (changed && count == 1) {
+            values = Vector4(integer ? nanoem_f32_t(intValue) : values.x);
+        }
     }
+    ImGui::PopID();
 }
 
 void

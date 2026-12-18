@@ -713,31 +713,29 @@ UIWidgetParameter::UIWidgetParameter(ParameterType parameterType, const Annotati
     : m_widgetType(UIWidgetParameter::kUIWidgetTypeMaxEnum)
     , m_parameterType(parameterType)
     , m_valuePtr(valuePtr)
+    , range(0.0f)
     , m_visible(true)
 {
     AnnotationMap::const_iterator it = annotations.findAnnotation("UIName");
     if (it != annotations.end()) {
         StringUtils::getUtf8String(it->second.m_string, NANOEM_CODEC_TYPE_SJIS, factory, m_name);
     }
-    AnnotationMap::const_iterator widgetType = annotations.findAnnotation("UIWidget");
-    AnnotationMap::const_iterator visible = annotations.findAnnotation("UIVisible");
-    if (widgetType != annotations.end()) {
-        const String &widgetString = widgetType->second.m_string;
-        if (StringUtils::equals(widgetString.c_str(), "Color")) {
-            m_widgetType = UIWidgetParameter::kUIWidgetTypeColor;
-        }
-        else if (StringUtils::equals(widgetString.c_str(), "Numeric")) {
-            m_widgetType = UIWidgetParameter::kUIWidgetTypeNumeric;
-        }
-        else if (StringUtils::equals(widgetString.c_str(), "Slider")) {
-            m_widgetType = UIWidgetParameter::kUIWidgetTypeSlider;
-        }
-        else if (StringUtils::equals(widgetString.c_str(), "Spinner")) {
-            m_widgetType = UIWidgetParameter::kUIWidgetTypeSpinner;
-        }
+    const String widget = annotations.stringAnnotation("UIWidget", String());
+    if (parameterType == kParameterTypeBool || StringUtils::equalsIgnoreCase(widget.c_str(), "Checkbox")) {
+        m_widgetType = kUIWidgetTypeCheckbox;
     }
-    else if (visible != annotations.end() && visible->second.toBool()) {
-        m_widgetType = UIWidgetParameter::kUIWidgetTypeCheckbox;
+    else if (StringUtils::equalsIgnoreCase(widget.c_str(), "Color") && parameterType == kParameterTypeFloat4) {
+        m_widgetType = kUIWidgetTypeColor;
+    }
+    else if (widget.empty() || StringUtils::equalsIgnoreCase(widget.c_str(), "Numeric")) {
+        m_widgetType = kUIWidgetTypeNumeric;
+    }
+    else if (StringUtils::equalsIgnoreCase(widget.c_str(), "Slider")) {
+        m_widgetType = kUIWidgetTypeSlider;
+        range.y = 1.0f;
+    }
+    else if (StringUtils::equalsIgnoreCase(widget.c_str(), "Spinner")) {
+        m_widgetType = kUIWidgetTypeSpinner;
     }
     AnnotationMap::const_iterator it3 = annotations.findAnnotation("UIMin");
     if (it3 != annotations.end()) {

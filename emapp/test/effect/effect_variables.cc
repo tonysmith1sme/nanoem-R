@@ -134,6 +134,29 @@ TEST_CASE("effect_material_map_only_masks_builtin_main_in_scene_capture", "[emap
     CHECK(hasTechnique(Effect::kPassTypeObject));
 }
 
+TEST_CASE("effect_dialog_widget_types_and_ranges_follow_annotations", "[emapp][effect]")
+{
+    using namespace nanoem::effect;
+    AnnotationMap annotations;
+    annotations["uivisible"].m_bool = true;
+    UIWidgetParameter toggle(kParameterTypeBool, annotations, nullptr, nullptr);
+    CHECK(toggle.m_widgetType == UIWidgetParameter::kUIWidgetTypeCheckbox);
+    UIWidgetParameter numeric(kParameterTypeFloat, annotations, nullptr, nullptr);
+    CHECK(numeric.m_widgetType == UIWidgetParameter::kUIWidgetTypeNumeric);
+    annotations["uiwidget"].m_string = "slider";
+    UIWidgetParameter slider(kParameterTypeFloat, annotations, nullptr, nullptr);
+    CHECK(slider.m_widgetType == UIWidgetParameter::kUIWidgetTypeSlider);
+    CHECK(slider.range == Vector2(0.0f, 1.0f));
+    annotations["uiwidget"].m_string = "Spinner";
+    annotations["uimin"].m_int = 15000;
+    annotations["uimax"].m_int = 1;
+    annotations["uivisible"].m_bool = false;
+    UIWidgetParameter spinner(kParameterTypeInt, annotations, nullptr, nullptr);
+    CHECK(spinner.m_widgetType == UIWidgetParameter::kUIWidgetTypeSpinner);
+    CHECK(spinner.range == Vector2(1.0f, 15000.0f));
+    CHECK_FALSE(spinner.m_visible);
+}
+
 TEST_CASE("effect_dialog_attachments_release_only_their_own_binding", "[emapp][effect]")
 {
     TestScope scope;

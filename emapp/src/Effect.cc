@@ -2753,33 +2753,30 @@ Effect::getAllUIWidgetParameters(UIWidgetParameterList &value)
 {
     value.clear();
     nanoem_unicode_string_factory_t *factory = m_project->unicodeStringFactory();
-    for (IntParameterUniformMap::iterator it = m_intParameterUniforms.begin(), end = m_intParameterUniforms.end();
-         it != end; ++it) {
-        NonSemanticParameter &parameter = it->second;
+    const auto append = [&value, factory](NonSemanticParameter &parameter, ParameterType type) {
         const AnnotationMap &annotations = parameter.m_annotations;
         if (annotations.findAnnotation("UIWidget") != annotations.end() ||
             annotations.findAnnotation("UIVisible") != annotations.end()) {
-            value.push_back(UIWidgetParameter(kParameterTypeInt, annotations, &parameter.m_values, factory));
+            UIWidgetParameter widget(type, annotations, &parameter.m_values, factory);
+            if (widget.m_name.empty()) {
+                widget.m_name = parameter.m_name;
+            }
+            if (widget.m_visible && widget.m_widgetType != UIWidgetParameter::kUIWidgetTypeMaxEnum) {
+                value.push_back(widget);
+            }
         }
+    };
+    for (auto &item : m_boolParameterUniforms) {
+        append(item.second, kParameterTypeBool);
     }
-    for (FloatParameterUniformMap::iterator it = m_floatParameterUniforms.begin(), end = m_floatParameterUniforms.end();
-         it != end; ++it) {
-        NonSemanticParameter &parameter = it->second;
-        const AnnotationMap &annotations = parameter.m_annotations;
-        if (annotations.findAnnotation("UIWidget") != annotations.end() ||
-            annotations.findAnnotation("UIVisible") != annotations.end()) {
-            value.push_back(UIWidgetParameter(kParameterTypeFloat, annotations, &parameter.m_values, factory));
-        }
+    for (auto &item : m_intParameterUniforms) {
+        append(item.second, kParameterTypeInt);
     }
-    for (VectorParameterUniformMap::iterator it = m_vectorParameterUniforms.begin(),
-                                             end = m_vectorParameterUniforms.end();
-         it != end; ++it) {
-        NonSemanticParameter &parameter = it->second;
-        const AnnotationMap &annotations = it->second.m_annotations;
-        if (annotations.findAnnotation("UIWidget") != annotations.end() ||
-            annotations.findAnnotation("UIVisible") != annotations.end()) {
-            value.push_back(UIWidgetParameter(kParameterTypeFloat4, annotations, &parameter.m_values, factory));
-        }
+    for (auto &item : m_floatParameterUniforms) {
+        append(item.second, kParameterTypeFloat);
+    }
+    for (auto &item : m_vectorParameterUniforms) {
+        append(item.second, kParameterTypeFloat4);
     }
 }
 
