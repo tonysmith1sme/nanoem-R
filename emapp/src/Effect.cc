@@ -5918,8 +5918,8 @@ Effect::resetPassDescription()
     Inline::clearZeroMemory(m_currentRenderTargetPassDescription);
     Inline::clearZeroMemory(m_currentNamedDepthStencilImageDescription.second);
     Inline::clearZeroMemory(colorImageDesc);
-    m_currentNamedPrimaryRenderTargetColorImageDescription.first.clear();
-    m_currentNamedDepthStencilImageDescription.first.clear();
+    m_currentNamedPrimaryRenderTargetColorImageDescription.first = String();
+    m_currentNamedDepthStencilImageDescription.first = String();
     // Use the same implicit outputs at entry and after RenderColorTarget0=
     // or RenderDepthStencilTarget=, including the single-sample resolve chain.
     setRenderTargetColorImageDescription(nullptr, 0, String());
@@ -6312,7 +6312,7 @@ Effect::setRenderTargetColorImageDescription(const IDrawable *drawable, size_t r
         m_currentRenderTargetPassDescription.color_attachments[renderTargetIndex].image = { SG_INVALID_ID };
         if (renderTargetIndex == 0) {
             Inline::clearZeroMemory(destColorImageDescription);
-            m_currentNamedPrimaryRenderTargetColorImageDescription.first.clear();
+            m_currentNamedPrimaryRenderTargetColorImageDescription.first = String();
             if (!m_project->getOriginOffscreenRenderPassColorImageDescription(
                     m_currentRenderTargetPassDescription, destColorImageDescription) &&
                 !m_project->getScriptExternalRenderPassColorImageDescription(
