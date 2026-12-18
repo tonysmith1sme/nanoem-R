@@ -23,7 +23,12 @@ LazyReloadEffectCommand::execute(Project *project)
 {
     Progress progress(project, 0);
     Error error;
-    project->reloadDrawableEffect(m_value, progress, error);
+    if (!project->reloadDrawableEffect(m_value, progress, error) && !error.isCancelled()) {
+        if (!error.hasReason()) {
+            error = Error("Cannot reload the selected effect", 0, Error::kDomainTypeApplication);
+        }
+        error.notify(project->eventPublisher());
+    }
 }
 
 void

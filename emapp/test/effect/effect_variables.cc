@@ -157,6 +157,41 @@ TEST_CASE("effect_dialog_widget_types_and_ranges_follow_annotations", "[emapp][e
     CHECK_FALSE(spinner.m_visible);
 }
 
+TEST_CASE("effect_dialog_reload_preserves_main_and_offscreen_overrides", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr o = scope.createProject();
+    Project *project = o->m_project;
+    project->setEffectPluginEnabled(true);
+    Accessory *source = o->createAccessory();
+    Model *model = o->createModel();
+    project->addAccessory(source);
+    project->addModel(model);
+    Effect *owner = o->createSourceEffect(source, "effects/offscreen.fx", true);
+    REQUIRE(owner);
+    const URI uri(owner->fileURI());
+    const String name("s_normalMapRenderTarget");
+    REQUIRE(model->findOffscreenPassiveRenderTargetEffect(name));
+    source->setOffscreenPassiveRenderTargetEffectEnabled(Effect::kOffscreenOwnerNameMain, false);
+    project->setOffscreenPassiveRenderTargetEffect(name, model, nullptr);
+    model->setOffscreenPassiveRenderTargetEffectEnabled(name, false);
+    Progress progress(project, 0);
+    Error error;
+    REQUIRE(project->reloadDrawableEffect(source, progress, error));
+    REQUIRE_FALSE(error.hasReason());
+    Effect *replacement = project->resolveEffect(source);
+    REQUIRE(replacement);
+    CHECK(replacement != owner);
+    CHECK(replacement->fileURI().equalsTo(uri));
+    CHECK(replacement->isPassUniformBufferInspectionEnabled());
+    CHECK_FALSE(source->isOffscreenPassiveRenderTargetEffectEnabled(Effect::kOffscreenOwnerNameMain));
+    CHECK_FALSE(model->isOffscreenPassiveRenderTargetEffectEnabled(name));
+    CHECK_FALSE(model->findOffscreenPassiveRenderTargetEffect(name));
+    replacement->setFileURI(URI::createFromFilePath("missing-reload-effect.fx"));
+    CHECK_FALSE(project->reloadDrawableEffect(source, progress, error));
+    CHECK(project->resolveEffect(source) == replacement);
+}
+
 TEST_CASE("effect_dialog_attachments_release_only_their_own_binding", "[emapp][effect]")
 {
     TestScope scope;

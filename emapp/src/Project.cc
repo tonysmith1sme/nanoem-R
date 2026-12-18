@@ -1851,6 +1851,10 @@ Project::reloadAllDrawableEffects(Progress &progress, Error &error)
     bool result = true;
     for (DrawableList::const_iterator it = m_drawableOrderList.begin(), end = m_drawableOrderList.end(); it != end;
          ++it) {
+        const Effect *effect = resolveEffect(*it);
+        if (!effect || effect->fileURI().isEmpty() || effect->fileURI().hasFragment()) {
+            continue;
+        }
         result = reloadDrawableEffect(*it, progress, error);
         if (!result) {
             break;
@@ -1875,22 +1879,42 @@ Project::reloadDrawableEffect(Progress &progress, Error &error)
 bool
 Project::reloadDrawableEffect(IDrawable *drawable, Progress &progress, Error &error)
 {
-    bool succeeded = false;
-    if (Effect *lastEffect = resolveEffect(drawable)) {
-        if (loadAttachedDrawableEffect(drawable, false, progress, error)) {
-            /* Why: internalSetDrawableActiveEffect already releases the previous active effect when the
-             * new instance differs. Extra manual -- plus destroyEffect double-decremented refcount and
-             * could destroy the newly attached effect when findEffect reused the same path. */
-            if (Effect *ownerEffect = resolveEffect(drawable)) {
-                if (ownerEffect != lastEffect) {
-                    cancelRenderOffscreenRenderTarget(lastEffect);
-                }
-                applyAllDrawablesToOffscreenRenderTargetEffect(drawable, ownerEffect);
-            }
-            succeeded = true;
+    Effect *previous = resolveEffect(drawable);
+    if (!previous || previous->fileURI().isEmpty() || previous->fileURI().hasFragment()) {
+        return false;
+    }
+    // A manually assigned Main effect need not share the model or accessory's basename.
+    const URI fileURI(previous->fileURI());
+    Effect *replacement = createEffect();
+    URI sourceURI;
+    const bool loaded = StringUtils::equalsIgnoreCase(fileURI.pathExtension().c_str(), Effect::kBinaryFileExtension)
+        ? loadEffectFromBinary(fileURI, replacement, progress, error)
+        : loadEffectFromSource(fileURI, replacement, false, sourceURI, progress, error);
+    if (!loaded || error.hasReason() || error.isCancelled()) {
+        destroyDetachedEffect(replacement);
+        return false;
+    }
+    replacement->setPassUniformBufferInspectionEnabled(previous->isPassUniformBufferInspectionEnabled());
+    // Register the new owner before releasing the old one. Only newly declared targets need defaults.
+    StringSet preservedTargets;
+    const auto it = m_allOffscreenRenderTargets.find(previous);
+    if (it != m_allOffscreenRenderTargets.end()) {
+        for (const auto &item : it->second) {
+            preservedTargets.insert(item.first);
         }
     }
-    return succeeded;
+    createAllOffscreenRenderTargets(
+        replacement, nullptr, IncludeEffectSourceMap(), isEffectPluginEnabled(), false, progress, error);
+    if (error.hasReason() || error.isCancelled()) {
+        destroyDetachedEffect(replacement);
+        return false;
+    }
+    setOffscreenPassiveRenderTargetEffect(Effect::kOffscreenOwnerNameMain, drawable, replacement);
+    for (IDrawable *item : m_drawableOrderList) {
+        applyDrawableToOffscreenRenderTargetEffect(item, replacement, &preservedTargets);
+    }
+    forceResetAllPasses();
+    return true;
 }
 
 void
@@ -5249,6 +5273,17 @@ Project::releaseAllOffscreenRenderTarget(Effect *ownerEffect)
         }
         m_allOffscreenRenderTargets.erase(it);
         for (const String &name : names) {
+            // Named slots belong to the drawable and can still be used by a second owner during a reload.
+            bool inUse = false;
+            for (const auto &owner : m_allOffscreenRenderTargets) {
+                if (owner.second.find(name) != owner.second.end()) {
+                    inUse = true;
+                    break;
+                }
+            }
+            if (inUse) {
+                continue;
+            }
             for (IDrawable *drawable : m_drawableOrderList) {
                 setOffscreenPassiveRenderTargetEffect(name, drawable, nullptr);
             }
@@ -7445,7 +7480,8 @@ Project::applyAllDrawablesToOffscreenRenderTargetEffect(IDrawable *ownerDrawable
 }
 
 void
-Project::applyDrawableToOffscreenRenderTargetEffect(IDrawable *drawable, Effect *ownerEffect)
+Project::applyDrawableToOffscreenRenderTargetEffect(
+    IDrawable *drawable, Effect *ownerEffect, const StringSet *preservedTargets)
 {
     OffscreenRenderTargetConditionListMap::const_iterator it = m_allOffscreenRenderTargets.find(ownerEffect);
     if (it != m_allOffscreenRenderTargets.end()) {
@@ -7454,6 +7490,9 @@ Project::applyDrawableToOffscreenRenderTargetEffect(IDrawable *drawable, Effect 
                                                                         end2 = conditionMap.end();
              it2 != end2; ++it2) {
             const String &ownerName = it2->first;
+            if (preservedTargets && preservedTargets->find(ownerName) != preservedTargets->end()) {
+                continue;
+            }
             const OffscreenRenderTargetConditionList &conditions = it2->second;
             bool matched = false;
             for (OffscreenRenderTargetConditionList::const_iterator it3 = conditions.begin(), end3 = conditions.end();

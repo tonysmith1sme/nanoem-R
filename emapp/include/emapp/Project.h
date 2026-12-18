@@ -850,7 +850,8 @@ private:
         Progress &progress, Error &error);
     void applyAllOffscreenRenderTargetEffectsToDrawable(IDrawable *drawable);
     void applyAllDrawablesToOffscreenRenderTargetEffect(IDrawable *ownerDrawable, Effect *ownerEffect);
-    void applyDrawableToOffscreenRenderTargetEffect(IDrawable *drawable, Effect *ownerEffect);
+    void applyDrawableToOffscreenRenderTargetEffect(
+        IDrawable *drawable, Effect *ownerEffect, const StringSet *preservedTargets = nullptr);
     void loadOffscreenRenderTargetEffect(Effect *ownerEffect, const Archiver *archiver,
         const IncludeEffectSourceMap &includeEffectSources, const StringPair &condition, bool enableEffectPlugin,
         bool enableSourceCache, OffscreenRenderTargetConditionList &newConditions, Progress &progress, Error &error);
