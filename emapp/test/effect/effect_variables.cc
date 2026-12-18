@@ -105,6 +105,29 @@ extractMatrix(const Effect::NamedByteArrayMap &uniformBuffer, const char *name)
 
 } /* namespace anonymous */
 
+TEST_CASE("effect_main_visibility_survives_offscreen_swaps", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr o = scope.createProject();
+    Model *model = o->createModel();
+    Accessory *accessory = o->createAccessory();
+    o->m_project->addModel(model);
+    o->m_project->addAccessory(accessory);
+    IDrawable *drawables[] = { model, accessory };
+    for (IDrawable *drawable : drawables) {
+        const String &main = Effect::kOffscreenOwnerNameMain;
+        IEffect *original = drawable->activeEffect();
+        REQUIRE(drawable->isOffscreenPassiveRenderTargetEffectEnabled(main));
+        drawable->setOffscreenPassiveRenderTargetEffectEnabled(main, false);
+        drawable->setActiveEffect(nullptr);
+        drawable->setActiveEffect(original);
+        CHECK_FALSE(drawable->isOffscreenPassiveRenderTargetEffectEnabled(main));
+        CHECK(drawable->findOffscreenPassiveRenderTargetEffect(main) == original);
+        drawable->setOffscreenPassiveRenderTargetEffectEnabled(main, true);
+        CHECK(drawable->isOffscreenPassiveRenderTargetEffectEnabled(main));
+    }
+}
+
 TEST_CASE("effect_empty_shadow_technique_suppresses_the_default_draw", "[emapp][effect]")
 {
     TestScope scope;

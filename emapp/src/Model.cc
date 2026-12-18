@@ -5795,6 +5795,11 @@ Model::setActiveEffect(IEffect *value)
      * Main slot there destroyed the offscreen owner mid-pass and crashed cancelRenderOffscreenRenderTarget
      * (SIGBUS into unmapped IOAccelerator). Slot refcount balance lives in
      * Project::setOffscreenPassiveRenderTargetEffect instead. */
+    // Temporary offscreen effect swaps must preserve the user's Main visibility.
+    const auto it = m_offscreenPassiveRenderTargetEffects.find(Effect::kOffscreenOwnerNameMain);
+    if (it != m_offscreenPassiveRenderTargetEffects.end()) {
+        effect.m_enabled = it->second.m_enabled;
+    }
     m_offscreenPassiveRenderTargetEffects[Effect::kOffscreenOwnerNameMain] = effect;
 }
 

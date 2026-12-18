@@ -7300,6 +7300,10 @@ Project::drawViewport(IEffect::ScriptOrderType order, IDrawable::DrawType type)
              it2 != end2; ++it2) {
             IDrawable *drawable = *it2;
             if (drawableSet.find(drawable) != drawableSet.end()) {
+                if (order == IEffect::kScriptOrderTypeStandard &&
+                    !drawable->isOffscreenPassiveRenderTargetEffectEnabled(Effect::kOffscreenOwnerNameMain)) {
+                    continue;
+                }
                 drawable->draw(type);
             }
         }

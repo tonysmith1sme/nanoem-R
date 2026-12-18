@@ -238,7 +238,7 @@ EffectParameterDialog::layoutOffscreenMainRenderTargetAttachments(Project *proje
         char buffer[Inline::kLongNameStackBufferSize];
         const String &name = Effect::kOffscreenOwnerNameMain;
         StringUtils::format(buffer, sizeof(buffer), "##%s/%p/enabled", name.c_str(), drawable);
-        const Effect *effect = project->upcastEffect(drawable->findOffscreenPassiveRenderTargetEffect(name.c_str()));
+        const IEffect *effect = drawable->findOffscreenPassiveRenderTargetEffect(name);
         bool enabled = drawable->isOffscreenPassiveRenderTargetEffectEnabled(name);
         if (ImGuiWindow::handleCheckBox(buffer, &enabled, effect != nullptr)) {
             drawable->setOffscreenPassiveRenderTargetEffectEnabled(name, enabled);
