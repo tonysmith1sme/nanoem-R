@@ -2859,6 +2859,16 @@ BaseApplicationService::handleCommandMessage(Nanoem__Application__Command *comma
         sg_desc desc;
         Inline::clearZeroMemory(desc);
         m_dllHandle = sg::openSharedLibrary(commandPtr->sokol_dll_path);
+#if !defined(NANOEM_ENABLE_STATIC_BUNDLE_PLUGIN)
+        if (!m_dllHandle || !sg::setup || !sg::query_backend || !sg::query_image_desc) {
+            if (m_dllHandle) {
+                sg::closeSharedLibrary(m_dllHandle);
+            }
+            error = Error("Cannot initialize the rendering plugin. Check the plugin path and version.",
+                commandPtr->sokol_dll_path, Error::kDomainTypePlugin);
+            break;
+        }
+#endif
         desc.allocator.alloc = allocateSGXMemory;
         desc.allocator.free = releaseSGXMemory;
         desc.logger.log_cb = handleSGXMessage;
