@@ -61,6 +61,7 @@ public:
     void setOptimizeEnabled(bool value);
     bool isValidationEnabled() const;
     void setValidationEnabled(bool value);
+    void setLegacyBytecodeEnabled(bool value);
 
 private:
     std::unique_ptr<Pipeline> m_pipeline;

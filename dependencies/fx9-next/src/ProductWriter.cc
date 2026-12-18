@@ -6,6 +6,7 @@
 
 #include "fx9next/ProductWriter.h"
 
+#include "fx9next/LegacyShader.h"
 #include "fx9next/RenderState.h"
 #include "fx9next/SpirvEmitter.h"
 #include "fx9next/Translator.h"
@@ -17,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -88,6 +90,24 @@ fillAnnotations(Arena &arena, const std::vector<Annotation> &src, Fx9__Effect__A
             a->value_case = FX9__EFFECT__ANNOTATION__VALUE_BVAL;
             a->bval = src[i].bval ? 1 : 0;
         }
+        else if (src[i].kind == Annotation::kAnnInt4) {
+            a->value_case = FX9__EFFECT__ANNOTATION__VALUE_IVAL4;
+            Fx9__Effect__Vector4i *v = a->ival4 = arena.alloc<Fx9__Effect__Vector4i>();
+            fx9__effect__vector4i__init(v);
+            v->x = static_cast<int32_t>(src[i].components[0]);
+            v->y = static_cast<int32_t>(src[i].components[1]);
+            v->z = static_cast<int32_t>(src[i].components[2]);
+            v->w = static_cast<int32_t>(src[i].components[3]);
+        }
+        else if (src[i].kind == Annotation::kAnnFloat4) {
+            a->value_case = FX9__EFFECT__ANNOTATION__VALUE_FVAL4;
+            Fx9__Effect__Vector4f *v = a->fval4 = arena.alloc<Fx9__Effect__Vector4f>();
+            fx9__effect__vector4f__init(v);
+            v->x = static_cast<float>(src[i].components[0]);
+            v->y = static_cast<float>(src[i].components[1]);
+            v->z = static_cast<float>(src[i].components[2]);
+            v->w = static_cast<float>(src[i].components[3]);
+        }
         else if (src[i].kind == Annotation::kAnnFloat) {
             a->value_case = FX9__EFFECT__ANNOTATION__VALUE_FVAL;
             a->fval = src[i].fval;
@@ -144,7 +164,8 @@ fillSamplers(Arena &arena, const TranslationUnit &unit, const EffectModuleIR &ef
 {
     std::vector<const Variable *> samps;
     for (size_t i = 0; i < unit.variables.size(); i++) {
-        if (unit.variables[i].type.isSampler()) {
+        if (unit.variables[i].type.isSampler() && (unit.shaderSource.empty() ||
+                findBinding(effect, unit.variables[i].name, kEffectRegisterSampler))) {
             samps.push_back(&unit.variables[i]);
         }
     }
@@ -179,6 +200,17 @@ fillSamplers(Arena &arena, const TranslationUnit &unit, const EffectModuleIR &ef
         const std::string &textureName = binding && !binding->textureName.empty() ? binding->textureName :
             (samps[i]->textureName.empty() ? samps[i]->name : samps[i]->textureName);
         s->texture_name = arena.copy(textureName);
+        s->sampler_states = arena.allocArray<Fx9__Effect__SamplerState>(samps[i]->samplerStates.size());
+        for (const SamplerStateItem &item : samps[i]->samplerStates) {
+            uint32_t key, value;
+            if (lookupSamplerState(item.key, item.value, key, value)) {
+                Fx9__Effect__SamplerState *state = arena.alloc<Fx9__Effect__SamplerState>();
+                fx9__effect__sampler_state__init(state);
+                state->key = key;
+                state->value = value;
+                s->sampler_states[s->n_sampler_states++] = state;
+            }
+        }
     }
 }
 
@@ -228,7 +260,7 @@ describeType(const Type &type, Fx9__Effect__Parameter *p)
     if (type.kind == kTypeBool || type.scalar == kTypeBool) {
         p->type_common = FX9__EFFECT__PARAMETER__TYPE_COMMON__PT_BOOL;
     }
-    else if (type.kind == kTypeInt || type.kind == kTypeUInt || type.scalar == kTypeInt) {
+    else if (type.kind == kTypeInt || type.kind == kTypeUInt || type.scalar == kTypeInt || type.scalar == kTypeUInt) {
         p->type_common = FX9__EFFECT__PARAMETER__TYPE_COMMON__PT_INT;
     }
     else {
@@ -257,26 +289,21 @@ packLiteralValue(Arena &arena, const Variable &var, Fx9__Effect__Parameter *p)
     const size_t bytes = sizeof(float) * (components > 0 ? components : 1);
     uint8_t *data = static_cast<uint8_t *>(std::calloc(1, bytes));
     arena.blocks.push_back(data);
-    if (var.initializer) {
-        const Expr *expr = var.initializer.get();
-        if (expr->kind == kExprLiteralFloat || expr->kind == kExprLiteralInt || expr->kind == kExprLiteralBool) {
-            float v = expr->kind == kExprLiteralBool ? (expr->boolValue ? 1.0f : 0.0f)
-                                                     : (expr->kind == kExprLiteralInt ? static_cast<float>(expr->intValue)
-                                                                                      : static_cast<float>(expr->floatValue));
-            for (uint32_t i = 0; i < components; i++) {
-                std::memcpy(data + sizeof(float) * i, &v, sizeof(float));
-            }
+    const std::vector<double> &values = var.numericValue;
+    for (size_t i = 0; i < components && (i < values.size() || values.size() == 1); ++i) {
+        const double value = values[values.size() == 1 ? 0 : i];
+        if (p->type_common == FX9__EFFECT__PARAMETER__TYPE_COMMON__PT_FLOAT) {
+            const float scalar = static_cast<float>(value);
+            std::memcpy(data + sizeof(scalar) * i, &scalar, sizeof(scalar));
         }
-        else if (expr->kind == kExprConstruct) {
-            for (size_t i = 0; i < expr->kids.size() && i < components; i++) {
-                const Expr *kid = expr->kids[i].get();
-                float v = 0;
-                if (kid && (kid->kind == kExprLiteralFloat || kid->kind == kExprLiteralInt)) {
-                    v = kid->kind == kExprLiteralInt ? static_cast<float>(kid->intValue)
-                                                     : static_cast<float>(kid->floatValue);
-                }
-                std::memcpy(data + sizeof(float) * i, &v, sizeof(float));
-            }
+        else if (p->type_common == FX9__EFFECT__PARAMETER__TYPE_COMMON__PT_BOOL) {
+            const int32_t scalar = value != 0 ? 1 : 0;
+            std::memcpy(data + sizeof(scalar) * i, &scalar, sizeof(scalar));
+        }
+        else if (p->type_common == FX9__EFFECT__PARAMETER__TYPE_COMMON__PT_INT &&
+            value >= (std::numeric_limits<int32_t>::min)() && value <= (std::numeric_limits<int32_t>::max)()) {
+            const int32_t scalar = static_cast<int32_t>(value);
+            std::memcpy(data + sizeof(scalar) * i, &scalar, sizeof(scalar));
         }
     }
     p->value.data = data;
@@ -385,103 +412,6 @@ alphaTestCondition(const Pass &pass)
     }
 }
 
-bool
-replaceOutputAssignment(std::string &source, const char *needle, const std::string &lhsType, bool alphaTest,
-    bool srgbWrite, const std::string &condition)
-{
-    const size_t at = source.find(needle);
-    if (at == std::string::npos) {
-        return false;
-    }
-    const size_t expr = at + std::strlen(needle);
-    const size_t semi = source.find(';', expr);
-    if (semi == std::string::npos) {
-        return false;
-    }
-    const std::string original = source.substr(expr, semi - expr);
-    std::string replacement;
-    replacement += lhsType;
-    replacement += " nanoem_output_color = ";
-    replacement += original;
-    replacement += ";\n";
-    if (alphaTest) {
-        replacement += "    if (!(";
-        replacement += condition;
-        replacement += ")) { discard; }\n";
-    }
-    if (srgbWrite) {
-        replacement += "    /* 0.0031308 */\n";
-        replacement += "    ";
-        replacement += lhsType == "float4" ? "float3" : "vec3";
-        replacement += " nanoem_output_linear = ";
-        replacement += lhsType == "float4" ? "saturate(nanoem_output_color.rgb)" : "clamp(nanoem_output_color.rgb, 0.0, 1.0)";
-        replacement += ";\n    nanoem_output_color.rgb = ";
-        replacement += lhsType == "float4" ? "float3" : "vec3";
-        replacement += "(\n";
-        replacement += "        nanoem_output_linear.x <= 0.0031308 ? nanoem_output_linear.x * 12.92 : "
-                       "1.055 * pow(nanoem_output_linear.x, 1.0 / 2.4) - 0.055,\n";
-        replacement += "        nanoem_output_linear.y <= 0.0031308 ? nanoem_output_linear.y * 12.92 : "
-                       "1.055 * pow(nanoem_output_linear.y, 1.0 / 2.4) - 0.055,\n";
-        replacement += "        nanoem_output_linear.z <= 0.0031308 ? nanoem_output_linear.z * 12.92 : "
-                       "1.055 * pow(nanoem_output_linear.z, 1.0 / 2.4) - 0.055);\n";
-    }
-    replacement += "    ";
-    replacement += needle;
-    replacement += "nanoem_output_color";
-    source.replace(at, semi - at, replacement);
-    return true;
-}
-
-std::string
-findFragOutputName(const std::string &src)
-{
-    static const char *kKeys[] = { "layout(location = 0) out vec4 ", "layout(location=0) out vec4 ", "out vec4 ",
-        "layout(location = 0) out float4 ", nullptr };
-    for (const char **k = kKeys; *k; ++k) {
-        const size_t at = src.find(*k);
-        if (at == std::string::npos) {
-            continue;
-        }
-        size_t i = at + std::strlen(*k);
-        while (i < src.size() && std::isspace(static_cast<unsigned char>(src[i]))) {
-            i++;
-        }
-        size_t start = i;
-        while (i < src.size() && (std::isalnum(static_cast<unsigned char>(src[i])) || src[i] == '_')) {
-            i++;
-        }
-        if (i > start) {
-            return src.substr(start, i - start);
-        }
-    }
-    return std::string();
-}
-
-void
-bakePixelOutput(LanguageType language, const Pass &pass, std::string &psSrc)
-{
-    const bool alphaTest = passStateEnabled(pass, "ALPHATESTENABLE");
-    const bool srgbWrite = passStateEnabled(pass, "SRGBWRITEENABLE");
-    if (!alphaTest && !srgbWrite) {
-        return;
-    }
-    const std::string condition = alphaTestCondition(pass);
-    const bool hlsl = language == kLanguageTypeHLSL || language == kLanguageTypeMSL;
-    const char *type = hlsl ? "float4" : "vec4";
-    static const char *kNeedles[] = { "_RESERVED_IDENTIFIER_FIXUP_gl_FragData[0] = ", "gl_FragData[0] = ",
-        "gl_FragColor = ", "FragColor = ", "_entryPointOutput = ", nullptr };
-    for (const char **n = kNeedles; *n; ++n) {
-        if (replaceOutputAssignment(psSrc, *n, type, alphaTest, srgbWrite, condition)) {
-            return;
-        }
-    }
-    const std::string outName = findFragOutputName(psSrc);
-    if (!outName.empty()) {
-        const std::string needle = outName + " = ";
-        replaceOutputAssignment(psSrc, needle.c_str(), type, alphaTest, srgbWrite, condition);
-    }
-}
-
 Fx9__Effect__Attribute__Usage
 usageFromSemantic(const std::string &semantic)
 {
@@ -523,23 +453,25 @@ semanticIndex(const std::string &semantic)
 
 void
 fillShaderInterface(Arena &arena, const TranslationUnit &unit, const EffectModuleIR &effect, const ShaderModuleIR &module,
-    Fx9__Effect__Shader *shader)
+    Fx9__Effect__Shader *shader, const LegacyStage *legacy)
 {
-    shader->n_inputs = module.inputs.size();
-    shader->inputs = arena.allocArray<Fx9__Effect__Attribute>(module.inputs.size());
-    shader->n_semantics = module.inputs.size();
-    shader->semantics = arena.allocArray<Fx9__Effect__Semantic>(module.inputs.size());
-    for (size_t i = 0; i < module.inputs.size(); i++) {
+    shader->n_inputs = legacy ? legacy->attributes.size() : module.inputs.size();
+    shader->inputs = arena.allocArray<Fx9__Effect__Attribute>(shader->n_inputs);
+    shader->n_semantics = shader->n_inputs;
+    shader->semantics = arena.allocArray<Fx9__Effect__Semantic>(shader->n_semantics);
+    for (size_t i = 0; i < shader->n_inputs; i++) {
+        const std::string &semantic = legacy ? legacy->attributes[i].semantic : module.inputs[i].semantic;
+        const std::string &name = legacy ? semantic : module.inputs[i].name;
         Fx9__Effect__Attribute *attr = shader->inputs[i] = arena.alloc<Fx9__Effect__Attribute>();
         fx9__effect__attribute__init(attr);
-        attr->name = arena.copy(module.inputs[i].name);
-        attr->usage = usageFromSemantic(module.inputs[i].semantic);
-        attr->index = semanticIndex(module.inputs[i].semantic);
+        attr->name = arena.copy(name);
+        attr->usage = usageFromSemantic(semantic);
+        attr->index = semanticIndex(semantic);
         Fx9__Effect__Semantic *sem = shader->semantics[i] = arena.alloc<Fx9__Effect__Semantic>();
         fx9__effect__semantic__init(sem);
         sem->index = attr->index;
-        sem->input_name = arena.copy(module.inputs[i].semantic.empty() ? module.inputs[i].name : module.inputs[i].semantic);
-        sem->parameter_name = arena.copy(module.inputs[i].name);
+        sem->input_name = arena.copy(semantic.empty() ? name : semantic);
+        sem->parameter_name = arena.copy(name);
         if (attr->usage == FX9__EFFECT__ATTRIBUTE__USAGE__AU_POSITION) {
             sem->output_name = arena.copy("SV_POSITION");
         }
@@ -563,7 +495,9 @@ fillShaderInterface(Arena &arena, const TranslationUnit &unit, const EffectModul
             var.type.kind == kTypeString) {
             continue;
         }
-        uniforms.push_back(&var);
+        if (!legacy || findBinding(effect, var.name, kEffectRegisterFloat4)) {
+            uniforms.push_back(&var);
+        }
     }
     shader->n_uniforms = uniforms.size();
     shader->uniforms = arena.allocArray<Fx9__Effect__Uniform>(uniforms.size());
@@ -614,7 +548,7 @@ writeEffectProduct(const TranslationUnit &unit, const EffectModuleIR &effect, co
     Fx9__Effect__Metadata *meta = arena.alloc<Fx9__Effect__Metadata>();
     fx9__effect__metadata__init(meta);
     meta->name = arena.copy("generator");
-    meta->value = arena.copy("fx9-next");
+    meta->value = arena.copy(unit.shaderSource.empty() ? "fx9-next" : "fx9-next/vkd3d");
     message.n_metadata = 1;
     message.metadata = arena.allocArray<Fx9__Effect__Metadata>(1);
     message.metadata[0] = meta;
@@ -680,8 +614,6 @@ writeEffectProduct(const TranslationUnit &unit, const EffectModuleIR &effect, co
             fx9__effect__shader__init(passMsg->pixel_shader);
             passMsg->pixel_shader->type = FX9__EFFECT__SHADER__TYPE__ST_PIXEL;
             passMsg->pixel_shader->uniform_block_name = arena.copy("ps_uniforms_vec4");
-            fillSamplers(arena, unit, effect, passMsg->vertex_shader);
-            fillSamplers(arena, unit, effect, passMsg->pixel_shader);
 
             if (pass.vsEntry.empty() && pass.psEntry.empty()) {
                 product.numCompiledPasses++;
@@ -702,16 +634,35 @@ writeEffectProduct(const TranslationUnit &unit, const EffectModuleIR &effect, co
                     "' fns=" + names;
                 continue;
             }
-            std::vector<uint32_t> vsWords, psWords;
+            LegacyStage vs, ps;
+            std::vector<uint32_t> &vsWords = vs.spirv, &psWords = ps.spirv;
             std::string err;
+            options.vertexLayout = options.pixelLayout = nullptr;
+            options.alphaTestCondition = passStateEnabled(pass, "ALPHATESTENABLE") ? alphaTestCondition(pass) : "";
+            options.srgbWrite = passStateEnabled(pass, "SRGBWRITEENABLE");
             try {
-                if (!emitShaderSPIRV(effect, *vsIR, vsWords, err)) {
-                    product.sink.builder = err.empty() ? "vertex emit failed" : err;
-                    continue;
+                if (!unit.shaderSource.empty()) {
+#if defined(FX9NEXT_HAS_VKD3D)
+                    if (!compileLegacyPass(unit, effect, pass, vs, ps, err)) {
+                        product.sink.builder = technique.name + "/" + pass.name + ": " + err;
+                        return false;
+                    }
+                    options.vertexLayout = &vs;
+                    options.pixelLayout = &ps;
+#else
+                    product.sink.builder = "DX9 bytecode backend unavailable";
+                    return false;
+#endif
                 }
-                if (!emitShaderSPIRV(effect, *psIR, psWords, err)) {
-                    product.sink.builder = err.empty() ? "fragment emit failed" : err;
-                    continue;
+                else {
+                    if (!emitShaderSPIRV(effect, *vsIR, vsWords, err)) {
+                        product.sink.builder = err.empty() ? "vertex emit failed" : err;
+                        continue;
+                    }
+                    if (!emitShaderSPIRV(effect, *psIR, psWords, err)) {
+                        product.sink.builder = err.empty() ? "fragment emit failed" : err;
+                        continue;
+                    }
                 }
                 if (validate && (!validateSPIRV(vsWords, err) || !validateSPIRV(psWords, err))) {
                     product.sink.validator = err.empty() ? "SPIR-V validation failed" : err;
@@ -729,9 +680,12 @@ writeEffectProduct(const TranslationUnit &unit, const EffectModuleIR &effect, co
                         " pspirv=" + std::to_string(psWords.size()));
                     continue;
                 }
-                bakePixelOutput(language, pass, psSrc);
-                fillShaderInterface(arena, unit, effect, *vsIR, passMsg->vertex_shader);
-                fillShaderInterface(arena, unit, effect, *psIR, passMsg->pixel_shader);
+                const EffectModuleIR &vsLayout = options.vertexLayout ? vs.layout : effect;
+                const EffectModuleIR &psLayout = options.pixelLayout ? ps.layout : effect;
+                fillSamplers(arena, unit, vsLayout, passMsg->vertex_shader);
+                fillSamplers(arena, unit, psLayout, passMsg->pixel_shader);
+                fillShaderInterface(arena, unit, vsLayout, *vsIR, passMsg->vertex_shader, options.vertexLayout);
+                fillShaderInterface(arena, unit, psLayout, *psIR, passMsg->pixel_shader, options.pixelLayout);
                 fillShaderBody(arena, passMsg->vertex_shader, language, vsSrc, vsOut);
                 fillShaderBody(arena, passMsg->pixel_shader, language, psSrc, psOut);
                 product.numCompiledPasses++;
@@ -746,13 +700,16 @@ writeEffectProduct(const TranslationUnit &unit, const EffectModuleIR &effect, co
         }
     }
 
+    if (product.numCompiledPasses != product.numPasses || product.numValidatedPasses != product.numPasses) {
+        product.message.clear();
+        return false;
+    }
     size_t packed = fx9__effect__effect__get_packed_size(&message);
     product.message.resize(packed);
     if (packed > 0) {
         fx9__effect__effect__pack(&message, product.message.data());
     }
-    return product.numPasses == 0 ||
-        (product.numCompiledPasses == product.numPasses && product.numValidatedPasses == product.numPasses);
+    return packed != 0;
 }
 
 } /* namespace fx9next */

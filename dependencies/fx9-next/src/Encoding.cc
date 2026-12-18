@@ -6,7 +6,9 @@
 
 #include "fx9next/Encoding.h"
 
+#include <cstdio>
 #include <cstring>
+#include <memory>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -108,6 +110,45 @@ isLikelyUtf8(const char *bytes, size_t size)
         }
         i += static_cast<size_t>(need) + 1;
     }
+    return true;
+}
+
+bool
+readTextSource(const std::string &path, std::string &out)
+{
+    // The plugin receives UTF-8 paths even on hosts using a different ANSI
+    // code page. Source encoding (UTF-8 or CP932) is independent of the path.
+    std::FILE *fp = nullptr;
+#ifdef _WIN32
+    const int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, nullptr, 0);
+    if (length <= 0) {
+        return false;
+    }
+    std::wstring wide(static_cast<size_t>(length), L'\0');
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, &wide[0], length)) {
+        return false;
+    }
+#if defined(_MSC_VER)
+    _wfopen_s(&fp, wide.c_str(), L"rb");
+#else
+    fp = _wfopen(wide.c_str(), L"rb");
+#endif
+#else
+    fp = std::fopen(path.c_str(), "rb");
+#endif
+    if (!fp) {
+        return false;
+    }
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> file(fp, &std::fclose);
+    std::string data;
+    char buffer[16384];
+    while (const size_t count = std::fread(buffer, 1, sizeof(buffer), file.get())) {
+        data.append(buffer, count);
+    }
+    if (std::ferror(file.get())) {
+        return false;
+    }
+    out = decodeTextSource(data.data(), data.size());
     return true;
 }
 

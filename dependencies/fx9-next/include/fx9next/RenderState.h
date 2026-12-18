@@ -13,6 +13,7 @@
 
 namespace fx9next {
 
+bool lookupSamplerState(const std::string &name, const std::string &value, uint32_t &key, uint32_t &out);
 bool lookupRenderStateKey(const std::string &name, uint32_t &key);
 bool lookupRenderStateValue(const std::string &stateName, const std::string &value, uint32_t &out);
 

@@ -11,60 +11,7 @@
 #include "fx9next/Parser.h"
 #include "fx9next/ProductWriter.h"
 
-#ifdef _WIN32
-#include <io.h>
-#include <fcntl.h>
-#else
-#include <fcntl.h>
-#include <unistd.h>
-#endif
-
 namespace fx9next {
-namespace {
-
-bool
-loadPath(const char *path, std::string &out)
-{
-#ifdef _WIN32
-    int fd = _open(path, _O_RDONLY | _O_BINARY);
-#else
-    int fd = open(path, O_RDONLY);
-#endif
-    if (fd < 0) {
-        return false;
-    }
-#ifdef _WIN32
-    long size = _lseek(fd, 0, SEEK_END);
-    _lseek(fd, 0, SEEK_SET);
-#else
-    off_t size = lseek(fd, 0, SEEK_END);
-    lseek(fd, 0, SEEK_SET);
-#endif
-    if (size < 0) {
-#ifdef _WIN32
-        _close(fd);
-#else
-        close(fd);
-#endif
-        return false;
-    }
-    std::string buffer(static_cast<size_t>(size), '\0');
-#ifdef _WIN32
-    int n = _read(fd, &buffer[0], static_cast<unsigned int>(size));
-    _close(fd);
-#else
-    ssize_t n = read(fd, &buffer[0], static_cast<size_t>(size));
-    close(fd);
-#endif
-    if (n < 0) {
-        return false;
-    }
-    buffer.resize(static_cast<size_t>(n));
-    out = decodeTextSource(buffer.data(), buffer.size());
-    return true;
-}
-
-} /* namespace anonymous */
 
 Pipeline::Pipeline()
     : m_metalEntry("fx9_metal_main")
@@ -84,7 +31,8 @@ bool
 Pipeline::compile(const char *path, EffectProduct &effectProduct)
 {
     std::string source;
-    if (!loadPath(path, source)) {
+    if (!path || !readTextSource(path, source)) {
+        effectProduct = EffectProduct();
         effectProduct.sink.info = std::string("cannot open ") + (path ? path : "");
         return false;
     }
@@ -94,18 +42,34 @@ Pipeline::compile(const char *path, EffectProduct &effectProduct)
 bool
 Pipeline::compile(const std::string &source, const char *filename, EffectProduct &effectProduct)
 {
+    effectProduct = EffectProduct();
     const char *name = filename ? filename : "";
+    if (m_legacyBytecode) {
+#ifndef FX9NEXT_HAS_VKD3D
+        effectProduct.sink.info = "DX9 bytecode backend was not built with vkd3d-shader";
+        return false;
+#else
+        if (m_language != kLanguageTypeHLSL && m_language != kLanguageTypeMSL) {
+            effectProduct.sink.info = "DX9 bytecode backend supports D3D11/HLSL and Metal/MSL output";
+            return false;
+        }
+#endif
+    }
     std::string prepared, error;
-    if (!m_pp.process(source, name, prepared, error)) {
+    if (!m_pp.process(decodeTextSource(source.data(), source.size()), name, prepared, error)) {
         effectProduct.sink.info = error;
         return false;
     }
     TranslationUnit unit;
     unit.includes = m_pp.includedPaths();
     Parser parser;
-    if (!parser.parse(prepared, name, unit, error)) {
+    if (!parser.parse(prepared, name, unit, error, m_legacyBytecode)) {
         effectProduct.sink.info = error;
         effectProduct.sink.debug = prepared;
+        return false;
+    }
+    if (m_legacyBytecode && unit.techniques.empty()) {
+        effectProduct.sink.info = "No MME technique in the preprocessed source";
         return false;
     }
     std::vector<ShaderModuleIR> shaders;

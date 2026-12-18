@@ -363,6 +363,11 @@ makeShader(const TranslationUnit &unit, const Function &function, ShaderStage st
     ShaderModuleIR shader;
     shader.stage = stage;
     shader.entryPoint = function.name;
+    if (!unit.shaderSource.empty()) {
+        // A bytecode stage only needs an entry key here. Its live interface
+        // is obtained from CTAB and the shader signature, after optimization.
+        return shader;
+    }
     for (std::vector<Variable>::const_iterator it = unit.variables.begin(); it != unit.variables.end(); ++it) {
         ShaderGlobalIR global;
         global.name = it->name;
@@ -530,7 +535,20 @@ Lowering::lower(const TranslationUnit &unit, std::vector<ShaderModuleIR> &shader
             next = &nextTexture;
         }
         if (variable->type.kind != kTypeString && variable->type.kind != kTypeStruct) {
-            if (!reserveBinding(effect.bindings, *variable, set, prefix, *next, diagnostics)) {
+            if (!unit.shaderSource.empty()) {
+                // FXC/vkd3d allocates only live registers, separately per stage.
+                // Reserving synthetic ranges here can conflict with a later
+                // explicit register even when the two variables never coexist.
+                EffectBindingIR binding;
+                binding.name = variable->name;
+                binding.textureName = variable->textureName;
+                binding.type = variable->type;
+                binding.registerSet = set;
+                binding.registerIndex = -1;
+                binding.registerCount = 0;
+                effect.bindings.push_back(binding);
+            }
+            else if (!reserveBinding(effect.bindings, *variable, set, prefix, *next, diagnostics)) {
                 return false;
             }
         }

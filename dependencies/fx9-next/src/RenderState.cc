@@ -8,6 +8,7 @@
 
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <unordered_map>
 
 namespace fx9next {
@@ -32,14 +33,63 @@ stateKeys()
         { "ALPHABLENDENABLE", 27 }, { "FOGENABLE", 28 }, { "SPECULARENABLE", 29 }, { "STENCILENABLE", 52 },
         { "STENCILFAIL", 53 }, { "STENCILZFAIL", 54 }, { "STENCILPASS", 55 }, { "STENCILFUNC", 56 }, { "STENCILREF", 57 },
         { "STENCILMASK", 58 }, { "STENCILWRITEMASK", 59 }, { "COLORWRITEENABLE", 168 }, { "BLENDOP", 171 },
-        { "SCISSORTESTENABLE", 174 }, { "TWOSIDEDSTENCILMODE", 185 }, { "CCW_STENCILFAIL", 186 },
+        { "COLORWRITEENABLE0", 168 }, { "COLORWRITEENABLE1", 190 }, { "COLORWRITEENABLE2", 191 },
+        { "COLORWRITEENABLE3", 192 }, { "DEPTHBIAS", 195 }, { "SLOPESCALEDEPTHBIAS", 175 },
+        { "BLENDFACTOR", 193 }, { "SCISSORTESTENABLE", 174 }, { "TWOSIDEDSTENCILMODE", 185 }, { "CCW_STENCILFAIL", 186 },
         { "CCW_STENCILZFAIL", 187 }, { "CCW_STENCILPASS", 188 }, { "CCW_STENCILFUNC", 189 }, { "SRGBWRITEENABLE", 194 },
         { "SEPARATEALPHABLENDENABLE", 206 }, { "SRCBLENDALPHA", 207 }, { "DESTBLENDALPHA", 208 },
         { "BLENDOPALPHA", 209 } };
     return k;
 }
 
+bool
+floatBits(const std::string &value, uint32_t &out)
+{
+    char *end = nullptr;
+    const float number = std::strtof(value.c_str(), &end);
+    if (end == value.c_str() || (*end && !((*end == 'f' || *end == 'F') && !end[1]))) {
+        return false;
+    }
+    std::memcpy(&out, &number, sizeof(out));
+    return true;
+}
+
 } /* namespace anonymous */
+
+bool
+lookupSamplerState(const std::string &name, const std::string &value, uint32_t &key, uint32_t &out)
+{
+    static const std::unordered_map<std::string, uint32_t> keys = {
+        { "ADDRESSU", 1 }, { "ADDRESSV", 2 }, { "ADDRESSW", 3 }, { "BORDERCOLOR", 4 },
+        { "MAGFILTER", 5 }, { "MINFILTER", 6 }, { "MIPFILTER", 7 }, { "MIPMAPLODBIAS", 8 },
+        { "MAXMIPLEVEL", 9 }, { "MAXANISOTROPY", 10 }, { "SRGBTEXTURE", 11 },
+        { "ELEMENTINDEX", 12 }, { "DMAPOFFSET", 13 }
+    };
+    const auto it = keys.find(upper(name));
+    if (it == keys.end()) {
+        return false; /* Texture=<...> is a resource relationship. */
+    }
+    key = it->second;
+    if (key == 8) {
+        return floatBits(value, out);
+    }
+    static const std::unordered_map<std::string, uint32_t> modes = {
+        { "WRAP", 1 }, { "MIRROR", 2 }, { "CLAMP", 3 }, { "BORDER", 4 }, { "MIRRORONCE", 5 },
+        { "POINT", 1 }, { "LINEAR", 2 }, { "ANISOTROPIC", 3 }, { "NONE", 0 }, { "TRUE", 1 }, { "FALSE", 0 }
+    };
+    const auto mode = modes.find(upper(value));
+    if (mode != modes.end()) {
+        out = mode->second;
+        return true;
+    }
+    char *end = nullptr;
+    const unsigned long number = std::strtoul(value.c_str(), &end, 0);
+    if (end == value.c_str() || *end) {
+        return false;
+    }
+    out = static_cast<uint32_t>(number);
+    return true;
+}
 
 bool
 lookupRenderStateKey(const std::string &name, uint32_t &key)
@@ -53,9 +103,20 @@ lookupRenderStateKey(const std::string &name, uint32_t &key)
 }
 
 bool
-lookupRenderStateValue(const std::string & /*stateName*/, const std::string &value, uint32_t &out)
+lookupRenderStateValue(const std::string &stateName, const std::string &value, uint32_t &out)
 {
-    const std::string u = upper(value);
+    const std::string u = upper(value), state = upper(stateName);
+    if (state == "DEPTHBIAS" || state == "SLOPESCALEDEPTHBIAS") {
+        return floatBits(value, out);
+    }
+    if (state == "CULLMODE" && u == "NONE") {
+        out = 1;
+        return true;
+    }
+    if (state.find("STENCIL") != std::string::npos && u == "ZERO") {
+        out = 2;
+        return true;
+    }
     if (u == "TRUE" || u == "ENABLE") {
         out = 1;
         return true;

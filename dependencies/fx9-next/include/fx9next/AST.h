@@ -78,15 +78,18 @@ struct Parameter {
     std::string name;
     std::string semantic;
     std::string registerName;
-    bool isOut;
+    bool isOut = false;
+    bool isUniform = false;
+    std::string declaration;
 };
 
 struct Annotation {
     std::string name;
-    enum ValueKind { kAnnBool, kAnnInt, kAnnFloat, kAnnString } kind;
-    bool bval;
-    int ival;
-    float fval;
+    enum ValueKind { kAnnBool, kAnnInt, kAnnFloat, kAnnString, kAnnInt4, kAnnFloat4 } kind = kAnnInt;
+    bool bval = false;
+    int ival = 0;
+    float fval = 0;
+    double components[4] = {};
     std::string sval;
 };
 
@@ -95,6 +98,7 @@ struct Function {
     Type returnType;
     std::string returnSemantic;
     std::vector<Parameter> params;
+    bool isDefinition = false;
     std::unique_ptr<Stmt> body;
 };
 
@@ -112,6 +116,7 @@ struct Variable {
     std::vector<Annotation> annotations;
     std::vector<SamplerStateItem> samplerStates;
     std::unique_ptr<Expr> initializer;
+    std::vector<double> numericValue;
 };
 
 struct PassState {
@@ -119,6 +124,7 @@ struct PassState {
     std::string value;
     std::string compileProfile;
     std::string compileEntry;
+    std::vector<std::string> compileArguments;
 };
 
 struct Pass {
@@ -140,6 +146,8 @@ struct TranslationUnit {
     std::vector<Function> functions;
     std::vector<Technique> techniques;
     std::vector<std::string> includes;
+    /* Populated only for external compilers. Newlines match the preprocessed source. */
+    std::string shaderSource;
 };
 
 } /* namespace fx9next */

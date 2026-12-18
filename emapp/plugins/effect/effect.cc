@@ -41,6 +41,9 @@ struct EffectCompiler {
         : m_compiler(new Compiler(ECoreProfile, EShMsgDefault))
 #endif
     {
+#ifdef NANOEM_USE_VKD3D
+        m_compiler->setLegacyBytecodeEnabled(true);
+#endif
         m_compiler->setOptimizeEnabled(false);
         m_compiler->setValidationEnabled(false);
         m_compiler->setDefineMacro("NANOEM", "1");
@@ -70,22 +73,18 @@ struct EffectCompiler {
         }
         case NANOEM_APPLICATION_PLUGIN_EFFECT_OPTION_OUTPUT_ESSL: {
             assignOptionValue(m_compiler->targetLanguage() == Compiler::kLanguageTypeESSL, value, size, status);
-            updateOutputShaderLanguageMacros();
             break;
         }
         case NANOEM_APPLICATION_PLUGIN_EFFECT_OPTION_OUTPUT_HLSL: {
             assignOptionValue(m_compiler->targetLanguage() == Compiler::kLanguageTypeHLSL, value, size, status);
-            updateOutputShaderLanguageMacros();
             break;
         }
         case NANOEM_APPLICATION_PLUGIN_EFFECT_OPTION_OUTPUT_MSL: {
             assignOptionValue(m_compiler->targetLanguage() == Compiler::kLanguageTypeMSL, value, size, status);
-            updateOutputShaderLanguageMacros();
             break;
         }
         case NANOEM_APPLICATION_PLUGIN_EFFECT_OPTION_OUTPUT_SPIRV: {
             assignOptionValue(m_compiler->targetLanguage() == Compiler::kLanguageTypeSPIRV, value, size, status);
-            updateOutputShaderLanguageMacros();
             break;
         }
         case NANOEM_APPLICATION_PLUGIN_EFFECT_OPTION_ENABLE_MME_MIPMAP: {
@@ -165,6 +164,7 @@ struct EffectCompiler {
             unknown = true;
             break;
         }
+        updateOutputShaderLanguageMacros();
         nanoem_application_plugin_status_assign_error(status,
             unknown ? NANOEM_APPLICATION_PLUGIN_STATUS_ERROR_UNKNOWN_OPTION : NANOEM_APPLICATION_PLUGIN_STATUS_SUCCESS);
     }
@@ -210,9 +210,11 @@ struct EffectCompiler {
     handleCompile(bool result, Compiler::EffectProduct &effectProduct, nanoem_u32_t *size)
     {
         const Compiler::EffectProduct::LogSink &sink = effectProduct.sink;
+        m_reason.clear();
+        *size = 0;
         nanoem_u8_t *data = nullptr;
         if (result) {
-            auto message = effectProduct.message;
+            const auto &message = effectProduct.message;
             size_t s = message.size();
             data = new nanoem_u8_t[s];
             *size = Inline::saturateInt32U(s);
@@ -230,7 +232,7 @@ struct EffectCompiler {
             m_reason = reason;
         }
         else {
-            m_reason = sink.info;
+            m_reason = sink.info.empty() ? sink.builder : sink.info;
         }
         return data;
     }
@@ -315,21 +317,29 @@ nanoem_u8_t *APIENTRY
 nanoemApplicationPluginEffectCompilerCreateBinaryFromFile(
     nanoem_application_plugin_effect_compiler_t *plugin, const char *path, nanoem_u32_t *size)
 {
-    return nanoem_is_not_null(plugin) ? plugin->compile(path, size) : nullptr;
+    if (!size) {
+        return nullptr;
+    }
+    *size = 0;
+    return plugin && path ? plugin->compile(path, size) : nullptr;
 }
 
 nanoem_u8_t *APIENTRY
 nanoemApplicationPluginEffectCompilerCreateBinaryFromMemory(
     nanoem_application_plugin_effect_compiler_t *plugin, const char *source, nanoem_u32_t length, nanoem_u32_t *size)
 {
-    return nanoem_is_not_null(plugin) ? plugin->compile(source, length, size) : nullptr;
+    if (!size) {
+        return nullptr;
+    }
+    *size = 0;
+    return plugin && source ? plugin->compile(source, length, size) : nullptr;
 }
 
 void APIENTRY
 nanoemApplicationPluginEffectCompilerAddIncludeSource(
     nanoem_application_plugin_effect_compiler_t *plugin, const char *path, const nanoem_u8_t *data, nanoem_u32_t size)
 {
-    if (nanoem_is_not_null(plugin)) {
+    if (plugin && path && data) {
         plugin->addIncludeSource(path, data, size);
     }
 }

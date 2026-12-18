@@ -108,6 +108,32 @@ target_link_libraries(fx9next fx9_protobuf
   debug ${SPIRV_CROSS_GLSL_LIBRARY_DEBUG}
   debug ${SPIRV_CROSS_HLSL_LIBRARY_DEBUG}
   debug ${SPIRV_CROSS_MSL_LIBRARY_DEBUG})
+if(NANOEM_EFFECT_COMPILER STREQUAL "vkd3d")
+  set(VKD3D_SHADER_ROOT "" CACHE PATH "Prefix of an installed standalone vkd3d-shader (1.9 or later)")
+  find_path(VKD3D_SHADER_INCLUDE_DIR vkd3d_shader.h HINTS "${VKD3D_SHADER_ROOT}" PATH_SUFFIXES include/vkd3d include)
+  find_library(VKD3D_SHADER_LIBRARY NAMES vkd3d-shader libvkd3d-shader vkd3d-shader-1 libvkd3d-shader-1
+               HINTS "${VKD3D_SHADER_ROOT}" PATH_SUFFIXES lib lib64)
+  if(NOT VKD3D_SHADER_INCLUDE_DIR OR NOT VKD3D_SHADER_LIBRARY OR
+      NOT EXISTS "${VKD3D_SHADER_INCLUDE_DIR}/vkd3d_types.h")
+    message(FATAL_ERROR "vkd3d needs the standalone shader library, vkd3d_shader.h and vkd3d_types.h. Set VKD3D_SHADER_ROOT or VKD3D_SHADER_INCLUDE_DIR and VKD3D_SHADER_LIBRARY.")
+  endif()
+  file(STRINGS "${VKD3D_SHADER_INCLUDE_DIR}/vkd3d_shader.h" _fx9next_d3dbc_api
+       REGEX "VKD3D_SHADER_D3DBC_FLOAT_CONSTANT_REGISTER")
+  if(NOT _fx9next_d3dbc_api)
+    message(FATAL_ERROR "Use vkd3d-shader 1.9 or newer with the legacy Direct3D bytecode API.")
+  endif()
+  target_sources(fx9next PRIVATE ${FX9NEXT_PATH}/src/LegacyShader.cc)
+  target_include_directories(fx9next PRIVATE ${VKD3D_SHADER_INCLUDE_DIR})
+  target_compile_definitions(fx9next PUBLIC FX9NEXT_HAS_VKD3D=1)
+  target_link_libraries(fx9next ${VKD3D_SHADER_LIBRARY})
+  if(WIN32)
+    option(FX9NEXT_USE_FXC "Use Microsoft D3DCompile for the SM2/3 stage" ON)
+    if(FX9NEXT_USE_FXC)
+      target_compile_definitions(fx9next PRIVATE FX9NEXT_USE_FXC=1 NOMINMAX WIN32_LEAN_AND_MEAN)
+      target_link_libraries(fx9next d3dcompiler)
+    endif()
+  endif()
+endif()
 if(NOT WIN32)
   find_package(Iconv QUIET)
   if(Iconv_FOUND)

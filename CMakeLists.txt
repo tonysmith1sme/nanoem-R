@@ -49,8 +49,8 @@ option(NANOEM_ENABLE_UPDATE_CREDITS "Enable updating credits per cmake execution
 option(NANOEM_ENABLE_PLUGIN_WASM "Enable bundling release build of plugin_wasm" OFF)
 option(NANOEM_ENABLE_PROTOC "Enable building protocol buffer source code generation with protoc-c" OFF)
 option(NANOEM_MINIMAL "Builds nanoem library only." OFF)
-set(NANOEM_EFFECT_COMPILER "fx9" CACHE STRING "MME effect compiler implementation (fx9 or fx9-next)")
-set_property(CACHE NANOEM_EFFECT_COMPILER PROPERTY STRINGS "fx9;fx9-next")
+set(NANOEM_EFFECT_COMPILER "fx9" CACHE STRING "MME effect compiler implementation (fx9, fx9-next or vkd3d)")
+set_property(CACHE NANOEM_EFFECT_COMPILER PROPERTY STRINGS "fx9;fx9-next;vkd3d")
 option(SOKOL_ENABLE_DEBUG "Enable building sokol with debug validation layer." OFF)
 
 mark_as_advanced(NANOEM_ENABLE_SHADER_OPTIMIZED NANOEM_ENABLE_SDEF NANOEM_ENABLE_SOFTBODY SOKOL_ENABLE_UPDATE_CREDITS NANOEM_ENABLE_OPTICK NANOEM_ENABLE_PROTOC)
@@ -467,6 +467,7 @@ if(NOT NANOEM_MINIMAL)
       add_executable(fx9next_test ${PROJECT_SOURCE_DIR}/dependencies/fx9-next/test/main.cc
                                   ${PROJECT_SOURCE_DIR}/dependencies/fx9-next/test/preprocessor.cc
                                   ${PROJECT_SOURCE_DIR}/dependencies/fx9-next/test/compile.cc
+                                  ${PROJECT_SOURCE_DIR}/dependencies/fx9-next/test/legacy.cc
                                   ${PROJECT_SOURCE_DIR}/dependencies/fx9-next/test/ir.cc)
       set_property(TARGET fx9next_test PROPERTY CXX_STANDARD 11)
       set_property(TARGET fx9next_test APPEND PROPERTY INCLUDE_DIRECTORIES

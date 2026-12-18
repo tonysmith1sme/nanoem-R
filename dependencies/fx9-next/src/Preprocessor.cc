@@ -8,18 +8,10 @@
 
 #include "fx9next/Encoding.h"
 
+#include <algorithm>
 #include <cctype>
-#include <cstdio>
-#include <fstream>
+#include <cstdlib>
 #include <sstream>
-
-#ifdef _WIN32
-#include <io.h>
-#include <fcntl.h>
-#else
-#include <fcntl.h>
-#include <unistd.h>
-#endif
 
 namespace fx9next {
 namespace {
@@ -65,46 +57,64 @@ joinPath(const std::string &dir, const std::string &name)
 #endif
 }
 
-bool
-readFile(const std::string &path, std::string &out)
+std::string
+includePath(std::string path)
 {
-#ifdef _WIN32
-    int fd = _open(path.c_str(), _O_RDONLY | _O_BINARY);
-#else
-    int fd = open(path.c_str(), O_RDONLY);
-#endif
-    if (fd < 0) {
-        return false;
+    std::replace(path.begin(), path.end(), '\\', '/');
+    while (path.compare(0, 2, "./") == 0) {
+        path.erase(0, 2);
     }
-#ifdef _WIN32
-    long size = _lseek(fd, 0, SEEK_END);
-    _lseek(fd, 0, SEEK_SET);
-#else
-    off_t size = lseek(fd, 0, SEEK_END);
-    lseek(fd, 0, SEEK_SET);
-#endif
-    if (size < 0) {
-#ifdef _WIN32
-        _close(fd);
-#else
-        close(fd);
-#endif
-        return false;
+    for (size_t pos = path.find("/./"); pos != std::string::npos; pos = path.find("/./", pos)) {
+        path.erase(pos, 2);
     }
-    std::string buffer(static_cast<size_t>(size), '\0');
-#ifdef _WIN32
-    int n = _read(fd, &buffer[0], static_cast<unsigned int>(size));
-    _close(fd);
-#else
-    ssize_t n = read(fd, &buffer[0], static_cast<size_t>(size));
-    close(fd);
-#endif
-    if (n < 0) {
-        return false;
+    return path;
+}
+
+size_t
+quotedEnd(const std::string &text, size_t start)
+{
+    const char quote = text[start];
+    for (size_t i = start + 1; i < text.size(); ++i) {
+        if (text[i] == '\\' && i + 1 < text.size()) {
+            ++i;
+        }
+        else if (text[i] == quote) {
+            return i + 1;
+        }
     }
-    buffer.resize(static_cast<size_t>(n));
-    out = decodeTextSource(buffer.data(), buffer.size());
-    return true;
+    return text.size();
+}
+
+void
+removeComments(std::string &line, bool &inBlock)
+{
+    for (size_t i = 0; i < line.size();) {
+        if (inBlock) {
+            const size_t end = line.find("*/", i);
+            if (end == std::string::npos) {
+                line.resize(i);
+                return;
+            }
+            line.replace(i, end + 2 - i, " ");
+            inBlock = false;
+            ++i;
+        }
+        else if (line[i] == '"' || line[i] == '\'') {
+            i = quotedEnd(line, i);
+        }
+        else if (line.compare(i, 2, "//") == 0) {
+            line.resize(i);
+            return;
+        }
+        else if (line.compare(i, 2, "/*") == 0) {
+            line.replace(i, 2, " ");
+            inBlock = true;
+            ++i;
+        }
+        else {
+            ++i;
+        }
+    }
 }
 
 bool
@@ -146,7 +156,7 @@ Preprocessor::macros() const
 void
 Preprocessor::addIncludeSource(const std::string &filePath, const std::string &sourceData)
 {
-    m_includes[filePath] = sourceData;
+    m_includes[includePath(filePath)] = decodeTextSource(sourceData.data(), sourceData.size());
 }
 
 const Preprocessor::IncludeMap &
@@ -164,8 +174,15 @@ Preprocessor::includedPaths() const
 bool
 Preprocessor::process(const std::string &source, const std::string &filename, std::string &output, std::string &error)
 {
+    output.clear();
+    error.clear();
     m_includedPaths.clear();
-    return processInternal(source, filename, 0, output, error);
+    // Compile units share the host's defines, never a previous effect's
+    // include guards, #undef directives, or locally defined macros.
+    auto original = m_macros;
+    const bool success = processInternal(source, filename, 0, output, error);
+    m_macros.swap(original);
+    return success;
 }
 
 bool
@@ -178,7 +195,7 @@ Preprocessor::processInternal(
     }
     std::istringstream in(source);
     std::string line;
-    bool emitting = true;
+    bool emitting = true, inBlock = false;
     std::vector<int> ifStack;
     while (std::getline(in, line)) {
         if (!line.empty() && line[line.size() - 1] == '\r') {
@@ -195,22 +212,8 @@ Preprocessor::processInternal(
             }
             line += more;
         }
-        std::string stripped = trim(line);
-        size_t comment = std::string::npos;
-        bool inStr = false;
-        for (size_t ci = 0; ci + 1 < stripped.size(); ci++) {
-            if (stripped[ci] == '"') {
-                inStr = !inStr;
-            }
-            if (!inStr && stripped[ci] == '/' && stripped[ci + 1] == '/') {
-                comment = ci;
-                break;
-            }
-        }
-        if (comment != std::string::npos) {
-            stripped = trim(stripped.substr(0, comment));
-            line = line.substr(0, line.find("//"));
-        }
+        removeComments(line, inBlock);
+        const std::string stripped = trim(line);
         if (!stripped.empty() && stripped[0] == '#') {
             if (!handleDirective(stripped, filename, depth, emitting, ifStack, output, error)) {
                 return false;
@@ -222,6 +225,10 @@ Preprocessor::processInternal(
             output += expand(line, 0);
         }
         output.push_back('\n');
+    }
+    if (inBlock) {
+        error = filename + ": unterminated comment";
+        return false;
     }
     if (!ifStack.empty()) {
         error = filename + ": unterminated #if";
@@ -665,6 +672,12 @@ Preprocessor::expand(const std::string &text, int depth) const
     size_t i = 0;
     while (i < text.size()) {
         unsigned char c = static_cast<unsigned char>(text[i]);
+        if (c == '"' || c == '\'') {
+            const size_t end = quotedEnd(text, i);
+            out.append(text, i, end - i);
+            i = end;
+            continue;
+        }
         if (isIdentChar(c) && !std::isdigit(c)) {
             size_t s = i;
             while (i < text.size() && isIdentChar(static_cast<unsigned char>(text[i]))) {
@@ -700,7 +713,12 @@ Preprocessor::expand(const std::string &text, int depth) const
             std::string arg;
             int paren = 1;
             for (; j < text.size() && paren > 0; j++) {
-                if (text[j] == '(') {
+                if (text[j] == '"' || text[j] == '\'') {
+                    const size_t end = quotedEnd(text, j);
+                    arg.append(text, j, end - j);
+                    j = end - 1;
+                }
+                else if (text[j] == '(') {
                     paren++;
                     arg.push_back(text[j]);
                 }
@@ -726,6 +744,12 @@ Preprocessor::expand(const std::string &text, int depth) const
             std::string replaced;
             size_t b = 0;
             while (b < body.size()) {
+                if (body[b] == '"' || body[b] == '\'') {
+                    const size_t end = quotedEnd(body, b);
+                    replaced.append(body, b, end - b);
+                    b = end;
+                    continue;
+                }
                 if (b + 1 < body.size() && body[b] == '#' && body[b + 1] != '#') {
                     b++;
                     std::string pname;
@@ -785,21 +809,41 @@ Preprocessor::loadInclude(const std::string &header, const std::string &fromFile
     std::string &resolvedPath, std::string &contents, std::string &error) const
 {
     std::vector<std::string> candidates;
+    const std::string path = includePath(header);
     if (quoted) {
-        candidates.push_back(joinPath(dirName(fromFile), header));
+        candidates.push_back(includePath(joinPath(dirName(fromFile), path)));
     }
-    candidates.push_back(header);
-    for (auto it = m_includes.begin(); it != m_includes.end(); ++it) {
-        if (it->first == header ||
-            (it->first.size() >= header.size() &&
-                it->first.compare(it->first.size() - header.size(), header.size(), header) == 0)) {
+    candidates.push_back(path);
+    for (const std::string &candidate : candidates) {
+        const auto it = m_includes.find(candidate);
+        if (it != m_includes.end()) {
             resolvedPath = it->first;
             contents = it->second;
             return true;
         }
     }
+    // Archive includes may have an extra root directory. A basename is safe
+    // only if it resolves to a single file at a directory boundary.
+    auto match = m_includes.end();
+    for (auto it = m_includes.begin(); it != m_includes.end(); ++it) {
+        if (it->first.size() > path.size()) {
+            const size_t offset = it->first.size() - path.size();
+            if (it->first[offset - 1] == '/' && it->first.compare(offset, path.size(), path) == 0) {
+                if (match != m_includes.end()) {
+                    error = fromFile + ": ambiguous include '" + header + "'";
+                    return false;
+                }
+                match = it;
+            }
+        }
+    }
+    if (match != m_includes.end()) {
+        resolvedPath = match->first;
+        contents = match->second;
+        return true;
+    }
     for (size_t i = 0; i < candidates.size(); i++) {
-        if (readFile(candidates[i], contents)) {
+        if (readTextSource(candidates[i], contents)) {
             resolvedPath = candidates[i];
             return true;
         }

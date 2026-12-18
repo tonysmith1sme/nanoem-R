@@ -7,6 +7,8 @@
 #include "fx9next/Parser.h"
 
 #include <cctype>
+#include <cmath>
+#include <limits>
 
 namespace fx9next {
 
@@ -162,6 +164,91 @@ Parser::parseRegister(std::string &reg)
     return true;
 }
 
+namespace {
+
+// Evaluate the numeric metadata used by the host. Shader expressions themselves
+// stay in the original source and are evaluated by the selected shader compiler.
+bool
+readNumericValue(const Expr *expr, const TranslationUnit &unit, std::vector<double> &values)
+{
+    if (!expr) {
+        return false;
+    }
+    if (expr->kind == kExprLiteralInt || expr->kind == kExprLiteralFloat || expr->kind == kExprLiteralBool) {
+        values.push_back(expr->kind == kExprLiteralBool ? (expr->boolValue ? 1.0 : 0.0) :
+            expr->kind == kExprLiteralInt ? static_cast<double>(expr->intValue) : expr->floatValue);
+    }
+    else if (expr->kind == kExprIdent) {
+        for (auto it = unit.variables.rbegin(); it != unit.variables.rend(); ++it) {
+            if (it->name == expr->name && !it->numericValue.empty()) {
+                values.insert(values.end(), it->numericValue.begin(), it->numericValue.end());
+                return true;
+            }
+        }
+        return false;
+    }
+    else if (expr->kind == kExprConstruct || expr->kind == kExprCast) {
+        const size_t begin = values.size();
+        for (const auto &child : expr->kids) {
+            if (!readNumericValue(child.get(), unit, values)) {
+                return false;
+            }
+        }
+        if (values.size() == begin) {
+            return false;
+        }
+        if (!expr->name.empty() && values.size() == begin + 1 && expr->type.isVector()) {
+            const double value = values.back();
+            values.resize(begin + expr->type.componentCount(), value);
+        }
+    }
+    else if (expr->kind == kExprUnary && (expr->op == "+" || expr->op == "-")) {
+        const size_t begin = values.size();
+        if (!readNumericValue(expr->kids[0].get(), unit, values)) {
+            return false;
+        }
+        if (expr->op == "-") {
+            for (size_t i = begin; i < values.size(); ++i) {
+                values[i] = -values[i];
+            }
+        }
+    }
+    else if (expr->kind == kExprBinary) {
+        std::vector<double> left, right;
+        if (!readNumericValue(expr->kids[0].get(), unit, left) ||
+            !readNumericValue(expr->kids[1].get(), unit, right) || left.size() != 1 || right.size() != 1) {
+            return false;
+        }
+        const double a = left[0], b = right[0];
+        double value;
+        if (expr->op == "+") {
+            value = a + b;
+        }
+        else if (expr->op == "-") {
+            value = a - b;
+        }
+        else if (expr->op == "*") {
+            value = a * b;
+        }
+        else if (expr->op == "/" && b != 0) {
+            value = a / b;
+        }
+        else {
+            return false;
+        }
+        if (!std::isfinite(value)) {
+            return false;
+        }
+        values.push_back(value);
+    }
+    else {
+        return false;
+    }
+    return true;
+}
+
+} /* namespace */
+
 bool
 Parser::parseAnnotations(std::vector<Annotation> &annotations)
 {
@@ -169,8 +256,10 @@ Parser::parseAnnotations(std::vector<Annotation> &annotations)
         return true;
     }
     while (!m_lexer.accept(">") && m_lexer.peek().kind != kTokEof) {
-        Type dummy;
-        parseType(dummy);
+        Type type;
+        if (m_lexer.peek(1).text != "=") {
+            parseType(type);
+        }
         Token name = m_lexer.next();
         if (!m_lexer.accept("=")) {
             errorAt("expected = in annotation");
@@ -187,27 +276,53 @@ Parser::parseAnnotations(std::vector<Annotation> &annotations)
                 ann.sval += m_lexer.next().text;
             }
         }
-        else if (value.text == "true" || value.text == "false") {
+        else if (value.text == "true" || value.text == "false" || value.text == "TRUE" || value.text == "FALSE") {
             m_lexer.next();
             ann.kind = Annotation::kAnnBool;
-            ann.bval = value.text == "true";
-        }
-        else if (value.kind == kTokNumber) {
-            m_lexer.next();
-            if (value.isFloat) {
-                ann.kind = Annotation::kAnnFloat;
-                ann.fval = static_cast<float>(value.number);
-            }
-            else {
-                ann.kind = Annotation::kAnnInt;
-                ann.ival = static_cast<int>(value.number);
-            }
+            ann.bval = value.text == "true" || value.text == "TRUE";
         }
         else {
-            std::unique_ptr<Expr> expr = parseExpr();
-            ann.kind = Annotation::kAnnInt;
-            ann.ival = 0;
-            (void) expr;
+            const std::unique_ptr<Expr> expr = parseExpr();
+            std::vector<double> numbers;
+            if (!readNumericValue(expr.get(), *m_unit, numbers) || numbers.empty() || numbers.size() > 4) {
+                if (!m_unit->shaderSource.empty()) {
+                    errorAt("unsupported annotation value for " + name.text);
+                    return false;
+                }
+                numbers.assign(1, 0);
+            }
+            const bool integer = type.kind == kTypeInt || type.kind == kTypeUInt ||
+                (type.isVector() && (type.scalar == kTypeInt || type.scalar == kTypeUInt)) ||
+                (type.kind == kTypeVoid && expr && expr->kind == kExprLiteralInt);
+            for (double number : numbers) {
+                if (integer && !(number >= (std::numeric_limits<int>::min)() &&
+                                   number <= (std::numeric_limits<int>::max)())) {
+                    errorAt("integer annotation out of range for " + name.text);
+                    return false;
+                }
+            }
+            if (type.isVector() || numbers.size() > 1) {
+                ann.kind = integer ? Annotation::kAnnInt4 : Annotation::kAnnFloat4;
+                if (numbers.size() == 1 && type.isVector()) {
+                    const double scalar = numbers[0];
+                    numbers.resize(type.componentCount(), scalar);
+                }
+                for (size_t i = 0; i < numbers.size() && i < 4; ++i) {
+                    ann.components[i] = numbers[i];
+                }
+            }
+            else if (type.kind == kTypeBool) {
+                ann.kind = Annotation::kAnnBool;
+                ann.bval = numbers[0] != 0;
+            }
+            else if (integer) {
+                ann.kind = Annotation::kAnnInt;
+                ann.ival = static_cast<int>(numbers[0]);
+            }
+            else {
+                ann.kind = Annotation::kAnnFloat;
+                ann.fval = static_cast<float>(numbers[0]);
+            }
         }
         annotations.push_back(ann);
         m_lexer.accept(";");
@@ -775,10 +890,12 @@ Parser::parseFunctionOrVar(const Type &type, const std::string &name)
         if (!m_lexer.accept(")")) {
             do {
                 Parameter param;
-                param.isOut = false;
                 skipAttributes();
-                if (m_lexer.peek().text == "out" || m_lexer.peek().text == "inout") {
-                    param.isOut = true;
+                const size_t begin = m_lexer.peek().offset;
+                for (size_t i = 0; isQualifier(m_lexer.peek(i).text); ++i) {
+                    const std::string qualifier = m_lexer.peek(i).text;
+                    param.isOut |= qualifier == "out" || qualifier == "inout";
+                    param.isUniform |= qualifier == "uniform";
                 }
                 if (!parseType(param.type)) {
                     errorAt("expected parameter type");
@@ -787,8 +904,22 @@ Parser::parseFunctionOrVar(const Type &type, const std::string &name)
                 if (m_lexer.peek().kind == kTokIdent) {
                     param.name = m_lexer.next().text;
                 }
+                if (m_lexer.accept("[")) {
+                    const Token n = m_lexer.peek();
+                    while (m_lexer.peek().kind != kTokEof && m_lexer.peek().text != "]") {
+                        m_lexer.next();
+                    }
+                    if (!m_lexer.accept("]")) {
+                        errorAt("expected ] after parameter array");
+                        return false;
+                    }
+                    param.type = Type::arrayType(param.type, n.kind == kTokNumber ? static_cast<int>(n.number) : 0);
+                }
                 parseSemantic(param.semantic);
                 parseRegister(param.registerName);
+                if (!m_unit->shaderSource.empty()) {
+                    param.declaration = m_unit->shaderSource.substr(begin, m_lexer.peek().offset - begin);
+                }
                 if (m_lexer.accept("=")) {
                     parseExpr();
                 }
@@ -800,10 +931,30 @@ Parser::parseFunctionOrVar(const Type &type, const std::string &name)
             }
         }
         parseSemantic(fn.returnSemantic);
+        const size_t annotationBegin = m_lexer.peek().offset;
         std::vector<Annotation> unused;
         parseAnnotations(unused);
+        maskSource(annotationBegin, m_lexer.peek().offset);
         if (m_lexer.peek().text == "{") {
-            fn.body = parseBlock();
+            fn.isDefinition = true;
+            if (m_unit->shaderSource.empty()) {
+                fn.body = parseBlock();
+            }
+            else {
+                /* Keep the shader language opaque. In particular, do not lower
+                 * loops, intrinsics or early returns through the native emitter. */
+                int depth = 0;
+                do {
+                    const Token token = m_lexer.next();
+                    if (token.kind == kTokEof) {
+                        errorAt("unterminated shader function " + name);
+                        return false;
+                    }
+                    if (token.kind == kTokPunct) {
+                        depth += token.text == "{" ? 1 : token.text == "}" ? -1 : 0;
+                    }
+                } while (depth > 0);
+            }
         }
         else if (!m_lexer.accept(";")) {
             errorAt("expected function body");
@@ -827,9 +978,14 @@ Parser::parseFunctionOrVar(const Type &type, const std::string &name)
         }
         var.type = Type::arrayType(type, size);
     }
+    const size_t semanticBegin = m_lexer.peek().offset;
     parseSemantic(var.semantic);
+    maskSource(semanticBegin, m_lexer.peek().offset);
     parseRegister(var.registerName);
+    const size_t annotationBegin = m_lexer.peek().offset;
     parseAnnotations(var.annotations);
+    const size_t initializerBegin = m_lexer.peek().offset;
+    maskSource(annotationBegin, initializerBegin);
     if (m_lexer.accept("=")) {
         if (m_lexer.peek().text == "sampler_state" || m_lexer.peek().text == "SamplerState") {
             m_lexer.next();
@@ -850,8 +1006,9 @@ Parser::parseFunctionOrVar(const Type &type, const std::string &name)
                     var.textureName = item.value;
                 }
                 else {
+                    const bool negative = m_lexer.accept("-");
                     Token value = m_lexer.next();
-                    item.value = value.text;
+                    item.value = negative ? "-" + value.text : value.text;
                     if (m_lexer.accept("(")) {
                         int depth = 1;
                         while (depth > 0 && m_lexer.peek().kind != kTokEof) {
@@ -870,12 +1027,18 @@ Parser::parseFunctionOrVar(const Type &type, const std::string &name)
                 var.samplerStates.push_back(item);
                 m_lexer.accept(";");
             }
+            maskSource(initializerBegin, m_lexer.peek().offset);
         }
         else {
             var.initializer = parseExpr();
+            if (!readNumericValue(var.initializer.get(), *m_unit, var.numericValue)) {
+                var.numericValue.clear();
+            }
         }
     }
+    const size_t trailingBegin = m_lexer.peek().offset;
     parseAnnotations(var.annotations);
+    maskSource(trailingBegin, m_lexer.peek().offset);
     if (!m_lexer.accept(";")) {
         errorAt("expected ; after variable " + name);
         return false;
@@ -930,16 +1093,38 @@ Parser::parsePass(Technique &technique)
             Token entry = m_lexer.next();
             state.compileEntry = entry.text;
             if (m_lexer.accept("(")) {
-                int depth = 1;
-                while (depth > 0 && m_lexer.peek().kind != kTokEof) {
-                    if (m_lexer.accept("(")) {
-                        depth++;
+                size_t begin = m_lexer.peek().offset;
+                int depth = 0;
+                for (;;) {
+                    const Token token = m_lexer.next();
+                    if (token.kind == kTokEof) {
+                        errorAt("unterminated compile expression for " + entry.text);
+                        return false;
                     }
-                    else if (m_lexer.accept(")")) {
-                        depth--;
+                    if (token.kind != kTokPunct) {
+                        continue;
                     }
-                    else {
-                        m_lexer.next();
+                    if (depth == 0 && (token.text == "," || token.text == ")")) {
+                        if (begin != token.offset && !m_unit->shaderSource.empty()) {
+                            state.compileArguments.push_back(m_unit->shaderSource.substr(begin, token.offset - begin));
+                        }
+                        else if (begin == token.offset && (token.text == "," || !state.compileArguments.empty())) {
+                            errorAt("empty compile argument for " + entry.text);
+                            return false;
+                        }
+                        if (token.text == ")") {
+                            break;
+                        }
+                        begin = m_lexer.peek().offset;
+                    }
+                    else if (token.text == "(" || token.text == "[" || token.text == "{") {
+                        ++depth;
+                    }
+                    else if (token.text == ")" || token.text == "]" || token.text == "}") {
+                        if (--depth < 0) {
+                            errorAt("unbalanced compile argument for " + entry.text);
+                            return false;
+                        }
                     }
                 }
             }
@@ -951,8 +1136,9 @@ Parser::parsePass(Technique &technique)
             }
         }
         else {
+            const bool negative = m_lexer.accept("-");
             Token value = m_lexer.next();
-            state.value = value.text;
+            state.value = negative ? "-" + value.text : value.text;
             if (m_lexer.accept("(")) {
                 int depth = 1;
                 while (depth > 0 && m_lexer.peek().kind != kTokEof) {
@@ -1047,16 +1233,41 @@ Parser::parseDecl(TranslationUnit &unit)
     return parseFunctionOrVar(type, name);
 }
 
+void
+Parser::maskSource(size_t begin, size_t end)
+{
+    std::string &source = m_unit->shaderSource;
+    for (size_t i = begin; i < end && i < source.size(); ++i) {
+        if (source[i] != '\n' && source[i] != '\r') {
+            source[i] = ' ';
+        }
+    }
+}
+
 bool
-Parser::parse(const std::string &source, const std::string &filename, TranslationUnit &unit, std::string &error)
+Parser::parse(const std::string &source, const std::string &filename, TranslationUnit &unit, std::string &error,
+    bool preserveShaderSource)
 {
     m_unit = &unit;
+    unit.shaderSource = preserveShaderSource ? source : std::string();
     m_error.clear();
     m_userTypes.clear();
     m_lexer.setSource(source, filename);
     while (m_lexer.peek().kind != kTokEof) {
+        const Token first = m_lexer.peek();
+        const size_t variables = unit.variables.size();
         if (!parseDecl(unit)) {
             break;
+        }
+        if (preserveShaderSource) {
+            const bool variable = unit.variables.size() > variables;
+            if (first.text == "technique" || (variable &&
+                    (unit.variables.back().type.kind == kTypeTexture || unit.variables.back().type.kind == kTypeString))) {
+                maskSource(first.offset, m_lexer.peek().offset);
+            }
+            else if (first.text == "shared") {
+                maskSource(first.offset, first.offset + first.text.size());
+            }
         }
         if (!m_error.empty()) {
             break;

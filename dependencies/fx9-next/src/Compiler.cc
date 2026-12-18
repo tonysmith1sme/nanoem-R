@@ -47,6 +47,12 @@ Compiler::compile(const std::string &source, const char *filename, EffectProduct
 }
 
 void
+Compiler::setLegacyBytecodeEnabled(bool value)
+{
+    m_pipeline->setLegacyBytecodeEnabled(value);
+}
+
+void
 Compiler::addIncludeSource(const std::string &filePath, const std::string &sourceData)
 {
     m_pipeline->addIncludeSource(filePath, sourceData);

@@ -46,6 +46,7 @@ public:
     void setOptimizeEnabled(bool value);
     bool isValidationEnabled() const;
     void setValidationEnabled(bool value);
+    void setLegacyBytecodeEnabled(bool value) { m_legacyBytecode = value; }
 
 private:
     Preprocessor m_pp;
@@ -58,6 +59,7 @@ private:
     int m_version;
     bool m_optimize;
     bool m_validate;
+    bool m_legacyBytecode = false;
 };
 
 } /* namespace fx9next */

@@ -12,6 +12,7 @@
 
 namespace fx9next {
 
+bool readTextSource(const std::string &path, std::string &out);
 std::string decodeTextSource(const void *bytes, size_t size);
 bool isLikelyUtf8(const char *bytes, size_t size);
 

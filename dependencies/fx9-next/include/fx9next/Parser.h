@@ -18,9 +18,11 @@ namespace fx9next {
 
 class Parser {
 public:
-    bool parse(const std::string &source, const std::string &filename, TranslationUnit &unit, std::string &error);
+    bool parse(const std::string &source, const std::string &filename, TranslationUnit &unit, std::string &error,
+        bool preserveShaderSource = false);
 
 private:
+    void maskSource(size_t begin, size_t end);
     bool parseDecl(TranslationUnit &unit);
     bool parseTechnique(TranslationUnit &unit);
     bool parsePass(Technique &technique);

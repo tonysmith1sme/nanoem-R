@@ -17,11 +17,17 @@
 
 namespace fx9next {
 
+struct LegacyStage;
+
 struct TranslateOptions {
+    const LegacyStage *vertexLayout = nullptr;
+    const LegacyStage *pixelLayout = nullptr;
     LanguageType language;
     int version;
     std::string metalEntry;
     std::string metalUbo;
+    std::string alphaTestCondition;
+    bool srgbWrite = false;
 };
 
 bool translateSPIRV(const std::vector<uint32_t> &vertex, const std::vector<uint32_t> &fragment,

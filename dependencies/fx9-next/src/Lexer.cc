@@ -172,6 +172,7 @@ Lexer::make(TokenKind kind, const std::string &text, int line, int column) const
     token.isFloat = false;
     token.line = line;
     token.column = column;
+    token.offset = m_tokenStart;
     return token;
 }
 
@@ -194,6 +195,7 @@ Token
 Lexer::scan()
 {
     skipTrivia();
+    m_tokenStart = m_pos;
     if (m_pos >= m_source.size()) {
         return make(kTokEof, "", m_line, m_column);
     }

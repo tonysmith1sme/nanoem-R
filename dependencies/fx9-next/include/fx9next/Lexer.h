@@ -29,6 +29,7 @@ struct Token {
     bool isFloat;
     int line;
     int column;
+    size_t offset;
 };
 
 class Lexer {
@@ -53,6 +54,7 @@ private:
     std::string m_source;
     std::string m_filename;
     size_t m_pos;
+    size_t m_tokenStart;
     int m_line;
     int m_column;
     std::vector<Token> m_lookahead;
