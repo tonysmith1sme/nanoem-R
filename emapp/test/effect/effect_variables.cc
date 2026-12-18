@@ -11,6 +11,7 @@
 #include "emapp/ILight.h"
 #include "emapp/Model.h"
 #include "emapp/Progress.h"
+#include "emapp/internal/ModelEffectSetting.h"
 
 #include "glm/gtc/matrix_inverse.hpp"
 
@@ -190,6 +191,40 @@ TEST_CASE("effect_dialog_reload_preserves_main_and_offscreen_overrides", "[emapp
     replacement->setFileURI(URI::createFromFilePath("missing-reload-effect.fx"));
     CHECK_FALSE(project->reloadDrawableEffect(source, progress, error));
     CHECK(project->resolveEffect(source) == replacement);
+}
+
+TEST_CASE("effect_dialog_emd_none_clears_previous_assignments", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr o = scope.createProject();
+    Project *project = o->m_project;
+    Model *model = o->createModel();
+    project->addModel(model);
+    nanoem_rsize_t count = 0;
+    nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+    REQUIRE(count > 0);
+    model::Material *material = model::Material::cast(materials[0]);
+    ModelEffectSetting settings(project);
+    MutableString emptySettings;
+    settings.save(model, emptySettings);
+    Effect *effect = o->createSourceEffect(model, "effects/main.fx");
+    REQUIRE(effect);
+    project->attachModelMaterialEffect(material, effect);
+    Progress progress(project, 0);
+    Error error;
+    MutableString assignedSettings;
+    settings.save(model, assignedSettings);
+    settings.load("[Effect]\nObj[]=none\nObj[0]invalid=none\n", model, progress, error);
+    CHECK(material->effect() == effect);
+    CHECK(project->resolveEffect(model) == effect);
+    settings.load(emptySettings.data(), model, progress, error);
+    CHECK_FALSE(error.hasReason());
+    CHECK_FALSE(material->effect());
+    CHECK_FALSE(project->resolveEffect(model));
+    settings.load(assignedSettings.data(), model, progress, error);
+    REQUIRE_FALSE(error.hasReason());
+    CHECK(material->effect());
+    CHECK(project->resolveEffect(model));
 }
 
 TEST_CASE("effect_dialog_attachments_release_only_their_own_binding", "[emapp][effect]")

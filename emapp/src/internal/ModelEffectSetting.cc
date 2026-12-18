@@ -48,27 +48,46 @@ ModelEffectSetting::load(const char *data, Model *model, Progress &progress, Err
             for (int j = 0, numProperties = ini_property_count(ini, i); j < numProperties; j++) {
                 const char *name = ini_property_name(ini, i, j);
                 const char *value = ini_property_value(ini, i, j);
-                if (StringUtils::equals(name, "Obj", 3) && !StringUtils::equalsIgnoreCase(value, "none")) {
-                    String s;
-                    FileUtils::canonicalizePathSeparator(StringUtils::skipWhiteSpaces(value), s);
-                    if (!s.empty()) {
-                        String effectFilePath(fileURI.absolutePathByDeletingLastPathComponent());
-                        effectFilePath.append("/");
-                        effectFilePath.append(s.c_str());
-                        const URI fileURI(URI::createFromFilePath(effectFilePath));
-                        const char *left = strchr(name + 3, '['), *right = strchr(name + 3, ']');
-                        if (left && right) {
-                            char *term = nullptr;
-                            int materialIndex = StringUtils::parseInteger(left + 1, &term);
-                            if (materialIndex >= 0 && materialIndex < Inline::saturateInt32(numMaterials) &&
-                                term == right) {
-                                if (Effect *effect = compileEffect(fileURI, progress, error)) {
-                                    model::Material *material = model::Material::cast(materials[materialIndex]);
-                                    m_project->attachModelMaterialEffect(material, effect);
-                                }
-                            }
+                if (!StringUtils::equals(name, "Obj", 3)) {
+                    continue;
+                }
+                model::Material *material = nullptr;
+                if (name[3] != '\0') {
+                    if (name[3] != '[') {
+                        continue;
+                    }
+                    char *term = nullptr;
+                    const int index = StringUtils::parseInteger(name + 4, &term);
+                    if (index < 0 || index >= Inline::saturateInt32(numMaterials) || !term || term == name + 4 ||
+                        !StringUtils::equals(term, "]")) {
+                        continue;
+                    }
+                    material = model::Material::cast(materials[index]);
+                    if (!material) {
+                        continue;
+                    }
+                }
+                String path;
+                FileUtils::canonicalizePathSeparator(StringUtils::skipWhiteSpaces(value), path);
+                if (path.empty()) {
+                    continue;
+                }
+                if (StringUtils::equalsIgnoreCase(path.c_str(), "none")) {
+                    if (material) {
+                        m_project->attachModelMaterialEffect(material, nullptr);
+                    }
+                    else {
+                        m_project->setOffscreenPassiveRenderTargetEffect(Effect::kOffscreenOwnerNameMain, model, nullptr);
+                    }
+                }
+                else {
+                    const String resolved = FileUtils::canonicalizePath(
+                        fileURI.absolutePathByDeletingLastPathComponent(), path);
+                    if (Effect *effect = compileEffect(URI::createFromFilePath(resolved), progress, error)) {
+                        if (material) {
+                            m_project->attachModelMaterialEffect(material, effect);
                         }
-                        else if (Effect *effect = compileEffect(fileURI, progress, error)) {
+                        else {
                             m_project->attachActiveEffect(model, effect, progress, error);
                         }
                     }
@@ -101,13 +120,13 @@ ModelEffectSetting::save(const Model *model, MutableString &data)
         for (nanoem_rsize_t i = 0; i < numMaterials; i++) {
             const nanoem_model_material_t *materialPtr = materials[i];
             if (const model::Material *material = model::Material::cast(materialPtr)) {
+                String keyName, relativePath("none");
+                StringUtils::format(keyName, "Obj[%d]", Inline::saturateInt32(i));
                 if (const Effect *effect = material->effect()) {
-                    String keyName,
-                        relativePath(FileUtils::relativePath(effect->fileURI().absolutePath(), baseModelDirectory));
-                    StringUtils::format(keyName, "Obj[%d]", Inline::saturateInt32(i));
-                    ini_property_add(
-                        ini, effectSection, keyName.c_str(), keyName.size(), relativePath.c_str(), relativePath.size());
+                    relativePath = FileUtils::relativePath(effect->fileURI().absolutePath(), baseModelDirectory);
                 }
+                ini_property_add(
+                    ini, effectSection, keyName.c_str(), keyName.size(), relativePath.c_str(), relativePath.size());
             }
         }
     }
@@ -132,7 +151,7 @@ ModelEffectSetting::compileEffect(const URI &fileURI, Progress &progress, Error 
                 effect = innerEffect;
             }
         }
-        if (error.hasReason()) {
+        if (!effect) {
             m_project->destroyEffect(innerEffect);
         }
     }

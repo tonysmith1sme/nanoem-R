@@ -51,6 +51,7 @@ EffectParameterDialog::handleLoadingModelEffectSetting(
         bytes.push_back(0);
         internal::ModelEffectSetting settings(project);
         settings.load(reinterpret_cast<const char *>(bytes.data()), activeModel, progress, error);
+        project->forceResetAllPasses();
     }
 }
 
