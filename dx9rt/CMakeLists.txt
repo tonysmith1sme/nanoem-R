@@ -12,6 +12,9 @@ target_include_directories(dx9rt
   PUBLIC ${PROJECT_SOURCE_DIR}/dependencies
   PUBLIC ${PROJECT_SOURCE_DIR}/dependencies/bx/include
   PUBLIC ${PROJECT_SOURCE_DIR}/dependencies/glm)
+if(MSVC)
+  target_include_directories(dx9rt PUBLIC ${PROJECT_SOURCE_DIR}/dependencies/bx/include/compat/msvc)
+endif()
 set_property(TARGET dx9rt PROPERTY FOLDER dx9rt)
 target_compile_definitions(dx9rt PRIVATE $<$<BOOL:${NANOEM_ENABLE_BLENDOP_MINMAX}>:NANOEM_ENABLE_BLENDOP_MINMAX=1>)
 
