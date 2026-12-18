@@ -132,12 +132,13 @@ set_property(TARGET fx9_gen_parser PROPERTY FOLDER dependencies/effect)
 # fx9
 add_library(fx9 ${EFFECT_COMPILER_SOURCES} ${CMAKE_CURRENT_BINARY_DIR}/fx9/Syntax.c)
 add_dependencies(fx9 fx9_gen_parser)
+# Static linkers must see MachineIndependent before its GenericCodeGen dependency.
 target_link_libraries(fx9 fx9_protobuf
                           optimized ${GLSLANG_GLSLANG_LIBRARY_RELEASE}
                           optimized ${GLSLANG_SPIRV_LIBRARY_RELEASE}
                           optimized ${GLSLANG_SPV_REMAPPER_LIBRARY_RELEASE}
-                          optimized ${GLSLANG_GENERIC_CODE_GEN_LIBRARY_RELEASE}
                           optimized ${GLSLANG_MACHINE_INDEPENDENT_LIBRARY_RELEASE}
+                          optimized ${GLSLANG_GENERIC_CODE_GEN_LIBRARY_RELEASE}
                           optimized ${GLSLANG_OGLCOMPILER_LIBRARY_RELEASE}
                           optimized ${GLSLANG_OSDEPENDENT_LIBRARY_RELEASE}
                           optimized ${SPIRV_CROSS_CORE_LIBRARY_RELEASE}
@@ -148,8 +149,8 @@ target_link_libraries(fx9 fx9_protobuf
                           debug ${GLSLANG_GLSLANG_LIBRARY_DEBUG}
                           debug ${GLSLANG_SPIRV_LIBRARY_DEBUG}
                           debug ${GLSLANG_SPV_REMAPPER_LIBRARY_DEBUG}
-                          debug ${GLSLANG_GENERIC_CODE_GEN_LIBRARY_DEBUG}
                           debug ${GLSLANG_MACHINE_INDEPENDENT_LIBRARY_DEBUG}
+                          debug ${GLSLANG_GENERIC_CODE_GEN_LIBRARY_DEBUG}
                           debug ${GLSLANG_OGLCOMPILER_LIBRARY_DEBUG}
                           debug ${GLSLANG_OSDEPENDENT_LIBRARY_DEBUG}
                           debug ${SPIRV_CROSS_CORE_LIBRARY_DEBUG}
