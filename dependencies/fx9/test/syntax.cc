@@ -8,11 +8,20 @@
 #include <catch2/catch.hpp>
 
 #include "fx9_test_common.h"
+#include "fx9/EffectSourcePipeline.h"
 
 #include <string>
 #include <vector>
 
 using namespace fx9;
+
+TEST_CASE("ray-mmd keeps sphere highlights separate from deferred albedo", "[fx9][ray-mmd]")
+{
+    const std::string source = "return float4(GetSpecularHighlight(normal, coord), 0);\n";
+    const std::string result = translation::prepareEffectSource("ray-mmd-1.5.2/Main/main.fxsub", source);
+    CHECK(result.find("GetSpecularHighlight(normal, coord)") != std::string::npos);
+    CHECK(result.find("MaterialDiffuse") == std::string::npos);
+}
 
 TEST_CASE("syntax")
 {
