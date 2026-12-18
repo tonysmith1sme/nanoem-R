@@ -53,6 +53,7 @@ jobs:
             libc++abi-dev \
             libgtk-3-dev \
             libglu1-mesa-dev \
+            nasm \
             ninja-build \
             xorg-dev \
             libxi-dev \
@@ -97,11 +98,11 @@ jobs:
             -DNANOEM_TARGET_COMPILER=clang \
             -GNinja \
             ../..
-          cmake --build . --config release
+          cmake --build .
       - name: test nanoem's unit tests
         run: |
           cd ${{ env.NANOEM_BUILD_ARTIFACT_DIRECTORY }}
-          ctest --build-config release --output-on-failure
+          ctest --output-on-failure
       - name: archive out directory
         run: |
           tar -czf ${{ github.workspace }}/nanoem-${{ env.NANOEM_RELEASE_VERSION }}-linux-x86_64.tar.gz \
@@ -115,13 +116,16 @@ jobs:
           path: ${{ github.workspace }}/nanoem-${{ env.NANOEM_RELEASE_VERSION }}-linux-x86_64.tar.gz
 
   build-macos:
-    runs-on: macos-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
+      fail-fast: false
       matrix:
-        arch:
-          - x86_64
-          - arm64
+        include:
+          - arch: x86_64
+            runner: macos-15-intel
+          - arch: arm64
+            runner: macos-15
     env:
       NANOEM_TARGET_ARCHITECTURES: ${{ matrix.arch }}
     steps:
@@ -135,7 +139,7 @@ jobs:
       - name: checkout ICU
         run: git clone --depth=1 --branch=${{ env.ICU_VERSION_TAG }} https://github.com/unicode-org/icu.git dependencies/icu
       - name: setup prerequisite packages
-        run: brew install ninja
+        run: brew install ninja nasm
       - name: build all dependencies of nanoem
         run: cmake -DCONFIG=release -P ${{ github.workspace }}/scripts/build.cmake
         env:
@@ -154,6 +158,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=${{ env.NANOEM_BUILD_ARTIFACT_DIRECTORY }}/install-root \
             -DCMAKE_OSX_ARCHITECTURES=${{ matrix.arch }} \
+            -DNANOEM_TARGET_ARCHITECTURE=${{ matrix.arch }} \
             -DFX9_ENABLE_OPTIMIZER=OFF \
             -DNANOEM_ENABLE_BULLET=ON \
             -DNANOEM_ENABLE_ICU=ON \
@@ -168,11 +173,11 @@ jobs:
             -DNANOEM_TARGET_COMPILER=clang \
             -GNinja \
             ../..
-          cmake --build . --config release
+          cmake --build .
       - name: test nanoem's unit tests
         run: |
           cd ${{ env.NANOEM_BUILD_ARTIFACT_DIRECTORY }}
-          ctest --build-config release --output-on-failure
+          ctest --output-on-failure
       - name: archive out directory
         run: |
           tar -czf ${{ github.workspace }}/nanoem-${{ env.NANOEM_RELEASE_VERSION }}-macos-${{ matrix.arch }}.tar.gz \

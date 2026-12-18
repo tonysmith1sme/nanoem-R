@@ -562,23 +562,37 @@ function(compile_ffmpeg _cmake_build_type _generator _toolset_option _arch_optio
     set(_macos_archs "${_arch}")
     endif()
     foreach(_item ${_macos_archs})
-      set(_build_flags "-arch ${_item} -mmacosx-version-min=10.13")
+      if("${_item}" STREQUAL "arm64")
+        set(_macos_min_version "11.0")
+      else()
+        set(_macos_min_version "10.13")
+      endif()
+      set(_build_flags "-arch ${_item} -mmacosx-version-min=${_macos_min_version}")
       if(DEFINED ENV{NANOEM_MACOS_SYSROOT})
-        set(_macos_sysroot $ENV{NANOEM_MACOS_SYSROOT})
-        set(_build_flags "-isysroot ${_macos_sysroot}")
+        string(APPEND _build_flags " -isysroot $ENV{NANOEM_MACOS_SYSROOT}")
       endif()
       set(_interm_path "${_build_path}/interm/${_item}")
       file(MAKE_DIRECTORY ${_interm_path})
-      set(_ffmpeg_built_options2 ${_ffmpeg_build_options})
-      list(APPEND _ffmpeg_built_options2 "--prefix=\"${_interm_path}/install-root\"")
-      string(JOIN ";" _full_build_options ${_ffmpeg_built_options2})
+      # Only universal builds need a staging prefix for each slice before lipo.
+      if("${_arch}" STREQUAL "ub")
+        set(_prefix "${_interm_path}/install-root")
+      else()
+        set(_prefix "${_build_path}/install-root")
+      endif()
       execute_process(COMMAND
         ${CMAKE_COMMAND} -E env
-        CFLAGS=${_build_flags}
-        CXXFLAGS=${_build_flags}
-        LDFLAGS=${_build_flags}
-        ${_source_path}/configure ${_full_build_options} WORKING_DIRECTORY ${_interm_path})
-      execute_process(COMMAND make install ${_make_flags} WORKING_DIRECTORY ${_interm_path})
+        "CFLAGS=${_build_flags}"
+        "CXXFLAGS=${_build_flags}"
+        "LDFLAGS=${_build_flags}"
+        ${_source_path}/configure ${_ffmpeg_build_options} "--arch=${_item}" "--prefix=${_prefix}"
+        WORKING_DIRECTORY ${_interm_path} RESULT_VARIABLE _result)
+      if(NOT _result EQUAL 0)
+        message(FATAL_ERROR "FFmpeg configure failed for ${_item} (${_result})")
+      endif()
+      execute_process(COMMAND make install ${_make_flags} WORKING_DIRECTORY ${_interm_path} RESULT_VARIABLE _result)
+      if(NOT _result EQUAL 0)
+        message(FATAL_ERROR "FFmpeg install failed for ${_item} (${_result})")
+      endif()
     endforeach()
     if("${_arch}" STREQUAL "ub")
       set(_interm_arm64_path ${_build_path}/interm/arm64/install-root)
@@ -627,10 +641,15 @@ function(compile_ffmpeg _cmake_build_type _generator _toolset_option _arch_optio
     endif()
   else()
     file(MAKE_DIRECTORY ${_build_path})
-    list(APPEND _ffmpeg_build_options "--prefix=\"${_build_path}/install-root\"")
-    string(JOIN ";" _full_build_options ${_ffmpeg_build_options})
-    execute_process(COMMAND ${_source_path}/configure ${_full_build_options} WORKING_DIRECTORY ${_build_path})
-    execute_process(COMMAND make install ${_make_flags} WORKING_DIRECTORY ${_build_path})
+    execute_process(COMMAND ${_source_path}/configure ${_ffmpeg_build_options} "--prefix=${_build_path}/install-root"
+      WORKING_DIRECTORY ${_build_path} RESULT_VARIABLE _result)
+    if(NOT _result EQUAL 0)
+      message(FATAL_ERROR "FFmpeg configure failed (${_result})")
+    endif()
+    execute_process(COMMAND make install ${_make_flags} WORKING_DIRECTORY ${_build_path} RESULT_VARIABLE _result)
+    if(NOT _result EQUAL 0)
+      message(FATAL_ERROR "FFmpeg install failed (${_result})")
+    endif()
   endif()
 endfunction()
 
