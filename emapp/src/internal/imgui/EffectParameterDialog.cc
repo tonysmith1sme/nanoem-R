@@ -381,7 +381,8 @@ EffectParameterDialog::layoutOffscreenRenderTargetAttachment(
         StringUtils::format(buffer, sizeof(buffer), "%s##%s/%p/%s/clear", kClearIcon, offscreenOwnerName.c_str(),
             drawable, fileURI.absolutePathConstString());
         if (ImGuiWindow::handleButton(buffer, clearIconWidth, selectable)) {
-            drawable->removeOffscreenPassiveRenderTargetEffect(offscreenOwnerName);
+            project->setOffscreenPassiveRenderTargetEffect(offscreenOwnerName, drawable, nullptr);
+            project->forceResetAllPasses();
         }
     }
     else {
@@ -513,7 +514,8 @@ EffectParameterDialog::layoutAllModelMaterialEffectAttachments(Project *project)
             StringUtils::format(buffer, sizeof(buffer), "%s##nanoem.gui.window.project.effect.model.%s.%d.clear",
                 kClearIcon, model->canonicalNameConstString(), Inline::saturateInt32U(i));
             if (ImGuiWindow::handleButton(buffer, clearIconWidth, material->effect() != nullptr)) {
-                material->setEffect(nullptr);
+                project->attachModelMaterialEffect(material, nullptr);
+                project->forceResetAllPasses();
             }
         }
     }

@@ -1988,6 +1988,9 @@ Project::removeModel(Model *model)
         setActiveModel(nullptr);
         internalSeek(0);
     }
+    if (m_indicesOfMaterialToAttachEffect.first == model->handle()) {
+        clearAllIndicesOfMaterialToAttachEffect(bx::kInvalidHandle);
+    }
     removeDrawable(model);
     ListUtils::removeItem(model, m_transformModelOrderList);
     IEventPublisher *publisher = eventPublisher();
@@ -3194,8 +3197,18 @@ Project::attachEffectToSelectedDrawable(Effect *targetEffect, Error &error)
         if (!drawables.empty()) {
             for (DrawableSet::const_iterator it = drawables.begin(), end = drawables.end(); it != end; ++it) {
                 IDrawable *drawable = *it;
-                setOffscreenPassiveRenderTargetEffect(
-                    m_drawablesToAttachOffscreenRenderTargetEffect.first, drawable, targetEffect);
+                const String &name = m_drawablesToAttachOffscreenRenderTargetEffect.first;
+                const bool wasEmpty = !drawable->findOffscreenPassiveRenderTargetEffect(name);
+                if (targetEffect && name == Effect::kOffscreenOwnerNameMain && drawable->activeEffect() != targetEffect) {
+                    Progress progress(this, 0);
+                    attachActiveEffect(drawable, targetEffect, progress, error);
+                }
+                else {
+                    setOffscreenPassiveRenderTargetEffect(name, drawable, targetEffect);
+                }
+                if (wasEmpty && targetEffect) {
+                    drawable->setOffscreenPassiveRenderTargetEffectEnabled(name, true);
+                }
             }
         }
         else {
@@ -3208,18 +3221,23 @@ Project::attachEffectToSelectedDrawable(Effect *targetEffect, Error &error)
             m_translator->translate("nanoem.error.effect.invalid-attachment.recovery-suggestion"),
             Error::kDomainTypeApplication);
     }
+    if (!error.hasReason()) {
+        forceResetAllPasses();
+    }
 }
 
 void
 Project::attachModelMaterialEffect(model::Material *material, Effect *effect)
 {
-    if (material && effect) {
-        Effect *previous = upcastEffect(material->effect());
+    if (material && material->effect() != effect) {
+        Effect *previous = material->effect();
         material->setEffect(effect);
-        addLoadedEffectSet(effect);
+        if (effect) {
+            addLoadedEffectSet(effect);
+        }
         /* Why: material swaps used to only addLoadedEffectSet the new effect, leaving the previous
          * material .fx ref permanently elevated (common with per-material ray-mmd attaches). */
-        if (previous && previous != effect) {
+        if (previous) {
             destroyEffect(previous);
         }
     }
@@ -3229,18 +3247,27 @@ void
 Project::setOffscreenPassiveRenderTargetEffect(
     const String &offscreenOwnerName, IDrawable *drawable, Effect *targetEffect)
 {
-    if (drawable && targetEffect) {
+    if (drawable && !offscreenOwnerName.empty()) {
         /* Why: Slot assigns must be refcount-idempotent. applyDrawableToOffscreenRenderTargetEffect is
          * called for every drawable against every owner (including re-applying the same passive). Bumping
          * addLoadedEffectSet on every call made ray-mmd passive refs climb without a matching destroy, so
          * GBuffer/shadow sub-effects never reached Effect::destroy and Metal VRAM grew. Only bump when the
          * slot actually changes; temporary setActiveEffect swaps must not go through this path. */
         IEffect *previousEffect = drawable->findOffscreenPassiveRenderTargetEffect(offscreenOwnerName);
-        if (previousEffect == static_cast<IEffect *>(targetEffect)) {
+        if (targetEffect && previousEffect == static_cast<IEffect *>(targetEffect)) {
             return;
         }
-        drawable->setOffscreenPassiveRenderTargetEffect(offscreenOwnerName, targetEffect);
-        addLoadedEffectSet(targetEffect);
+        if (targetEffect) {
+            drawable->setOffscreenPassiveRenderTargetEffect(offscreenOwnerName, targetEffect);
+            addLoadedEffectSet(targetEffect);
+        }
+        else {
+            // Detach the drawable's render targets while their effect is still alive.
+            drawable->removeOffscreenPassiveRenderTargetEffect(offscreenOwnerName);
+        }
+        if (offscreenOwnerName == Effect::kOffscreenOwnerNameMain) {
+            addEffectOrderSet(drawable);
+        }
         if (Effect *previous = upcastEffect(previousEffect)) {
             destroyEffect(previous);
         }
@@ -5216,25 +5243,17 @@ Project::releaseAllOffscreenRenderTarget(Effect *ownerEffect)
         m_allOffscreenRenderTargets.size());
     OffscreenRenderTargetConditionListMap::iterator it = m_allOffscreenRenderTargets.find(ownerEffect);
     if (it != m_allOffscreenRenderTargets.end()) {
-        NamedOffscreenRenderTargetConditionListMap &renderTargets = it->second;
-        for (NamedOffscreenRenderTargetConditionListMap::iterator it2 = renderTargets.begin(),
-                                                                  end2 = renderTargets.end();
-             it2 != end2; ++it2) {
-            const String &name = it2->first;
-            for (DrawableList::const_iterator itDrawable = m_drawableOrderList.begin(),
-                                              endDrawable = m_drawableOrderList.end();
-                 itDrawable != endDrawable; ++itDrawable) {
-                IDrawable *drawable = *itDrawable;
-                /* Why: removeOffscreen only clears the map; each setOffscreenPassive assigned a ref.
-                 * Drop that slot ref here so passive sub-effects can reach destroy when no other
-                 * drawable still holds them (ray-mmd multi-model attach). */
-                if (Effect *previous = upcastEffect(drawable->findOffscreenPassiveRenderTargetEffect(name))) {
-                    destroyEffect(previous);
-                }
-                drawable->removeOffscreenPassiveRenderTargetEffect(name);
-            }
+        // Releasing a passive can recursively remove another owner from the map.
+        StringList names;
+        for (const auto &item : it->second) {
+            names.push_back(item.first);
         }
         m_allOffscreenRenderTargets.erase(it);
+        for (const String &name : names) {
+            for (IDrawable *drawable : m_drawableOrderList) {
+                setOffscreenPassiveRenderTargetEffect(name, drawable, nullptr);
+            }
+        }
     }
     /* Why: Load path holds one owner ref per passive via addLoadedEffectSet (even when no drawable
      * matched the condition). Drop that owner ref once per unique passive after drawable slots. */
@@ -6451,9 +6470,12 @@ Project::internalSetDrawableActiveEffect(IDrawable *drawable, Effect *effect, co
      * destroyEffect (mid-frame offscreen swap safety); without this, re-attaching main.fx left the
      * prior owner ref alive and ray-mmd GPU resources accumulated. */
     Effect *previousEffect = upcastEffect(drawable->activeEffect());
+    if (previousEffect == effect) {
+        return;
+    }
     addLoadedEffectSet(effect);
     drawable->setActiveEffect(effect);
-    if (previousEffect && previousEffect != effect) {
+    if (previousEffect) {
         destroyEffect(previousEffect);
     }
     createAllOffscreenRenderTargets(
@@ -6966,6 +6988,7 @@ Project::removeDrawable(IDrawable *drawable)
 {
     nanoem_parameter_assert(drawable, "must not be nullptr");
     removeEffectOrderSet(drawable);
+    m_drawablesToAttachOffscreenRenderTargetEffect.second.erase(drawable);
     if (ListUtils::removeItem(drawable, m_drawableOrderList)) {
         drawable->setActiveEffect(nullptr);
         RedoObjectHandleMap::const_iterator it = m_redoObjectHandles.find(drawable->handle());
@@ -7453,10 +7476,7 @@ Project::applyDrawableToOffscreenRenderTargetEffect(IDrawable *drawable, Effect 
                         else {
                             /* Why: default/none paths do not go through setOffscreenPassive which
                              * balances refs; drop any previous custom passive ref first. */
-                            if (Effect *previous =
-                                    upcastEffect(drawable->findOffscreenPassiveRenderTargetEffect(ownerName))) {
-                                destroyEffect(previous);
-                            }
+                            setOffscreenPassiveRenderTargetEffect(ownerName, drawable, nullptr);
                             drawable->setOffscreenDefaultRenderTargetEffect(ownerName);
                         }
                     }
@@ -7465,9 +7485,7 @@ Project::applyDrawableToOffscreenRenderTargetEffect(IDrawable *drawable, Effect 
                 }
             }
             if (!matched) {
-                if (Effect *previous = upcastEffect(drawable->findOffscreenPassiveRenderTargetEffect(ownerName))) {
-                    destroyEffect(previous);
-                }
+                setOffscreenPassiveRenderTargetEffect(ownerName, drawable, nullptr);
                 drawable->setOffscreenDefaultRenderTargetEffect(ownerName);
             }
         }

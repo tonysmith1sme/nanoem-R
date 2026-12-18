@@ -134,6 +134,45 @@ TEST_CASE("effect_material_map_only_masks_builtin_main_in_scene_capture", "[emap
     CHECK(hasTechnique(Effect::kPassTypeObject));
 }
 
+TEST_CASE("effect_dialog_attachments_release_only_their_own_binding", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr o = scope.createProject();
+    Project *project = o->m_project;
+    Accessory *source = o->createAccessory();
+    Model *model = o->createModel();
+    project->addAccessory(source);
+    project->addModel(model);
+    Effect *effect = o->createSourceEffect(source, "effects/main.fx");
+    REQUIRE(effect);
+    const URI uri(effect->fileURI());
+    const String name("MaterialMap");
+    model->setOffscreenPassiveRenderTargetEffectEnabled(name, false);
+    project->addDrawableToAttachOffscreenRenderTargetEffect(name, model);
+    Error error;
+    project->attachEffectToSelectedDrawable(effect, error);
+    REQUIRE_FALSE(error.hasReason());
+    CHECK(model->isOffscreenPassiveRenderTargetEffectEnabled(name));
+    model->setOffscreenPassiveRenderTargetEffectEnabled(name, false);
+    project->attachEffectToSelectedDrawable(effect, error);
+    CHECK_FALSE(model->isOffscreenPassiveRenderTargetEffectEnabled(name));
+    nanoem_rsize_t count = 0;
+    nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+    REQUIRE(count > 0);
+    model::Material *material = model::Material::cast(materials[0]);
+    project->attachModelMaterialEffect(material, effect);
+    project->attachModelMaterialEffect(material, effect);
+    project->setOffscreenPassiveRenderTargetEffect(Effect::kOffscreenOwnerNameMain, source, nullptr);
+    CHECK(source->activeEffect() != effect);
+    CHECK(model->findOffscreenPassiveRenderTargetEffect(name) == effect);
+    project->setOffscreenPassiveRenderTargetEffect(name, model, nullptr);
+    CHECK_FALSE(model->findOffscreenPassiveRenderTargetEffect(name));
+    CHECK(material->effect() == effect);
+    project->attachModelMaterialEffect(material, nullptr);
+    CHECK_FALSE(material->effect());
+    CHECK_FALSE(project->findEffect(uri));
+}
+
 TEST_CASE("effect_first_external_pass_captures_the_scene", "[emapp][effect]")
 {
     TestScope scope;
