@@ -1672,6 +1672,19 @@ Effect::findTechnique(const String &passType, const nanodxm_material_t *material
                     break;
                 }
             }
+            if (!foundTechnique && passType == kPassTypeShadow) {
+                // Projecting the raw mesh of a particle effect casts shadows of its untransformed quads.
+                // Check the color technique used with ground shadows enabled, without binding its pipeline.
+                const effect::Technique *object = matchAccessoryTechnique(
+                    kPassTypeObjectSelfShadow, numMaterials, materialIndex, materialPtr, accessory);
+                if (!object) {
+                    object =
+                        matchAccessoryTechnique(kPassTypeObject, numMaterials, materialIndex, materialPtr, accessory);
+                }
+                if (object && object->isBlendedWithoutDepthWrite()) {
+                    return nullptr;
+                }
+            }
             if (!foundTechnique) {
                 foundTechnique = m_fallbackAccessoryProgramBundle->findTechnique(
                     passType, materialPtr, materialIndex, numMaterials, accessory);

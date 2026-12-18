@@ -18,6 +18,12 @@ namespace effect {
 namespace {
 
 static bool
+hasImplicitObjectBlend(const PipelineDescriptor &pd) NANOEM_DECL_NOEXCEPT
+{
+    return !pd.m_hasBlendEnabled && pd.m_hasBlendSourceFactorRGB && pd.m_hasBlendDestFactorRGB;
+}
+
+static bool
 isDefaultBlendState(const sg_blend_state &value) NANOEM_DECL_NOEXCEPT
 {
     return !value.enabled && value.src_factor_rgb == _SG_BLENDFACTOR_DEFAULT &&
@@ -508,7 +514,7 @@ Technique::overrideObjectPipelineDescription(
         applyDX9StateVector(pd);
     }
     // MME object passes can specify the blend equation and inherit alpha blending from the host.
-    if (!pd.m_hasBlendEnabled && pd.m_hasBlendSourceFactorRGB && pd.m_hasBlendDestFactorRGB) {
+    if (hasImplicitObjectBlend(pd)) {
         body.colors[0].blend.enabled = true;
     }
     SG_POP_GROUP();
@@ -593,6 +599,22 @@ bool
 Technique::hasScriptExternal() const NANOEM_DECL_NOEXCEPT
 {
     return m_scriptExternalColor.m_exists;
+}
+
+bool
+Technique::isBlendedWithoutDepthWrite() const NANOEM_DECL_NOEXCEPT
+{
+    for (const Pass *pass : m_passes) {
+        const PipelineDescriptor &pd = pass->pipelineDescriptor();
+        const sg_blend_state &blend = pd.m_body.colors[0].blend;
+        const bool replacesColor = blend.src_factor_rgb == SG_BLENDFACTOR_ONE &&
+            blend.dst_factor_rgb == SG_BLENDFACTOR_ZERO;
+        if (!pd.m_hasDepthWriteEnabled || pd.m_body.depth.write_enabled || replacesColor ||
+            !(blend.enabled || hasImplicitObjectBlend(pd))) {
+            return false;
+        }
+    }
+    return !m_passes.empty();
 }
 
 sg_pipeline_desc &

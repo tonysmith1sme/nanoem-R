@@ -157,6 +157,31 @@ TEST_CASE("effect_main_visibility_survives_offscreen_swaps", "[emapp][effect]")
     }
 }
 
+TEST_CASE("effect_accessory_particle_ground_shadow", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr o = scope.createProject();
+    Accessory *accessory = o->createAccessory();
+    o->m_project->addAccessory(accessory);
+    Effect *effect = o->createSourceEffect(accessory, "effects/particle-accessory.fx");
+    REQUIRE(effect);
+    nanoem_rsize_t numMaterials;
+    nanodxm_material_t *const *materials = nanodxmDocumentGetMaterials(accessory->data(), &numMaterials);
+    REQUIRE(numMaterials > 0);
+    // Reuse one material for the four Subset selections in the effect.
+    auto find = [&](const String &type, nanoem_rsize_t index) {
+        return effect->findTechnique(type, materials[0], index, 4, accessory);
+    };
+    REQUIRE(find(Effect::kPassTypeObjectSelfShadow, 0));
+    CHECK_FALSE(find(Effect::kPassTypeShadow, 0));
+    ITechnique *custom = find(Effect::kPassTypeShadow, 1);
+    ITechnique *fallback = find(Effect::kPassTypeShadow, 2);
+    REQUIRE(custom);
+    REQUIRE(fallback);
+    CHECK(custom != fallback);
+    CHECK(find(Effect::kPassTypeShadow, 3) == fallback);
+}
+
 TEST_CASE("effect_empty_shadow_technique_suppresses_the_default_draw", "[emapp][effect]")
 {
     TestScope scope;

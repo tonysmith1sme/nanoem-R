@@ -46,6 +46,7 @@ public:
     String subset() const;
     String passType() const;
     bool hasScriptExternal() const NANOEM_DECL_NOEXCEPT;
+    bool isBlendedWithoutDepthWrite() const NANOEM_DECL_NOEXCEPT;
     sg_pipeline_desc &mutablePipelineDescription() NANOEM_DECL_NOEXCEPT;
 
 private:
