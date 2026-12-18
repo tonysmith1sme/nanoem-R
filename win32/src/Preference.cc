@@ -11,6 +11,7 @@
 #include "emapp/StringUtils.h"
 #include "emapp/ThreadedApplicationService.h"
 #include "emapp/UUID.h"
+#include "emapp/internal/Win32RendererPreference.h"
 #include "emapp/private/CommonInclude.h"
 #include "emapp/src/ini.h"
 
@@ -23,6 +24,7 @@ const char kEnableAnalyticsKey[] = "enableAnalytics";
 const char kEnableModelEditingKey[] = "enableModelEditing";
 const char kPreferredEditingFPSKey[] = "preferredEditingFPS";
 const char kRendererKey[] = "renderer";
+const char kRendererAdapterKey[] = "rendererAdapter";
 const char kDefaultColorPixelFormatNameKey[] = "defaultColorPixelFormat";
 const char kEnableSkinDeformAcceleratorKey[] = "enableSkinDeformAcceleratorGen2";
 const char kHighDPIViewportModeKey[] = "highDPIViewportMode";
@@ -102,6 +104,8 @@ Preference::save()
     set(sectionIndex, kEnableAnalyticsKey, m_preference.isAnalyticsEnabled());
     set(sectionIndex, kEnableModelEditingKey, m_preference.isModelEditingEnabled());
     set(sectionIndex, kRendererKey, renderer.c_str());
+    const JSON_Object *pending = json_object(m_service->applicationPendingChangeConfiguration());
+    set(sectionIndex, kRendererAdapterKey, internal::win32renderer::requestedAdapter(pending));
     set(sectionIndex, kPreferredEditingFPSKey, m_preferredEditingFPS);
     set(sectionIndex, kDefaultColorPixelFormatNameKey, uint32_t(m_preference.defaultColorPixelFormat()));
     set(sectionIndex, kEnableSkinDeformAcceleratorKey, m_preference.isSkinDeformAcceleratorEnabled());
@@ -178,6 +182,9 @@ Preference::fillLoadedParameters()
         ini_property_add(m_ini, sectionIndex, kClientUUIDKey, -1, m_uuid.c_str(), int(m_uuid.size()));
     }
     m_renderer = get(sectionIndex, kRendererKey, "DirectX");
+    JSON_Object *pending = json_object(m_service->applicationPendingChangeConfiguration());
+    json_object_dotset_string(pending, internal::win32renderer::kRequested,
+        get(sectionIndex, kRendererAdapterKey, internal::win32renderer::kHighPerformance));
     m_preferredEditingFPS = get(sectionIndex, kPreferredEditingFPSKey, 0u);
     m_preference.setAnalyticsEnabled(get(sectionIndex, kEnableAnalyticsKey, true));
     m_preference.setRendererBackend(m_renderer.c_str());
