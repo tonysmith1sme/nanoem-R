@@ -906,11 +906,18 @@ Native::Context::loadAllAccessories(const Nanoem__Project__Project *p, Project::
         break;
     }
     case kFileTypeData: {
+        // Only objects present before this load may be matched by their saved handle.
+        // A newly allocated runtime handle can belong to a later record in the file.
+        tinystl::unordered_map<nanoem_u32_t, Accessory *, TinySTLAllocator> existing;
+        for (auto *accessory : *m_project->allAccessories()) {
+            existing.insert(tinystl::make_pair(nanoem_u32_t(accessory->handle()), accessory));
+        }
         for (nanoem_rsize_t i = 0, numAccessories = p->n_accessories; i < numAccessories; i++) {
             const Nanoem__Project__Accessory *a = p->accessories[i];
             if (a->has_accessory_handle) {
-                if (Accessory *accessory = m_project->findAccessoryByHandle(a->accessory_handle)) {
-                    loadAccessory(a, accessory, numDrawables, drawableOrderList, activeAccessoryPtr);
+                const auto it = existing.find(a->accessory_handle);
+                if (it != existing.end()) {
+                    loadAccessory(a, it->second, numDrawables, drawableOrderList, activeAccessoryPtr);
                 }
                 else {
                     loadAccessoryFromFile(
@@ -1060,11 +1067,18 @@ Native::Context::loadAllModels(const Nanoem__Project__Project *p, Model *&active
         break;
     }
     case kFileTypeData: {
+        // Only objects present before this load may be matched by their saved handle.
+        // A newly allocated runtime handle can belong to a later record in the file.
+        tinystl::unordered_map<nanoem_u32_t, Model *, TinySTLAllocator> existing;
+        for (auto *model : *m_project->allModels()) {
+            existing.insert(tinystl::make_pair(nanoem_u32_t(model->handle()), model));
+        }
         for (nanoem_rsize_t i = 0, numModels = p->n_models; i < numModels; i++) {
             const Nanoem__Project__Model *m = p->models[i];
             if (m->has_model_handle) {
-                if (Model *model = m_project->findModelByHandle(m->model_handle)) {
-                    loadModel(m, model, numDrawables, drawableOrderList, transformOrderList, activeModelPtr, error,
+                const auto it = existing.find(m->model_handle);
+                if (it != existing.end()) {
+                    loadModel(m, it->second, numDrawables, drawableOrderList, transformOrderList, activeModelPtr, error,
                         diagnostics);
                 }
                 else {

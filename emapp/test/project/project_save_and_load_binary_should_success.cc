@@ -60,6 +60,31 @@ TEST_CASE("project_save_and_load_binary_should_success", "[emapp][project]")
     TestScope scope;
     Application *application = scope.application();
     BX_UNUSED_1(application);
+    SECTION("models followed by an accessory must not reuse newly allocated handles")
+    {
+        ByteArray bytes;
+        SaveBlock(scope, bytes, [](Project *project) {
+            for (int i = 0; i < 2; ++i) {
+                Model *model = project->createModel();
+                model->setFileURI(URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/test.pmx"));
+                project->addModel(model);
+                Motion::FrameIndexList indices;
+                indices.push_back(i + 1);
+                CommandRegistrator(project).registerAddModelKeyframesCommand(indices, model, project->resolveMotion(model));
+            }
+            Accessory *accessory = project->createAccessory();
+            accessory->setFileURI(URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/test.x"));
+            project->addAccessory(accessory);
+        });
+        LoadBlock(scope, bytes, [](Project *project) {
+            REQUIRE(project->allModels()->size() == 2);
+            REQUIRE(project->allAccessories()->size() == 1);
+            const Project::ModelList &models = *project->allModels();
+            CHECK(models[0] != models[1]);
+            CHECK(project->resolveMotion(models[0])->findModelKeyframe(1));
+            CHECK(project->resolveMotion(models[1])->findModelKeyframe(2));
+        });
+    }
     SECTION("accessory")
     {
         static const int kNumAccessories = 17;
