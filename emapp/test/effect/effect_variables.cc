@@ -105,6 +105,35 @@ extractMatrix(const Effect::NamedByteArrayMap &uniformBuffer, const char *name)
 
 } /* namespace anonymous */
 
+TEST_CASE("effect_material_map_only_masks_builtin_main_in_scene_capture", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr o = scope.createProject();
+    Project *project = o->m_project;
+    Model *model = o->createModel();
+    project->addModel(model);
+    IEffect *main = model->activeEffect();
+    nanoem_rsize_t numMaterials;
+    nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(model->data(), &numMaterials);
+    REQUIRE(numMaterials > 0);
+    auto hasTechnique = [&](const String &type) {
+        return main->findTechnique(type, materials[0], 0, numMaterials, model) != nullptr;
+    };
+    const sg_pass capture = { 123 };
+    project->setScriptExternalRenderPass(capture, Vector4(0), 1.0f);
+    CHECK(hasTechnique(Effect::kPassTypeObject));
+    model->setOffscreenDefaultRenderTargetEffect("MaterialMap");
+    model->setOffscreenPassiveRenderTargetEffectEnabled("MaterialMap", false);
+    CHECK_FALSE(hasTechnique(Effect::kPassTypeObject));
+    CHECK_FALSE(hasTechnique(Effect::kPassTypeObjectSelfShadow));
+    CHECK_FALSE(hasTechnique(Effect::kPassTypeShadow));
+    model->setOffscreenPassiveRenderTargetEffectEnabled("MaterialMap", true);
+    CHECK(hasTechnique(Effect::kPassTypeObject));
+    model->setOffscreenPassiveRenderTargetEffectEnabled("MaterialMap", false);
+    project->resetScriptExternalRenderPass();
+    CHECK(hasTechnique(Effect::kPassTypeObject));
+}
+
 TEST_CASE("effect_main_visibility_survives_offscreen_swaps", "[emapp][effect]")
 {
     TestScope scope;

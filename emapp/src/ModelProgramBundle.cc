@@ -95,6 +95,20 @@ ModelProgramBundle::findTechnique(const String &passType, const nanoem_model_mat
 {
     BX_UNUSED_2(materialIndex, numMaterials);
     BaseTechnique *foundTechnique = nullptr;
+    // ray-mmd adds the captured scene to the deferred lighting result. A disabled
+    // MaterialMap must not be filled back in by the built-in Main shader or its
+    // planar shadow. Leave custom Main shaders and independent passes alone.
+    const Project *project = model->project();
+    const sg_pass capture = project->scriptExternalRenderPass();
+    if (sg::is_valid(capture) && capture.id == project->currentRenderPass().id &&
+        !project->isOffscreenRenderPassActive() && model->activeEffect() == this &&
+        !(passType == Effect::kPassTypeZplot)) {
+        static const String kMaterialMap("MaterialMap");
+        if (model->findOffscreenPassiveRenderTargetEffect(kMaterialMap) &&
+            !model->isOffscreenPassiveRenderTargetEffectEnabled(kMaterialMap)) {
+            return nullptr;
+        }
+    }
     const model::Material *m = model::Material::cast(material);
     if (m && m->isVisible()) {
         if (passType == Effect::kPassTypeObject || passType == Effect::kPassTypeObjectSelfShadow) {
