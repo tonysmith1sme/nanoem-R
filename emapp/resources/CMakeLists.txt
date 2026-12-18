@@ -25,6 +25,9 @@ function(nanoem_emapp_build_emarb suffix)
                                    ${PROJECT_SOURCE_DIR}/emapp/resources/credits.cc)
   nanoem_cmake_enable_lto(emarb)
   set_property(TARGET ${_emarb_name} PROPERTY FOLDER nanoem)
+  if(MSVC)
+    target_compile_options(${_emarb_name} PRIVATE /utf-8)
+  endif()
   target_compile_definitions(${_emarb_name} PRIVATE
                             $<$<BOOL:${WIN32}>:NOMINMAX>
                              __STDC_LIMIT_MACROS
