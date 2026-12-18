@@ -520,6 +520,8 @@ applyRayMMDCompatibilityRules(const std::string &path, const std::string &source
                               "#endif\n") +
             patched;
     }
+    // Keep ray-mmd's paired EncodeYcbcr/DecodeYcbcr calls intact. Each layer
+    // packs two lighting terms, and even its clear color is encoded.
     if (endsWithIgnoreCase(path, "ShadingMaterials.fxsub")) {
         /* Use needle.size() for exact replacement — hardcoded lengths previously
            truncated the following "specular" token into "pecular". */
@@ -531,43 +533,10 @@ applyRayMMDCompatibilityRules(const std::string &path, const std::string &source
             "diffuse += max(0.0, min(iblDiffuse, 1e10));");
         patched = std::regex_replace(patched, std::regex(R"(specular \+= iblSpecular;)"),
             "specular += max(0.0, min(iblSpecular, 1e10));");
-        patched = std::regex_replace(patched,
-            std::regex("(oColor0 = float4\\(diffuse \\* material\\.albedo \\+ specular, material\\.linearDepth\\);)"),
-            "diffuse = max(diffuse, max(material.albedo, 0.02) * 0.08);\n\t"
-            "diffuse += material.albedo * 0.04;\n\t"
-            "specular = max(specular, float3(0.005, 0.005, 0.005));\n\t$1");
-        /* Metal YCbCr path misaligns channels; read packed RGB with clamp. */
-        patched = std::regex_replace(patched,
-            std::regex(
-                R"(DecodeYcbcr\(source\s*,\s*coord\s*,\s*screenPosition\s*,\s*ViewportOffset2\s*,\s*diffuse\s*,\s*specular\s*\)\s*;)"),
-            "{ float4 __ibl = tex2Dlod(source, float4(coord, 0, 0)); "
-            "float3 __iblRgb = clamp(__ibl.rgb, 0.0, 8.0); "
-            "if (any(isnan(__ibl.rgb)) || any(isinf(__ibl.rgb))) __iblRgb = 0.0; "
-            "diffuse = __iblRgb; specular = __iblRgb; }");
     }
     if (endsWithIgnoreCase(path, "Sky with lighting.fx")) {
         patched = std::regex_replace(patched, std::regex("(#include\\s+\"[^\"]+\"\\s*)"),
             "#define MIDPOINT_8_BIT (127.0f / 255.0f)\n$1", std::regex_constants::format_first_only);
-        patched = std::regex_replace(patched,
-            std::regex(R"(oColor0\s*=\s*EncodeYcbcr\s*\(\s*screenPosition\s*,\s*diffuse\s*,\s*specular\s*\)\s*;)"),
-            "oColor0 = float4(diffuse, 0);");
-        patched = std::regex_replace(patched,
-            std::regex(R"(oColor1\s*=\s*EncodeYcbcr\s*\(\s*screenPosition\s*,\s*diffuse2\s*,\s*specular2\s*\)\s*;)"),
-            "oColor1 = float4(specular, 0);");
-    }
-    if (endsWithIgnoreCase(path, "skylighting.fxsub") || endsWithIgnoreCase(path, "skylighting_fast.fxsub")) {
-        patched = std::regex_replace(patched,
-            std::regex(R"(oColor0\s*=\s*EncodeYcbcr\s*\(\s*screenPosition\s*,\s*diffuse\s*,\s*specular\s*\)\s*;)"),
-            "oColor0 = float4(diffuse, 0);");
-        patched = std::regex_replace(patched,
-            std::regex(R"(oColor1\s*=\s*EncodeYcbcr\s*\(\s*screenPosition\s*,\s*diffuse2\s*,\s*specular2\s*\)\s*;)"),
-            "oColor1 = float4(specular, 0);");
-        patched = std::regex_replace(patched,
-            std::regex(R"(oColor0\s*=\s*EncodeYcbcr\s*\(\s*screenPosition\s*,\s*0\s*,\s*0\s*\)\s*;)"),
-            "oColor0 = float4(0, 0, 0, 0);");
-        patched = std::regex_replace(patched,
-            std::regex(R"(oColor1\s*=\s*EncodeYcbcr\s*\(\s*screenPosition\s*,\s*0\s*,\s*0\s*\)\s*;)"),
-            "oColor1 = float4(0, 0, 0, 0);");
     }
     if (endsWithIgnoreCase(path, "material_common.fxsub")) {
         patched = std::regex_replace(patched,
