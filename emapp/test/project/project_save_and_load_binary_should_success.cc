@@ -13,6 +13,7 @@
 #include "emapp/Grid.h"
 #include "emapp/IAudioPlayer.h"
 #include "emapp/IFileManager.h"
+#include "emapp/ITrack.h"
 #include "emapp/ListUtils.h"
 #include "emapp/Model.h"
 #include "emapp/PerspectiveCamera.h"
@@ -54,6 +55,51 @@ struct SaveBlock {
     ProjectPtr m_ptr;
     ByteArray &m_bytes;
 };
+
+TEST_CASE("project_draw_order_places_models_between_accessory_groups", "[emapp][project]")
+{
+    TestScope scope;
+    ProjectPtr o = scope.createProject();
+    Project *project = o->m_project;
+    Accessory *a = o->createAccessory(), *b = o->createAccessory();
+    Model *first = o->createModel(), *second = o->createModel();
+    project->addAccessory(a);
+    project->addModel(first);
+    project->addAccessory(b);
+    project->addModel(second);
+    const Project::DrawableList &order = *project->drawableOrderList();
+    REQUIRE(order.size() == 4);
+    CHECK(order[0] == first);
+    CHECK(order[1] == second);
+    CHECK(order[2] == a);
+    CHECK(order[3] == b);
+    project->setNumAccessoriesBeforeModels(1);
+    CHECK(order[0] == a);
+    CHECK(order[1] == first);
+    CHECK(order[2] == second);
+    CHECK(order[3] == b);
+    project->setNumAccessoriesBeforeModels(3);
+    CHECK(project->numAccessoriesBeforeModels() == 2);
+    CHECK(order[1] == b);
+    CHECK(order[2] == first);
+    project->setNumAccessoriesBeforeModels(-1);
+    CHECK(project->numAccessoriesBeforeModels() == 0);
+    CHECK(order[0] == first);
+    CHECK(order[3] == b);
+    Project::DrawableList reversed;
+    reversed.push_back(b);
+    reversed.push_back(second);
+    reversed.push_back(first);
+    reversed.push_back(a);
+    project->setDrawableOrderList(reversed);
+    CHECK(project->numAccessoriesBeforeModels() == 1);
+    CHECK(project->transformOrderList()->front() == first);
+    CHECK(project->allTracks()->back()->opaque() == a);
+    project->removeAccessory(b);
+    CHECK(project->numAccessoriesBeforeModels() == 0);
+    CHECK(order[0] == second);
+    project->destroyAccessory(b);
+}
 
 TEST_CASE("project_save_and_load_binary_should_success", "[emapp][project]")
 {

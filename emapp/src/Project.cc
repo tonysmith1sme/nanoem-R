@@ -1098,6 +1098,8 @@ Project::Project(const Injector &injector)
     , m_coordinationSystem(GLM_LEFT_HANDED)
     , m_actualFPS(0)
     , m_actionSequence(0)
+    , m_numAccessoriesBeforeModels(0)
+    , m_drawOrderDirty(false)
     , m_active(false)
 {
     const bool topLeft = sg::query_features().origin_top_left;
@@ -1241,6 +1243,8 @@ Project::destroy() NANOEM_DECL_NOEXCEPT
     m_grid->destroy();
     m_shadowCamera->destroy();
     m_drawableOrderList.clear();
+    m_numAccessoriesBeforeModels = 0;
+    m_drawOrderDirty = false;
     m_transformModelOrderList.clear();
     m_allMotions.clear();
     for (ModelList::const_iterator it = m_allModelPtrs.begin(), end = m_allModelPtrs.end(); it != end; ++it) {
@@ -1387,6 +1391,9 @@ Project::saveAsBinary(ByteArray &bytes, BinaryFormatType format, Error &error)
     default:
         break;
     }
+    if (succeeded) {
+        m_drawOrderDirty = false;
+    }
     return succeeded;
 }
 
@@ -1395,6 +1402,7 @@ Project::saveAsBinary(ISeekableWriter *writer, BinaryFormatType format, nanoem_u
 {
     bool succeeded = false;
     ByteArray bytes;
+    const bool drawOrderDirty = m_drawOrderDirty;
     if (saveAsBinary(bytes, format, error)) {
         int dataSize = Inline::saturateInt32(bytes.size());
         int written = writer->write(bytes.data(), dataSize, error);
@@ -1405,6 +1413,9 @@ Project::saveAsBinary(ISeekableWriter *writer, BinaryFormatType format, nanoem_u
             sha256_update(&ctx, bytes.data(), bytes.size());
             sha256_final(&ctx, checksum);
         }
+        else {
+            m_drawOrderDirty = drawOrderDirty;
+        }
     }
     return succeeded;
 }
@@ -1413,7 +1424,11 @@ bool
 Project::saveAsArchive(ISeekableWriter *writer, Error &error)
 {
     internal::project::Archive archive(this, fileURI());
-    return archive.save(writer, error);
+    const bool succeeded = archive.save(writer, error);
+    if (succeeded) {
+        m_drawOrderDirty = false;
+    }
+    return succeeded;
 }
 
 bool
@@ -1745,7 +1760,18 @@ Project::addModel(Model *model)
     if (!EnumUtils::isEnabled(kDisableHiddenBoneBoundsRigidBody, m_stateFlags)) {
         model->createAllBoneBoundsRigidBodies();
     }
-    m_drawableOrderList.push_back(model);
+    // Keep models together when an accessory was imported first or a new model is added later.
+    size_t position = m_drawableOrderList.size();
+    while (position > size_t(m_numAccessoriesBeforeModels) &&
+        dynamic_cast<Accessory *>(m_drawableOrderList[position - 1])) {
+        --position;
+    }
+    if (position == m_drawableOrderList.size()) {
+        m_drawableOrderList.push_back(model);
+    }
+    else {
+        m_drawableOrderList.insert(m_drawableOrderList.begin() + position, model);
+    }
     m_transformModelOrderList.push_back(model);
     m_allModelPtrs.push_back(model);
     addEffectOrderSet(model);
@@ -3414,10 +3440,10 @@ Project::rebuildAllTracks()
         m_allTracks.push_back(nanoem_new(internal::project::CameraTrack(m_camera)));
         m_allTracks.push_back(nanoem_new(internal::project::LightTrack(m_light)));
         m_allTracks.push_back(nanoem_new(internal::project::SelfShadowTrack(m_shadowCamera)));
-        for (Project::AccessoryList::const_iterator it = m_allAccessoryPtrs.begin(), end = m_allAccessoryPtrs.end();
-             it != end; ++it) {
-            Accessory *accessory = *it;
-            m_allTracks.push_back(nanoem_new(internal::project::AccessoryTrack(accessory)));
+        for (IDrawable *drawable : m_drawableOrderList) {
+            if (Accessory *accessory = dynamic_cast<Accessory *>(drawable)) {
+                m_allTracks.push_back(nanoem_new(internal::project::AccessoryTrack(accessory)));
+            }
         }
         m_selectedTrack = m_allTracks[0];
     }
@@ -3983,7 +4009,7 @@ Project::canRedo() const NANOEM_DECL_NOEXCEPT
 bool
 Project::isDirty() const NANOEM_DECL_NOEXCEPT
 {
-    bool dirty = false;
+    bool dirty = m_drawOrderDirty;
     dirty |= globalCamera()->isDirty();
     dirty |= globalLight()->isDirty();
     dirty |= shadowCamera()->isDirty();
@@ -4124,10 +4150,79 @@ Project::setDrawableOrderList(const DrawableList &value)
             v.push_back(*it);
         }
     }
-    for (DrawableSet::const_iterator it = set.begin(), end = set.end(); it != end; ++it) {
-        v.push_back(*it);
+    // Keep omitted drawables in their previous relative order, including partial project loads.
+    for (IDrawable *drawable : m_drawableOrderList) {
+        if (set.erase(drawable)) {
+            v.push_back(drawable);
+        }
     }
     m_drawableOrderList = v;
+    if (!m_allModelPtrs.empty()) {
+        m_numAccessoriesBeforeModels = 0;
+        for (IDrawable *drawable : v) {
+            if (!dynamic_cast<Accessory *>(drawable)) {
+                break;
+            }
+            ++m_numAccessoriesBeforeModels;
+        }
+    }
+    // Move existing tracks in place so an open timeline retains its selection and keyframes.
+    if (!activeModel() && !m_allAccessoryPtrs.empty()) {
+        tinystl::unordered_map<Accessory *, ITrack *, TinySTLAllocator> tracks;
+        for (ITrack *track : m_allTracks) {
+            if (track->type() == ITrack::kTypeAccessory) {
+                tracks.insert(tinystl::make_pair(static_cast<Accessory *>(track->opaque()), track));
+            }
+        }
+        if (tracks.size() == m_allAccessoryPtrs.size()) {
+            auto slot = m_allTracks.begin();
+            for (IDrawable *drawable : v) {
+                if (Accessory *accessory = dynamic_cast<Accessory *>(drawable)) {
+                    while (slot != m_allTracks.end() && (*slot)->type() != ITrack::kTypeAccessory) {
+                        ++slot;
+                    }
+                    if (slot != m_allTracks.end()) {
+                        *slot++ = tracks[accessory];
+                    }
+                }
+            }
+        }
+    }
+    forceResetAllPasses();
+}
+
+int
+Project::numAccessoriesBeforeModels() const NANOEM_DECL_NOEXCEPT
+{
+    return m_numAccessoriesBeforeModels;
+}
+
+void
+Project::setNumAccessoriesBeforeModels(int value)
+{
+    m_numAccessoriesBeforeModels = glm::clamp(value, 0, Inline::saturateInt32(m_allAccessoryPtrs.size()));
+    DrawableList order, tail;
+    int index = 0;
+    for (IDrawable *drawable : m_drawableOrderList) {
+        if (dynamic_cast<Accessory *>(drawable)) {
+            (index++ < m_numAccessoriesBeforeModels ? order : tail).push_back(drawable);
+        }
+    }
+    for (IDrawable *drawable : m_drawableOrderList) {
+        if (dynamic_cast<Model *>(drawable)) {
+            order.push_back(drawable);
+        }
+    }
+    for (IDrawable *drawable : tail) {
+        order.push_back(drawable);
+    }
+    setDrawableOrderList(order);
+}
+
+void
+Project::markDrawOrderDirty()
+{
+    m_drawOrderDirty = true;
 }
 
 const Project::ModelList *
@@ -7050,7 +7145,13 @@ Project::removeDrawable(IDrawable *drawable)
     nanoem_parameter_assert(drawable, "must not be nullptr");
     removeEffectOrderSet(drawable);
     m_drawablesToAttachOffscreenRenderTargetEffect.second.erase(drawable);
-    if (ListUtils::removeItem(drawable, m_drawableOrderList)) {
+    const int index = findDrawableOrderIndex(drawable);
+    if (index >= 0) {
+        // ListUtils::removeItem swaps in the last item, which changes the render order.
+        m_drawableOrderList.erase(m_drawableOrderList.begin() + index);
+        if (index < m_numAccessoriesBeforeModels) {
+            --m_numAccessoriesBeforeModels;
+        }
         drawable->setActiveEffect(nullptr);
         RedoObjectHandleMap::const_iterator it = m_redoObjectHandles.find(drawable->handle());
         if (it != m_redoObjectHandles.end()) {

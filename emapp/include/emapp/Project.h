@@ -479,6 +479,9 @@ public:
     nanoem_f32_t motionFPSScaleFactor() const NANOEM_DECL_NOEXCEPT;
     const DrawableList *drawableOrderList() const NANOEM_DECL_NOEXCEPT;
     void setDrawableOrderList(const DrawableList &value);
+    int numAccessoriesBeforeModels() const NANOEM_DECL_NOEXCEPT;
+    void setNumAccessoriesBeforeModels(int value);
+    void markDrawOrderDirty();
     const ModelList *transformOrderList() const NANOEM_DECL_NOEXCEPT;
     void setTransformOrderList(const ModelList &value);
     const ModelList *allModels() const NANOEM_DECL_NOEXCEPT;
@@ -1020,6 +1023,8 @@ private:
     nanoem_u32_t m_cursorModifiers;
     nanoem_u32_t m_actualFPS;
     nanoem_u32_t m_actionSequence;
+    int m_numAccessoriesBeforeModels;
+    bool m_drawOrderDirty;
     bool m_active;
 };
 
