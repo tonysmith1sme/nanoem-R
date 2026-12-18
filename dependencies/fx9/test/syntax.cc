@@ -89,6 +89,18 @@ technique Main {
     CHECK(color->fval4->w == Approx(127.0f / 255.0f));
 }
 
+TEST_CASE("ray-mmd retains the authored shadow filter and depth falloff", "[fx9][ray-mmd]")
+{
+    const std::string source =
+        "#define SHADOW_BLUR_COUNT 6\n"
+        "float radius = 2.0 / SHADOW_MAP_SIZE;\n"
+        "float shadow = exp(-20 * (receiverDepth - depth));\n"
+        "float2 offset1 = coord + offset;\n"
+        "float2 offset2 = coord - offset;\n"
+        "float weight = BilateralWeight(r, depth1, center_d, SHADOW_BLUR_COUNT, 10);\n";
+    CHECK(translation::prepareEffectSource("ray-mmd-1.5.2/shader/ShadowMap.fxsub", source) == source);
+}
+
 TEST_CASE("syntax")
 {
     static const std::vector<std::string> kEffectNames = {

@@ -438,8 +438,10 @@ injectRayMMDConfigurationOverride(const std::string &source)
         "#define OUTLINE_QUALITY 1\n"
         "#endif\n"
         "\n#if NANOEM_OUTPUT_SHADER_LANGUAGE_HLSL\n"
+        "#if SUN_SHADOW_QUALITY > 3\n"
         "#undef SUN_SHADOW_QUALITY\n"
         "#define SUN_SHADOW_QUALITY 3\n"
+        "#endif\n"
         "#undef IBL_QUALITY\n"
         "#define IBL_QUALITY 1\n"
         "#undef MULTI_LIGHT_ENABLE\n"
@@ -575,17 +577,6 @@ applyRayMMDCompatibilityRules(const std::string &path, const std::string &source
     if (endsWithIgnoreCase(path, "PostProcessHDR.fxsub") || endsWithIgnoreCase(path, "LightBloom.fxsub")) {
         patched = std::regex_replace(patched, std::regex(R"(\bsampler\b\s+(\w+)\s*,)"), "sampler2D $1,");
         patched = std::regex_replace(patched, std::regex(R"(\bsampler\b\s+(\w+)\s*\))"), "sampler2D $1)");
-    }
-    if (endsWithIgnoreCase(path, "ShadowMap.fxsub")) {
-        replaceAll(patched, "SHADOW_BLUR_COUNT 6", "SHADOW_BLUR_COUNT 24");
-        replaceAll(patched, "float radius = 2.0 / SHADOW_MAP_SIZE", "float radius = 48.0 / SHADOW_MAP_SIZE");
-        replaceAll(patched, "exp(-20 *", "exp(-2 *");
-        replaceAll(patched, "float2 offset1 = coord + offset", "float2 offset1 = coord + offset * 8");
-        replaceAll(patched, "float2 offset2 = coord - offset", "float2 offset2 = coord - offset * 8");
-        replaceAll(patched, "BilateralWeight(r, depth1, center_d, SHADOW_BLUR_COUNT, 10)",
-            "BilateralWeight(r, depth1, center_d, 10, 10)");
-        replaceAll(patched, "BilateralWeight(r, depth2, center_d, SHADOW_BLUR_COUNT, 10)",
-            "BilateralWeight(r, depth2, center_d, 10, 10)");
     }
     if (endsWithIgnoreCase(path, "FXAA3.fxsub")) {
         patched = std::regex_replace(patched, std::regex("\\}(FxaaFloat4 FxaaPixelShader)"), "}\n$1");
