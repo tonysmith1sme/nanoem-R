@@ -4438,11 +4438,14 @@ Effect::handleRenderColorTargetSemantic(
                 self->determinePixelFormat(annotations, self->m_project->viewportPixelFormat());
             const nanoem_u8_t numMipLevels =
                 constrainMetalEffectRenderTargetMipLevels(self->determineMipLevels(annotations, size, 1));
-            bool enableAA = RenderTargetColorImageContainer::kAntialiasEnabled;
+            // Shared attachments can switch between MRT slots and RT0 in an offscreen pass.
+            // Match its single-sample depth by default, unless the effect opts into MSAA.
+            bool enableAA = !parameter.m_shared && RenderTargetColorImageContainer::kAntialiasEnabled;
             AnnotationMap::const_iterator it2 = annotations.findAnnotation(kAntiAliasKeyLiteral);
             if (it2 != annotations.end()) {
                 enableAA = it2->second.toBool();
             }
+            container->setAntialiasEnabled(enableAA);
             self->setNormalizedColorImageContainer(parameter.m_name, numMipLevels, container);
             int sampleCount = resolveMMEEffectRenderTargetSampleCount(project, enableAA);
             container->create(self, size, scaleFactor, numMipLevels, sampleCount, format);

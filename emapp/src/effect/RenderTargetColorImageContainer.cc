@@ -32,6 +32,7 @@ RenderTargetColorImageContainer::RenderTargetColorImageContainer(const String &n
     : m_name(name)
     , m_mipmapGenerator(nullptr)
     , m_scaleFactor(0)
+    , m_antialiasEnabled(kAntialiasEnabled)
     , m_sharedTexture(false)
     , m_dirty(false)
 {
@@ -48,6 +49,7 @@ RenderTargetColorImageContainer::RenderTargetColorImageContainer(const RenderTar
     , m_scaleFactor(value.m_scaleFactor)
     , m_colorImage(value.m_colorImage)
     , m_colorImageDescription(value.m_colorImageDescription)
+    , m_antialiasEnabled(value.m_antialiasEnabled)
     , m_sharedTexture(value.m_sharedTexture)
     , m_dirty(false)
 {
@@ -101,8 +103,17 @@ RenderTargetColorImageContainer::resizeWithScale(const Vector2UI16 &size, int ma
 }
 
 void
+RenderTargetColorImageContainer::setAntialiasEnabled(bool value)
+{
+    m_antialiasEnabled = value;
+}
+
+void
 RenderTargetColorImageContainer::setSampleCount(int value)
 {
+    if (!m_antialiasEnabled) {
+        value = 1;
+    }
     if (m_colorImageDescription.sample_count != value) {
         m_colorImageDescription.sample_count = value;
         m_dirty = true;
@@ -122,14 +133,14 @@ RenderTargetColorImageContainer::invalidate(Effect *effect)
 void
 RenderTargetColorImageContainer::share(const RenderTargetColorImageContainer *value)
 {
-    m_colorImage = value->m_colorImage;
-    m_colorImageDescription = value->m_colorImageDescription;
+    inherit(value);
     m_sharedTexture = true;
 }
 
 void
 RenderTargetColorImageContainer::inherit(const RenderTargetColorImageContainer *shared)
 {
+    m_antialiasEnabled = shared->m_antialiasEnabled;
     m_colorImage = shared->m_colorImage;
     m_colorImageDescription = shared->m_colorImageDescription;
 }

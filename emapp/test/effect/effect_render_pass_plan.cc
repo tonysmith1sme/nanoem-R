@@ -5,10 +5,33 @@
 #include "../common.h"
 
 #include "emapp/Effect.h"
+#include "emapp/effect/RenderTargetColorImageContainer.h"
 #include "emapp/effect/RenderTargetNormalizer.h"
 #include "emapp/internal/RenderPassOrder.h"
 
 using namespace nanoem;
+
+TEST_CASE("effect_shared_color_targets_keep_their_sampling_policy_on_resize", "[emapp][effect]")
+{
+    effect::RenderTargetColorImageContainer owner("Shared"), alias("Shared");
+    owner.setAntialiasEnabled(false);
+    owner.setSampleCount(8);
+    CHECK(owner.colorImageDescription().sample_count == 1);
+    alias.share(&owner);
+    effect::RenderTargetColorImageContainer copy(alias);
+    for (int samples = 1; samples <= 8; samples *= 2) {
+        alias.setSampleCount(samples);
+        copy.setSampleCount(samples);
+        CHECK(alias.colorImageDescription().sample_count == 1);
+        CHECK(copy.colorImageDescription().sample_count == 1);
+    }
+    owner.setAntialiasEnabled(true);
+    owner.setSampleCount(4);
+    alias.inherit(&owner);
+    CHECK(alias.colorImageDescription().sample_count == 4);
+    alias.setSampleCount(2);
+    CHECK(alias.colorImageDescription().sample_count == 2);
+}
 
 TEST_CASE("effect_pass_order_only_extends_a_preserving_tail", "[emapp][effect]")
 {

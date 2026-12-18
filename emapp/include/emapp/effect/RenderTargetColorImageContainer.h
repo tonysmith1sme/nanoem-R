@@ -32,6 +32,7 @@ public:
     void create(Effect *effect, const Vector2UI16 &size, const Vector2 &scaleFactor, int numMipLevels, int sampleCount,
         sg_pixel_format format);
     void resizeWithScale(const Vector2UI16 &size, int maxImageSize);
+    void setAntialiasEnabled(bool value);
     void setSampleCount(int value);
     void invalidate(Effect *effect);
     void share(const RenderTargetColorImageContainer *value);
@@ -59,6 +60,7 @@ private:
     Vector2 m_scaleFactor;
     sg_image m_colorImage;
     sg_image_desc m_colorImageDescription;
+    bool m_antialiasEnabled;
     bool m_sharedTexture;
     bool m_dirty;
 };
