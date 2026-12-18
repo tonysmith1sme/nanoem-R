@@ -1,5 +1,7 @@
 # fx9-next 接手说明
 
+> 本文记录早期开发决策。当前运行时、可选 DX9 字节码后端和待验证范围见 [MME 渲染路径](mme-render-path.md)。
+
 下一 session **看不到** 规划对话。先读本文，再读代码，不要重开「删掉旧转译」的空讨论。
 
 仓库：`/Users/seele/Documents/GitRepo/nanoem-R`

@@ -94,7 +94,8 @@ cd sapp && ./nanoem
 
 ## Architecture
 
-See [Architecture Document](docs/architecture.rst) (Japanese)
+- [Architecture Document](docs/architecture.rst) (Japanese)
+- [MME rendering path, compiler options and validation checklist](docs/mme-render-path.md) (Chinese)
 
 ## About License
 
