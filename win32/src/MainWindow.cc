@@ -27,12 +27,14 @@
 
 #include "COMInline.h"
 #include "Dialog.h"
+#include "GraphicsAdapters.h"
 #include "Preference.h"
 
 #include "Win32ThreadedApplicationService.h"
 #include "bx/commandline.h"
 #include "bx/handlealloc.h"
 #include "emapp/emapp.h"
+#include "emapp/internal/Win32RendererPreference.h"
 #include "emapp/private/CommonInclude.h"
 
 #include "imgui/imgui.h"
@@ -2066,38 +2068,66 @@ MainWindow::setupDirectXRenderer(HWND windowHandle, int width, int height, bool 
 #if defined(SOKOL_DEBUG) && SOKOL_DEBUG
     flags |= D3D11_CREATE_DEVICE_DEBUG;
 #endif /* SOKOL_DEBUG */
+    namespace gpu = internal::win32renderer;
+    const GraphicsAdapters adapters;
+    JSON_Object *pending = json_object(m_service->applicationPendingChangeConfiguration());
+    JSON_Value *inventory = json_value_init_object();
+    for (const GraphicsAdapters::Entry &entry : adapters.entries()) {
+        json_object_set_string(json_object(inventory), entry.id.c_str(), entry.name.c_str());
+    }
+    json_object_dotset_value(pending, gpu::kAdapters, inventory);
+    const char *requested = gpu::requestedAdapter(pending);
+    IDXGIAdapter *selected = adapters.select(requested);
+    bool fallback = !selected && !StringUtils::equals(requested, gpu::kSystem);
 #if defined(NANOEM_ENABLE_D3D11ON12)
     {
-        IDXGIFactory *factory = nullptr;
-        CreateDXGIFactory2(0, IID_PPV_ARGS(&factory));
-        IDXGIAdapter *adapter = nullptr;
-        factory->EnumAdapters(0, &adapter);
-        D3D12CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&m_device12));
-        adapter->Release();
-        D3D12_COMMAND_QUEUE_DESC desc = {};
-        desc.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
-        desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-        m_device12->CreateCommandQueue(&desc, IID_PPV_ARGS(&m_commandQueue));
-        rc = D3D11On12CreateDevice(m_device12, flags, expectedFeatureLevels, numExpectedFeatureLevels,
-            reinterpret_cast<IUnknown **>(&m_commandQueue), 1, 0, &device, &context, &actualFeatureLevel);
-        factory->CreateSwapChain(device, &m_swapChainDesc, &swapChain);
-        factory->Release();
-        result = !FAILED(rc);
+        Microsoft::WRL::ComPtr<IDXGIFactory1> factory;
+        rc = selected ? selected->GetParent(IID_PPV_ARGS(factory.GetAddressOf()))
+                      : CreateDXGIFactory1(IID_PPV_ARGS(factory.GetAddressOf()));
+        if (SUCCEEDED(rc)) {
+            rc = D3D12CreateDevice(selected, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&m_device12));
+        }
+        if (SUCCEEDED(rc)) {
+            D3D12_COMMAND_QUEUE_DESC desc = {};
+            desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+            rc = m_device12->CreateCommandQueue(&desc, IID_PPV_ARGS(&m_commandQueue));
+        }
+        if (SUCCEEDED(rc)) {
+            IUnknown *queues[] = { m_commandQueue };
+            rc = D3D11On12CreateDevice(m_device12, flags, expectedFeatureLevels, numExpectedFeatureLevels,
+                queues, 1, 0, &device, &context, &actualFeatureLevel);
+        }
+        if (SUCCEEDED(rc)) {
+            rc = factory->CreateSwapChain(m_commandQueue, &m_swapChainDesc, &swapChain);
+        }
+        result = SUCCEEDED(rc);
+        if (!result) {
+            COMInline::safeRelease(swapChain);
+            COMInline::safeRelease(context);
+            COMInline::safeRelease(device);
+            COMInline::safeRelease(m_commandQueue);
+            COMInline::safeRelease(m_device12);
+        }
     }
 #endif /* NANOEM_ENABLE_D3D11ON12 */
     if (!result) {
-        static const D3D_DRIVER_TYPE driverTypes[] = {
-            D3D_DRIVER_TYPE_HARDWARE,
-            D3D_DRIVER_TYPE_WARP,
+        // D3D11 requires UNKNOWN with an explicit adapter. Keep the system
+        // hardware and WARP paths available if a saved GPU is no longer usable.
+        const D3D_DRIVER_TYPE driverTypes[] = {
+            D3D_DRIVER_TYPE_UNKNOWN, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP
         };
-        for (size_t i = 0; i < BX_COUNTOF(driverTypes); i++) {
-            rc = D3D11CreateDeviceAndSwapChain(nullptr, driverTypes[i], nullptr, flags, expectedFeatureLevels,
-                numExpectedFeatureLevels, D3D11_SDK_VERSION, &m_swapChainDesc, &swapChain, &device, &actualFeatureLevel,
-                &context);
-            if (!FAILED(rc)) {
+        for (size_t i = selected ? 0 : 1; i < BX_COUNTOF(driverTypes); ++i) {
+            rc = D3D11CreateDeviceAndSwapChain(i == 0 ? selected : nullptr, driverTypes[i], nullptr, flags,
+                expectedFeatureLevels, numExpectedFeatureLevels, D3D11_SDK_VERSION, &m_swapChainDesc, &swapChain,
+                &device, &actualFeatureLevel, &context);
+            if (SUCCEEDED(rc)) {
                 result = true;
                 break;
             }
+            fallback = true;
+            COMInline::safeRelease(swapChain);
+            COMInline::safeRelease(context);
+            COMInline::safeRelease(device);
         }
     }
     if (result) {
@@ -2117,35 +2147,16 @@ MainWindow::setupDirectXRenderer(HWND windowHandle, int width, int height, bool 
         if (factory) {
             factory->MakeWindowAssociation(windowHandle, DXGI_MWA_NO_PRINT_SCREEN);
         }
-        IDXGIFactory6 *factory6 = nullptr;
-        if (factory && !FAILED(factory->QueryInterface(IID_PPV_ARGS(&factory6)))) {
-            DXGI_ADAPTER_DESC adapterDesc = {};
-            adapter->GetDesc(&adapterDesc);
-            IDXGIAdapter1 *adapterItem = nullptr;
-            UINT index;
-            isLowPower = false;
-            for (index = 0; factory6->EnumAdapterByGpuPreference(index, DXGI_GPU_PREFERENCE_MINIMUM_POWER,
-                                IID_PPV_ARGS(&adapterItem)) != DXGI_ERROR_NOT_FOUND;
-                 index++) {
-                if (adapterItem) {
-                    DXGI_ADAPTER_DESC1 adapterItemDesc = {};
-                    adapterItem->GetDesc1(&adapterItemDesc);
-                    if (!EnumUtils::isEnabled(adapterItemDesc.Flags, DXGI_ADAPTER_FLAG_SOFTWARE) &&
-                        adapterItemDesc.AdapterLuid.HighPart == adapterDesc.AdapterLuid.HighPart &&
-                        adapterItemDesc.AdapterLuid.LowPart == adapterDesc.AdapterLuid.LowPart) {
-                        isLowPower = true;
-                        adapterItem->Release();
-                        break;
-                    }
-                    adapterItem->Release();
-                    adapterItem = nullptr;
-                }
-            }
-            factory6->Release();
+        DXGI_ADAPTER_DESC adapterDesc = {};
+        isLowPower = true;
+        if (adapter && SUCCEEDED(adapter->GetDesc(&adapterDesc))) {
+            isLowPower = adapters.isLowPower(adapterDesc.AdapterLuid);
+            MutableString adapterName;
+            StringUtils::getMultiBytesString(adapterDesc.Description, adapterName);
+            json_object_dotset_string(pending, "win32.renderer.name", adapterName.data());
+            json_object_dotset_string(pending, gpu::kActive, adapterName.data());
         }
-        else {
-            isLowPower = true;
-        }
+        json_object_dotset_boolean(pending, gpu::kFallback, fallback);
 #if defined(NANOEM_ENABLE_DEBUG_LABEL)
         static const wchar_t kSwapChainLabel[] = L"IDXGISwapChain";
         swapChain->SetPrivateData(WKPDID_D3DDebugObjectNameW, sizeof(kSwapChainLabel), kSwapChainLabel);
@@ -2164,13 +2175,6 @@ MainWindow::setupDirectXRenderer(HWND windowHandle, int width, int height, bool 
         m_service->setNativeView(windowHandle);
         m_service->setNativeSwapChain(swapChain);
         m_service->setNativeSwapChainDescription(&m_swapChainDesc);
-        DXGI_ADAPTER_DESC adapterDesc = {};
-        adapter->GetDesc(&adapterDesc);
-        char adapterName[ARRAYSIZE(adapterDesc.Description)];
-        WideCharToMultiByte(CP_UTF8, 0, adapterDesc.Description, ARRAYSIZE(adapterDesc.Description), adapterName,
-            sizeof(adapterName), 0, false);
-        JSON_Object *pending = json_object(m_service->applicationPendingChangeConfiguration());
-        json_object_dotset_string(pending, "win32.renderer.name", adapterName);
         COMInline::safeRelease(factory);
         COMInline::safeRelease(adapter);
         COMInline::safeRelease(deviceDXGI);
