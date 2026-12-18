@@ -28,6 +28,9 @@ if(DX9RT_ENABLE_TEST AND EXISTS ${PROJECT_SOURCE_DIR}/dependencies/catch2/single
                             ${CMAKE_CURRENT_SOURCE_DIR}/test/resolver.cc
                             ${CMAKE_CURRENT_SOURCE_DIR}/test/state_vector.cc)
   set_property(TARGET dx9rt_test PROPERTY CXX_STANDARD 11)
+  if(WIN32)
+    target_compile_definitions(dx9rt_test PRIVATE NOMINMAX)
+  endif()
   set_property(TARGET dx9rt_test APPEND PROPERTY INCLUDE_DIRECTORIES
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${PROJECT_SOURCE_DIR}/dependencies/catch2/single_include)
