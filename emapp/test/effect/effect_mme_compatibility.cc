@@ -83,6 +83,8 @@ TEST_CASE("effect_mme_hlsl_compiles_selected_samples", "[emapp][effect][probe]")
         "PostAdultShaderS2_v013/PostAdultShader.fx",
         "PostMovie夵曄/墿宯/嬥巺悵怓.fx",
         "ray-mmd-1.5.2/Main/main.fx",
+        "ray-mmd-1.5.2/Main/main_ex_with_sphmap.fx",
+        "ray-mmd-1.5.2/Materials/Toon/material_2.0.fx",
         "ray-mmd-1.5.2/ray.fx",
         "ray-mmd-1.5.2/Extension/FXAA/FXAA.fx",
         "ray-mmd-1.5.2/Materials/Toon/Toon.fx",

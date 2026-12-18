@@ -101,6 +101,16 @@ TEST_CASE("ray-mmd retains the authored shadow filter and depth falloff", "[fx9]
     CHECK(translation::prepareEffectSource("ray-mmd-1.5.2/shader/ShadowMap.fxsub", source) == source);
 }
 
+TEST_CASE("ray-mmd HLSL preserves configured occlusion and caps only large shadow maps", "[fx9][ray-mmd]")
+{
+    const std::string source = translation::prepareEffectSource("ray-mmd-1.5.2/ray.fx", "#include \"ray.conf\"\n");
+    const auto start = source.find("#if NANOEM_OUTPUT_SHADER_LANGUAGE_HLSL");
+    REQUIRE(start != std::string::npos);
+    const auto hlsl = source.substr(start);
+    CHECK(hlsl.find("#undef SSDO_QUALITY") == std::string::npos);
+    CHECK(hlsl.find("#if SUN_SHADOW_QUALITY > 3\n#undef SUN_SHADOW_QUALITY") != std::string::npos);
+}
+
 TEST_CASE("syntax")
 {
     static const std::vector<std::string> kEffectNames = {

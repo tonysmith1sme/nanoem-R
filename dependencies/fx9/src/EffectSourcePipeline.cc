@@ -446,8 +446,6 @@ injectRayMMDConfigurationOverride(const std::string &source)
         "#define IBL_QUALITY 1\n"
         "#undef MULTI_LIGHT_ENABLE\n"
         "#define MULTI_LIGHT_ENABLE 0\n"
-        "#undef SSDO_QUALITY\n"
-        "#define SSDO_QUALITY 0\n"
         "#undef SSR_QUALITY\n"
         "#define SSR_QUALITY 0\n"
         "#undef SSSS_QUALITY\n"
