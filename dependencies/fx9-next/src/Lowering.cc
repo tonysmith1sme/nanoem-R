@@ -145,6 +145,13 @@ arrayElementType(const Type &type)
         result.kind = type.rows > 1 && type.columns > 1 ? kTypeMatrix : type.rows > 1 ? kTypeVector : type.scalar;
         result.arraySize = 0;
     }
+    else if (type.isMatrix()) {
+        result = Type::vectorType(type.scalar, type.columns);
+    }
+    else if (type.isVector()) {
+        result.kind = type.scalar;
+        result.rows = 1;
+    }
     return result;
 }
 

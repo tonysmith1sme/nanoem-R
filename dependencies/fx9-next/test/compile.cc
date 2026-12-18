@@ -731,6 +731,50 @@ TEST_CASE("fx9next emits nested struct entry IO to MSL")
     fx9__effect__effect__free_unpacked(effect, nullptr);
 }
 
+TEST_CASE("fx9next combines swizzles from indexed matrix rows")
+{
+    // The same operation is used to compute the layered shadow coordinates in ray-mmd.
+    const char *src =
+        "float4x4 crop;\n"
+        "float4 vs_main(float4 position : POSITION) : POSITION { return position; }\n"
+        "float4 ps_main() : COLOR0 { return float4(crop[0].xy, crop[1].zw); }\n"
+        "technique t { pass p { VertexShader = compile vs_3_0 vs_main(); PixelShader = compile ps_3_0 ps_main(); } }\n";
+    const LanguageType language = GENERATE(kLanguageTypeGLSL, kLanguageTypeMSL, kLanguageTypeSPIRV);
+    Compiler compiler;
+    compiler.setTargetLanguage(language);
+    Compiler::EffectProduct product;
+    const bool ok = compiler.compile(std::string(src), "matrix-rows.fx", product);
+    INFO(product.sink.info);
+    INFO(product.sink.builder);
+    REQUIRE(ok);
+    REQUIRE(product.numCompiledPasses == 1);
+    if (language == kLanguageTypeSPIRV) {
+        Fx9__Effect__Effect *effect =
+            fx9__effect__effect__unpack(nullptr, product.message.size(), product.message.data());
+        REQUIRE(effect != nullptr);
+        const auto *shader = effect->techniques[0]->passes[0]->pixel_shader;
+        REQUIRE(shader->body_case == FX9__EFFECT__SHADER__BODY_SPIRV);
+        REQUIRE(shader->spirv.len % sizeof(uint32_t) == 0);
+        std::vector<uint32_t> words(shader->spirv.len / sizeof(uint32_t));
+        REQUIRE(words.size() > 5);
+        std::memcpy(words.data(), shader->spirv.data, shader->spirv.len);
+        unsigned rows = 0;
+        for (size_t i = 5; i < words.size();) {
+            const uint32_t count = words[i] >> 16;
+            REQUIRE(count > 0);
+            REQUIRE(i + count <= words.size());
+            // OpCompositeExtract with two indices selects a scalar at [column][row].
+            if ((words[i] & 0xffff) == 81 && count == 6 && words[i + 5] < 2) {
+                rows |= 1u << words[i + 5];
+            }
+            i += count;
+        }
+        CHECK(rows == 3);
+        CHECK(validateWithSPIRVTools(shader, "matrix row access"));
+        fx9__effect__effect__free_unpacked(effect, nullptr);
+    }
+}
+
 TEST_CASE("fx9next matrix swizzle and mul")
 {
     Compiler compiler;

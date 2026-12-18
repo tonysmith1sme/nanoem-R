@@ -627,7 +627,8 @@ struct Emitter {
     isVec(uint32_t id) const
     {
         auto it = valueTypes.find(id);
-        return it != valueTypes.end() && it->second != b.idFloat && it->second != b.idInt && it->second != b.idBool;
+        return it != valueTypes.end() && it->second &&
+            (it->second == b.idFloat2 || it->second == b.idFloat3 || it->second == b.idFloat4);
     }
 
     uint32_t emitExpr(const Expr *expr);
@@ -1263,6 +1264,23 @@ Emitter::emitExpr(const Expr *expr)
                 }
             }
         }
+        // Vector constructor arguments contribute their components, not one
+        // argument each. In particular float4(row0.xy, row1.xy) is already full.
+        if (expr->type.isVector() && want >= 2 && want <= 4) {
+            std::vector<uint32_t> scalars;
+            for (uint32_t value : comps) {
+                if (isVec(value)) {
+                    const int n = valueTypes[value] == b.idFloat2 ? 2 : valueTypes[value] == b.idFloat3 ? 3 : 4;
+                    for (int i = 0; i < n && static_cast<int>(scalars.size()) < want; ++i) {
+                        scalars.push_back(extractComp(value, static_cast<uint32_t>(i)));
+                    }
+                }
+                else {
+                    scalars.push_back(value);
+                }
+            }
+            comps.swap(scalars);
+        }
         while (static_cast<int>(comps.size()) < want) {
             comps.push_back(comps.empty() ? b.constF32(0) : comps.back());
         }
@@ -1751,6 +1769,30 @@ Emitter::emitExpr(const Expr *expr)
             return note(id, elemTy);
         }
         uint32_t base = emitExpr(expr->kids.empty() ? nullptr : expr->kids[0].get());
+        if (isMat(base) && expr->kids.size() > 1) {
+            // HLSL indexes rows. SPIR-V matrices contain column vectors, so
+            // extracting just one index as a float would be an invalid scalar.
+            const int dim = valueTypes[base] == b.idMat3 ? 3 : 4;
+            const uint32_t vecType = b.typeVec(dim);
+            const Expr *index = expr->kids[1].get();
+            const bool literal = index->kind == kExprLiteralInt;
+            const uint32_t row = literal ? static_cast<uint32_t>(index->intValue) : asInt(emitExpr(index));
+            uint32_t ops[6] = { vecType, b.nextId() };
+            for (int i = 0; i < dim; ++i) {
+                const uint32_t component = b.nextId();
+                if (literal) {
+                    b.emit5(b.code, kOpCompositeExtract, b.typeFloat(), component, base, i, row);
+                }
+                else {
+                    const uint32_t column = b.nextId();
+                    b.emit4(b.code, kOpCompositeExtract, vecType, column, base, i);
+                    b.emit4(b.code, kOpVectorExtractDynamic, b.typeFloat(), component, column, row);
+                }
+                ops[i + 2] = component;
+            }
+            b.emit(b.code, kOpCompositeConstruct, ops, static_cast<uint16_t>(dim + 2));
+            return note(ops[1], vecType);
+        }
         if (isVec(base) && expr->kids.size() > 1 && expr->kids[1]->kind == kExprLiteralInt) {
             return extractComp(base, static_cast<uint32_t>(expr->kids[1]->intValue));
         }
