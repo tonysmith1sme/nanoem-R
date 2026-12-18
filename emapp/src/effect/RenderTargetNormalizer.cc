@@ -17,280 +17,164 @@ namespace effect {
 
 RenderTargetNormalizer::RenderTargetNormalizer(Effect *effect)
     : m_effect(effect)
+    , m_width(0)
+    , m_height(0)
 {
-    Inline::clearZeroMemory(m_originColorImageFormats);
-    Inline::clearZeroMemory(m_normalizedColorImageFormat);
-    Inline::clearZeroMemory(m_originColorImageRefs);
-    Inline::clearZeroMemory(m_normalizedColorImages);
-    Inline::clearZeroMemory(m_originPasses);
-    Inline::clearZeroMemory(m_normalizedPasses);
+    m_origin.first.id = m_scratch.first.id = m_readPass.first.id = m_writePass.first.id = SG_INVALID_ID;
 }
 
-RenderTargetNormalizer::~RenderTargetNormalizer() NANOEM_DECL_NOEXCEPT
+bool
+RenderTargetNormalizer::create(sg_image origin, const sg_image_desc &desc, int width, int height, int samples)
 {
+    m_width = width;
+    m_height = height;
+    StringUtils::format(m_label, "Effects/%s/Intermediate/%u/%dx%d/%d", m_effect->nameConstString(), origin.id,
+        width, height, samples);
+    const char *label = m_label.c_str();
+    m_origin.first = origin;
+    m_origin.second = m_scratch.second = m_readPass.second = m_writePass.second = label;
+    m_originFormat.setColorPixelFormat(desc.pixel_format, 0);
+    m_originFormat.setNumSamples(desc.sample_count);
+    m_originFormat.setDepthPixelFormat(SG_PIXELFORMAT_NONE);
+    m_scratchFormat = m_originFormat;
+    m_scratchFormat.setNumSamples(samples);
+    sg_image_desc image = {};
+    image.width = width;
+    image.height = height;
+    image.pixel_format = desc.pixel_format;
+    image.render_target = true;
+    image.sample_count = samples;
+    image.min_filter = image.mag_filter = SG_FILTER_NEAREST;
+    image.wrap_u = image.wrap_v = SG_WRAP_CLAMP_TO_EDGE;
+    image.label = Inline::isDebugLabelEnabled() ? label : nullptr;
+    m_scratch.first = sg::make_image(&image);
+    if (sg::query_image_state(m_scratch.first) != SG_RESOURCESTATE_VALID) {
+        return false;
+    }
+    m_effect->setImageLabel(m_scratch.first, label);
+    sg_pass_desc pass = {};
+    pass.label = image.label;
+    pass.color_attachments[0].image = m_scratch.first;
+    m_readPass.first = sg::make_pass(&pass);
+    pass.color_attachments[0].image = origin;
+    m_writePass.first = sg::make_pass(&pass);
+    if (sg::query_pass_state(m_readPass.first) != SG_RESOURCESTATE_VALID ||
+        sg::query_pass_state(m_writePass.first) != SG_RESOURCESTATE_VALID) {
+        return false;
+    }
+    return true;
 }
 
 void
 RenderTargetNormalizer::destroy()
 {
-    SG_PUSH_GROUP("effect::RenderTargetNormalizer::destroy");
-    for (int i = 0; i < SG_MAX_COLOR_ATTACHMENTS; i++) {
-        SG_INSERT_MARKERF(
-            "effect::RenderTargetNormalizer::destroy(index=%d, origin=%d, normalizePass=%d, normalizeColorImage=%d)", i,
-            m_originPasses[i].first.id, m_normalizedPasses[i].first.id, m_normalizedColorImages[i].first.id);
-        sg::destroy_pass(m_originPasses[i].first);
-        m_originPasses[i].first = { SG_INVALID_ID };
-        sg::destroy_pass(m_normalizedPasses[i].first);
-        m_normalizedPasses[i].first = { SG_INVALID_ID };
-        /* Why: createNormalizePass() registers the intermediate RT via Effect::setImageLabel.
-         * Drop the label before destroy so Effect::destroy() does not treat it as a residual leak
-         * and attempt a second destroy of the same handle. */
-        if (sg::is_valid(m_normalizedColorImages[i].first)) {
-            m_effect->removeImageLabel(m_normalizedColorImages[i].first);
-            sg::destroy_image(m_normalizedColorImages[i].first);
-            m_normalizedColorImages[i].first = { SG_INVALID_ID };
-        }
-        m_originColorImageRefs[i].first = { SG_INVALID_ID };
+    if (sg::is_valid(m_readPass.first)) {
+        sg::destroy_pass(m_readPass.first);
     }
-    SG_POP_GROUP();
+    if (sg::is_valid(m_writePass.first)) {
+        sg::destroy_pass(m_writePass.first);
+    }
+    if (sg::is_valid(m_scratch.first)) {
+        m_effect->removeImageLabel(m_scratch.first);
+        sg::destroy_image(m_scratch.first);
+    }
+    m_readPass.first.id = m_writePass.first.id = m_scratch.first.id = SG_INVALID_ID;
 }
 
-void
-RenderTargetNormalizer::normalize(const IDrawable *drawable, const Pass *passPtr,
-    const PixelFormat &preferredPixelFormat, sg_pixel_format normalizedColorFormat,
-    sg_pass_desc &currentPassDescriptionRef)
+bool
+RenderTargetNormalizer::matches(sg_image origin, int width, int height, int samples) const
 {
-    Project *project = m_effect->project();
-    sg_pass_desc originPassDescription;
-    for (nanoem_rsize_t i = 0; i < SG_MAX_COLOR_ATTACHMENTS; i++) {
-        const sg_image originColorImage = currentPassDescriptionRef.color_attachments[i].image;
-        if (sg::is_valid(originColorImage)) {
-            Inline::clearZeroMemory(originPassDescription);
-            originPassDescription.color_attachments[0].image = originColorImage;
-            originPassDescription.depth_stencil_attachment = currentPassDescriptionRef.depth_stencil_attachment;
-            if (normalizedColorFormat != project->viewportPixelFormat() &&
-                originColorImage.id == project->viewportPrimaryImage().id) {
-                normalizePrimaryViewportImage(
-                    preferredPixelFormat, originPassDescription, i, normalizedColorFormat, currentPassDescriptionRef);
-            }
-            else if (const RenderTargetColorImageContainer *containerPtr =
-                         m_effect->searchRenderTargetColorImageContainer(drawable, originColorImage)) {
-                const sg_pixel_format colorImageFormat = containerPtr->colorImageDescription().pixel_format;
-                PixelFormat pixelFormat(preferredPixelFormat);
-                if (i > 0) {
-                    pixelFormat.setColorPixelFormat(colorImageFormat, 0);
-                }
-                if (normalizedColorFormat != colorImageFormat) {
-                    normalizeRenderTargetColorImage(containerPtr, pixelFormat, originPassDescription, i,
-                        normalizedColorFormat, currentPassDescriptionRef);
-                }
-                else {
-                    resolveRenderTargetIOConfliction(passPtr, containerPtr, pixelFormat, originPassDescription, i,
-                        normalizedColorFormat, currentPassDescriptionRef);
-                }
-            }
-        }
-    }
+    return origin.id == m_origin.first.id && width == m_width && height == m_height &&
+        samples == m_scratchFormat.numSamples();
+}
+
+sg_image
+RenderTargetNormalizer::image() const
+{
+    return m_scratch.first;
 }
 
 void
 RenderTargetNormalizer::read()
 {
-    SG_PUSH_GROUP("effect::RenderTargetNormalizer::read");
-    PixelFormat format(m_normalizedColorImageFormat);
-    internal::BlitPass *blitter = m_effect->project()->sharedImageBlitter();
-    sg::PassBlock::IDrawQueue *drawQueue = m_effect->project()->sharedBatchDrawQueue();
-    format.setNumColorAttachemnts(1);
-    for (int i = 0; i < SG_MAX_COLOR_ATTACHMENTS; i++) {
-        const sg::NamedImage &source = m_originColorImageRefs[i];
-        if (sg::is_valid(source.first)) {
-            blitter->blit(drawQueue, m_normalizedPasses[i], source, Vector4(0, 0, 1, 1), format);
-        }
-    }
-    SG_POP_GROUP();
-}
-
-void
-RenderTargetNormalizer::apply(
-    const sg_bindings &bindings, const IDrawable *drawable, effect::Pass *pass, sg::PassBlock &pb)
-{
-    PipelineDescriptor dest(pass->pipelineDescriptor());
-    pass->technique()->overrideObjectPipelineDescription(drawable, dest);
-    dest.m_body.color_count = m_normalizedColorImageFormat.numColorAttachments();
-    dest.m_body.colors[0].pixel_format = m_normalizedColorImageFormat.colorPixelFormat(0);
-    sg_pipeline pipeline = pass->registerPipelineSet(dest.m_body);
-    pb.applyPipelineBindings(pipeline, bindings);
-    SG_INSERT_MARKERF("effect::RenderTargetNormalizer::apply(pipeline=%d, format=%d)", pipeline.id,
-        m_normalizedColorImageFormat.colorPixelFormat(0));
+    Project *project = m_effect->project();
+    project->sharedImageBlitter()->blit(
+        project->sharedSerialDrawQueue(), m_readPass, m_origin, Vector4(0, 0, 1, 1), m_scratchFormat);
 }
 
 void
 RenderTargetNormalizer::write()
 {
-    SG_PUSH_GROUP("effect::RenderTargetNormalizer::write");
-    internal::BlitPass *blitter = m_effect->project()->sharedImageBlitter();
-    sg::PassBlock::IDrawQueue *drawQueue = m_effect->project()->sharedBatchDrawQueue();
-    for (int i = 0; i < SG_MAX_COLOR_ATTACHMENTS; i++) {
-        const sg::NamedImage &source = m_normalizedColorImages[i];
-        if (sg::is_valid(source.first)) {
-            const PixelFormat &format = m_originColorImageFormats[i];
-            blitter->blit(drawQueue, m_originPasses[i], source, Vector4(0, 0, 1, 1), format);
-        }
-    }
-    SG_POP_GROUP();
+    Project *project = m_effect->project();
+    project->sharedImageBlitter()->blit(
+        project->sharedSerialDrawQueue(), m_writePass, m_scratch, Vector4(0, 0, 1, 1), m_originFormat);
 }
 
-void
-RenderTargetNormalizer::normalizePrimaryViewportImage(const PixelFormat &originFormat,
-    const sg_pass_desc &originPassDescription, nanoem_rsize_t index, sg_pixel_format normalizedColorFormat,
-    sg_pass_desc &currentPassDescriptionRef)
+RenderTargetPlan::RenderTargetPlan()
+    : m_width(0)
+    , m_height(0)
 {
-    sg_image &colorImage = m_normalizedColorImages[index].first;
-    if (!sg::is_valid(colorImage)) {
-        const Project *project = m_effect->project();
-        sg_image_desc id;
-        Inline::clearZeroMemory(id);
-        const Vector2 imageSize(project->deviceScaleUniformedViewportImageSize());
-        id.width = static_cast<int>(imageSize.x);
-        id.height = static_cast<int>(imageSize.y);
-        id.render_target = true;
-        id.pixel_format = normalizedColorFormat;
-        /* keep the normalized viewport image single sampled when the resolve chain runs
-           the post process effects at 1x, otherwise follow the project sample count */
-        id.sample_count = project->isEffectResolveChainActive() ? 1 : project->sampleCount();
-        createNormalizePass(Project::kViewportPrimaryName, originFormat, id, originPassDescription, index);
-    }
-    currentPassDescriptionRef.color_attachments[index].image = colorImage;
+    m_handle.id = SG_INVALID_ID;
+    Inline::clearZeroMemory(m_copies);
 }
 
-void
-RenderTargetNormalizer::normalizeOffscreenRenderTargetColorImage(const sg_image_desc &originImageDescription,
-    const PixelFormat &originFormat, const sg_pass_desc &originPassDescription, nanoem_rsize_t index,
-    sg_pixel_format normalizedColorFormat, sg_pass_desc &currentPassDescriptionRef)
+bool
+RenderTargetPlan::samples(const sg_bindings &bindings, sg_image target)
 {
-    sg_image &colorImage = m_normalizedColorImages[index].first;
-    if (!sg::is_valid(colorImage)) {
-        sg_image_desc id(originImageDescription);
-        id.render_target = true;
-        id.pixel_format = normalizedColorFormat;
-        createNormalizePass(id.label, originFormat, id, originPassDescription, index);
-    }
-    currentPassDescriptionRef.color_attachments[index].image = colorImage;
-}
-
-void
-RenderTargetNormalizer::normalizeRenderTargetColorImage(const RenderTargetColorImageContainer *containerPtr,
-    const PixelFormat &originFormat, const sg_pass_desc &originPassDescription, nanoem_rsize_t index,
-    sg_pixel_format normalizedColorFormat, sg_pass_desc &currentPassDescriptionRef)
-{
-    const sg_image_desc &originImageDescription = containerPtr->colorImageDescription();
-    sg_image &colorImage = m_normalizedColorImages[index].first;
-    if (!sg::is_valid(colorImage)) {
-        sg_image_desc id(originImageDescription);
-        id.pixel_format = normalizedColorFormat;
-        createNormalizePass(containerPtr->nameConstString(), originFormat, id, originPassDescription, index);
-    }
-    currentPassDescriptionRef.color_attachments[index].image = colorImage;
-}
-
-void
-RenderTargetNormalizer::resolveRenderTargetIOConfliction(const Pass *passPtr,
-    const RenderTargetColorImageContainer *containerPtr, const PixelFormat &originFormat,
-    const sg_pass_desc &originPassDescription, nanoem_rsize_t index, sg_pixel_format normalizedColorFormat,
-    sg_pass_desc &currentPassDescriptionRef)
-{
-    if (const ImageSamplerList *images = m_effect->findImageSamplerList(passPtr)) {
-        for (int i = 0; i < SG_MAX_COLOR_ATTACHMENTS; i++) {
-            sg_image outputColorImage = currentPassDescriptionRef.color_attachments[i].image;
-            if (sg::is_valid(outputColorImage)) {
-                for (ImageSamplerList::const_iterator it = images->begin(), end = images->end(); it != end; ++it) {
-                    const ImageSampler &inputSampler = *it;
-                    if (inputSampler.m_image.id == outputColorImage.id) {
-                        const sg_image_desc &originImageDescription = containerPtr->colorImageDescription();
-                        sg_image &colorImage = m_normalizedColorImages[index].first;
-                        if (!sg::is_valid(colorImage)) {
-                            const char *name = containerPtr->nameConstString();
-                            sg_image_desc normalizedImageDescription(originImageDescription);
-                            normalizedImageDescription.pixel_format = normalizedColorFormat;
-                            createNormalizePass(
-                                name, originFormat, normalizedImageDescription, originPassDescription, index);
-                        }
-                        currentPassDescriptionRef.color_attachments[index].image = colorImage;
-                    }
-                }
+    if (target.id != SG_INVALID_ID) {
+        for (int i = 0; i < SG_MAX_SHADERSTAGE_IMAGES; i++) {
+            if (bindings.vs_images[i].id == target.id || bindings.fs_images[i].id == target.id) {
+                return true;
             }
         }
     }
+    return false;
+}
+
+bool
+RenderTargetPlan::needsIntermediate(const sg_bindings &bindings, sg_image target, const sg_image_desc &desc,
+    int width, int height, int samples)
+{
+    /* Independent blending says nothing about texture feedback. Sokol
+     * accepts distinct color formats, but requires identical extents and MSAA. */
+    return RenderTargetPlan::samples(bindings, target) || desc.width != width || desc.height != height ||
+        (desc.sample_count > 0 ? desc.sample_count : 1) != samples;
 }
 
 void
-RenderTargetNormalizer::createNormalizePass(const char *name, const PixelFormat &originFormat,
-    const sg_image_desc &normalizedImageDescription, const sg_pass_desc &originPassDescription, nanoem_rsize_t index)
+RenderTargetPlan::configure(sg_pipeline_desc &pipeline) const
 {
-    SG_PUSH_GROUP("effect::RenderTargetNormalizer::createNormalizerPass");
-    Project *project = m_effect->project();
-    sg_image &normalizedColorImage = m_normalizedColorImages[index].first;
-    StringUtils::format(
-        m_originColorImageNames[index], "Effects/%s/RTN/%s/OriginImage", m_effect->nameConstString(), name);
-    StringUtils::format(
-        m_normalizedColorImageNames[index], "Effects/%s/RTN/%s/NormalizedImage", m_effect->nameConstString(), name);
-    {
-        sg_pass originPass = { SG_INVALID_ID };
-        if (Inline::isDebugLabelEnabled()) {
-            sg_image_desc labeledNormalizedImageDescription(normalizedImageDescription);
-            labeledNormalizedImageDescription.label = m_normalizedColorImageNames[index].c_str();
-            normalizedColorImage = sg::make_image(&labeledNormalizedImageDescription);
-            sg_pass_desc labeledOriginPassDescription(originPassDescription);
-            labeledOriginPassDescription.label = m_originColorImageNames[index].c_str();
-            originPass = sg::make_pass(&labeledOriginPassDescription);
+    pipeline.color_count = m_format.numColorAttachments();
+    for (int i = 0; i < pipeline.color_count; i++) {
+        pipeline.colors[i].pixel_format = m_format.colorPixelFormat(i);
+        if (i > 0) {
+            // D3D9 has one blend equation for all targets, but independent
+            // COLORWRITEENABLE[0..3] masks. Only copy the blend equation.
+            pipeline.colors[i].blend = pipeline.colors[0].blend;
         }
-        else {
-            normalizedColorImage = sg::make_image(&normalizedImageDescription);
-            originPass = sg::make_pass(&originPassDescription);
-        }
-        nanoem_assert(sg::query_image_state(normalizedColorImage) == SG_RESOURCESTATE_VALID, "image must be valid");
-        nanoem_assert(sg::query_pass_state(originPass) == SG_RESOURCESTATE_VALID, "pass must be valid");
-        m_originPasses[index].first = originPass;
-        const char *sourceName = m_normalizedColorImages[index].second = m_normalizedColorImageNames[index].c_str();
-        m_effect->setImageLabel(normalizedColorImage, sourceName);
-        const char *destName = m_originPasses[index].second = m_originColorImageNames[index].c_str();
-        project->setRenderPassName(originPass, destName);
     }
-    {
-        sg_pass_desc newOriginPassDescription(originPassDescription);
-        sg_pass normalizePass = { SG_INVALID_ID };
-        newOriginPassDescription.color_attachments[0].image = normalizedColorImage;
-        if (Inline::isDebugLabelEnabled()) {
-            sg_pass_desc labeledOriginPassDescription(newOriginPassDescription);
-            labeledOriginPassDescription.label = m_normalizedColorImageNames[index].c_str();
-            normalizePass = sg::make_pass(&labeledOriginPassDescription);
-        }
-        else {
-            normalizePass = sg::make_pass(&newOriginPassDescription);
-        }
-        nanoem_assert(sg::query_pass_state(normalizePass) == SG_RESOURCESTATE_VALID, "pass must be valid");
-        m_normalizedPasses[index].first = normalizePass;
-        const char *destName = m_normalizedPasses[index].second = m_normalizedColorImageNames[index].c_str();
-        project->setRenderPassName(normalizePass, destName);
-        m_originColorImageRefs[index].first = originPassDescription.color_attachments[0].image;
-        m_originColorImageRefs[index].second = m_originColorImageNames[index].c_str();
-    }
-    PixelFormat &format = m_originColorImageFormats[index];
-    format = originFormat;
-    format.setNumColorAttachemnts(1);
-    SG_POP_GROUP();
-}
-
-PixelFormat
-RenderTargetNormalizer::normalizedColorImagePixelFormat() const NANOEM_DECL_NOEXCEPT
-{
-    return m_normalizedColorImageFormat;
+    pipeline.depth.pixel_format = m_format.depthPixelFormat();
+    pipeline.sample_count = m_format.numSamples();
 }
 
 void
-RenderTargetNormalizer::setNormalizedColorImagePixelFormat(const PixelFormat &value)
+RenderTargetPlan::read() const
 {
-    m_normalizedColorImageFormat = value;
+    for (int i = 0; i < SG_MAX_COLOR_ATTACHMENTS; i++) {
+        if (m_copies[i]) {
+            m_copies[i]->read();
+        }
+    }
+}
+
+void
+RenderTargetPlan::write() const
+{
+    for (int i = 0; i < SG_MAX_COLOR_ATTACHMENTS; i++) {
+        if (m_copies[i]) {
+            m_copies[i]->write();
+        }
+    }
 }
 
 } /* namespace effect */

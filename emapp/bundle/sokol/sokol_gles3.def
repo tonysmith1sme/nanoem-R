@@ -62,6 +62,7 @@ EXPORTS
     sgx_query_desc
     sgx_query_features
     sgx_query_image_defaults
+    sgx_query_image_desc
     sgx_query_image_info
     sgx_query_image_state
     sgx_query_limits

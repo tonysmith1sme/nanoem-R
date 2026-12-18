@@ -11,7 +11,6 @@
 #include "emapp/Constants.h"
 #include "emapp/StringUtils.h"
 #include "emapp/effect/GlobalUniform.h"
-#include "emapp/effect/RenderTargetNormalizer.h"
 #include "emapp/private/CommonInclude.h"
 
 #include "sokol/sokol_time.h"
@@ -1077,16 +1076,21 @@ MatrixUniform::multiply(const Matrix4x4 &world, const Matrix4x4 &view, const Mat
     }
 }
 
-ImageSampler::ImageSampler(const String &name, sg_shader_stage stage, sg_image image, nanoem_u32_t offset)
-    : m_name(name)
-    , m_stage(stage)
-    , m_image(image)
-    , m_offset(offset)
+void
+ViewportClearState::selectPrimary(const String &name)
 {
+    m_color = m_depth = name.empty();
 }
 
-ImageSampler::~ImageSampler() NANOEM_DECL_NOEXCEPT
+void
+ViewportClearState::recordClear(const String &target)
 {
+    if (StringUtils::equalsIgnoreCase(target.c_str(), "Color")) {
+        m_color = false;
+    }
+    else if (StringUtils::equalsIgnoreCase(target.c_str(), "Depth")) {
+        m_depth = false;
+    }
 }
 
 ControlObjectTarget::ControlObjectTarget(const String &name, ParameterType type)
@@ -1100,57 +1104,13 @@ ControlObjectTarget::~ControlObjectTarget() NANOEM_DECL_NOEXCEPT
 {
 }
 
-RenderPassScope::RenderPassScope()
-    : m_normalizer(nullptr)
-{
-}
-
-RenderPassScope::~RenderPassScope()
-{
-    reset(nullptr);
-}
-
-void
-RenderPassScope::reset(RenderTargetNormalizer *value)
-{
-    if (value != m_normalizer) {
-        SG_PUSH_GROUP("RenderPassScope::reset");
-        if (m_normalizer) {
-            m_normalizer->write();
-        }
-        m_normalizer = value;
-        if (value) {
-            value->read();
-        }
-        SG_POP_GROUP();
-    }
-}
-
-void
-RenderPassScope::modifyPipelineDescription(sg_pipeline_desc &pd) const NANOEM_DECL_NOEXCEPT
-{
-    if (m_normalizer) {
-        const PixelFormat format(m_normalizer->normalizedColorImagePixelFormat());
-        pd.colors[0].pixel_format = format.colorPixelFormat(0);
-    }
-}
-
-void
-RenderPassScope::apply(
-    const sg_bindings &bindings, const IDrawable *drawable, Pass *pass, sg_pipeline pipeline, sg::PassBlock &pb)
-{
-    if (m_normalizer && sg::is_valid(bindings.index_buffer)) {
-        m_normalizer->apply(bindings, drawable, pass, pb);
-    }
-    else {
-        pb.applyPipelineBindings(pipeline, bindings);
-    }
-}
-
 bool
 LoopCounter::isScriptCommandIgnorable(ScriptCommandType type, const Stack &counterStack)
 {
-    return !counterStack.empty() && counterStack.back().m_last == 0 && type != kScriptCommandTypePopLoopCounter;
+    // A skipped nested loop still needs its own counter so that its LoopEnd
+    // cannot pop the enclosing loop.
+    return !counterStack.empty() && counterStack.back().m_last == 0 &&
+        type != kScriptCommandTypePushLoopCounter && type != kScriptCommandTypePopLoopCounter;
 }
 
 LoopCounter::LoopCounter(const String name, size_t last, size_t gotoScriptIndex)

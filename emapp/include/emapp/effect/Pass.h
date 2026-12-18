@@ -39,8 +39,6 @@ public:
     sg_pipeline registerPipelineSet(const sg_pipeline_desc &desc);
     void setAccessoryParameter(const String &name, const Accessory *model, ControlObjectTarget &target);
     void setModelParameter(const String &name, const Model *model, ControlObjectTarget &target);
-    void ensureScriptCommandClearColor();
-    void ensureScriptCommandClearDepth();
     void interpretScriptCommand(ScriptCommandType type, const String &value, const IDrawable *drawable,
         const Buffer &buffer, LoopCounter::Stack &counterStack, size_t &scriptIndex);
     void resetVertexBuffer();
@@ -64,11 +62,10 @@ public:
     const char *nameConstString() const NANOEM_DECL_NOEXCEPT;
     nanoem_u8_t vertexShaderImageCount() const NANOEM_DECL_NOEXCEPT;
     nanoem_u8_t pixelShaderImageCount() const NANOEM_DECL_NOEXCEPT;
+    void applyUniformBlocks(sg::PassBlock &block) const;
 
     const PipelineDescriptor &pipelineDescriptor() const NANOEM_DECL_NOEXCEPT;
     void setParentTechnique(Technique *value);
-    void setRenderTargetIndexOffset(size_t value);
-    void setTechniqueScriptIndex(size_t value);
     bool findVertexPreshaderRegisterIndex(const String &name, RegisterIndex &index) const;
     bool findPixelPreshaderRegisterIndex(const String &name, RegisterIndex &index) const;
     bool findVertexShaderRegisterIndex(const String &name, RegisterIndex &index) const;
@@ -86,15 +83,15 @@ private:
     const PipelineDescriptor m_pipelineDescriptor;
     const nanoem_u8_t m_vertexShaderImageCount;
     const nanoem_u8_t m_pixelShaderImageCount;
+    const size_t m_vertexUniformSize;
+    const size_t m_pixelUniformSize;
     Effect *m_effect;
     Technique *m_techniquePtr;
     PipelineSet m_pipelineSet;
     ScriptCommandMap m_script;
     PreshaderPair m_preshaderPair;
-    RenderPassScope m_renderTargetNormalizerScope;
-    sg_buffer m_vertexBuffer;
-    size_t m_renderTargetIndexOffset;
-    size_t m_techniqueScriptIndex;
+    typedef tinystl::unordered_map<nanoem_u32_t, sg_buffer, TinySTLAllocator> QuadBufferMap;
+    QuadBufferMap m_quadBuffers;
 };
 typedef tinystl::vector<Pass *, TinySTLAllocator> PassList;
 typedef tinystl::unordered_map<String, Pass *, TinySTLAllocator> PassMap;

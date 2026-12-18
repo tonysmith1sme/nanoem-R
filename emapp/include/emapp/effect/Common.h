@@ -263,21 +263,7 @@ struct UIWidgetParameter {
 };
 typedef tinystl::vector<UIWidgetParameter, TinySTLAllocator> UIWidgetParameterList;
 
-class RenderTargetNormalizer;
 class Pass;
-class RenderPassScope {
-public:
-    RenderPassScope();
-    ~RenderPassScope();
-
-    void reset(RenderTargetNormalizer *value);
-    void modifyPipelineDescription(sg_pipeline_desc &pd) const NANOEM_DECL_NOEXCEPT;
-    void apply(
-        const sg_bindings &bindings, const IDrawable *drawable, Pass *pass, sg_pipeline pipeline, sg::PassBlock &pb);
-
-private:
-    RenderTargetNormalizer *m_normalizer;
-};
 
 struct AnnotatableParameter {
     AnnotatableParameter(const String &name);
@@ -368,16 +354,18 @@ struct MatrixUniform {
 };
 typedef tinystl::unordered_map<String, MatrixUniform, TinySTLAllocator> MatrixUniformMap;
 
-struct ImageSampler {
-    ImageSampler(const String &name, sg_shader_stage stage, sg_image image, nanoem_u32_t offset);
-    ~ImageSampler() NANOEM_DECL_NOEXCEPT;
-    const String m_name;
-    const sg_shader_stage m_stage;
-    const sg_image m_image;
-    const nanoem_u32_t m_offset;
+struct ImageSamplerBindings {
+    sg_image m_vertex[SG_MAX_SHADERSTAGE_IMAGES] = {};
+    sg_image m_pixel[SG_MAX_SHADERSTAGE_IMAGES] = {};
 };
-typedef tinystl::vector<ImageSampler, TinySTLAllocator> ImageSamplerList;
 typedef tinystl::vector<tinystl::pair<ScriptCommandType, String>, TinySTLAllocator> ScriptCommandMap;
+
+struct ViewportClearState {
+    bool m_color = false;
+    bool m_depth = false;
+    void selectPrimary(const String &name);
+    void recordClear(const String &target);
+};
 
 struct ControlObjectTarget {
     ControlObjectTarget(const String &name, ParameterType type);

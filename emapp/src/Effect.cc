@@ -234,12 +234,9 @@ public:
         const TShader *shaderPtr, const Preshader &preshader, String &newShaderCode);
     static void appendShaderVariablesHeaderComment(const Fx9__Effect__Shader *shaderPtr, String &newShaderCode);
     static void setRegisterIndex(const Fx9__Effect__Symbol *symbolPtr, RegisterIndexMap &registerIndices);
-    static void attachShaderSource(const Fx9__Effect__Shader *shaderPtr, const char *techniqueName,
-        const char *passName, sg_shader_stage_desc &desc, String &newShaderCode, Error &error);
-    static bool injectPixelShaderOutputStateShaderSource(const Fx9__Effect__Shader *shaderPtr,
-        const PipelineDescriptor &pd,
-        const char *techniqueName, const char *passName, sg_shader_stage_desc &desc, String &newShaderCode,
-        Error &error);
+    static bool attachShaderSource(const Fx9__Effect__Shader *shaderPtr, const char *techniqueName,
+        const char *passName, sg_shader_stage_desc &desc, String &newShaderCode, Error &error,
+        const PipelineDescriptor *pipeline = nullptr);
     static void retrieveShaderSymbols(const Fx9__Effect__Shader *shaderPtr, RegisterIndexMap &registerIndices,
         UniformBufferOffsetMap &uniformBufferOffsetMap);
     static void setImageTypesFromSampler(
@@ -308,16 +305,23 @@ compileHLSLShaderSource(Fx9__Effect__Shader__Type shaderType, const char *techni
         ID3DBlob *assemblyBlob = nullptr, *errorBlob = nullptr;
         HRESULT result = g_D3DCompile(newShaderCode.c_str(), newShaderCode.size(), newFilename.c_str(), nullptr,
             nullptr, "main", shaderProfile, flags, flags2, &assemblyBlob, &errorBlob);
-        if (!FAILED(result)) {
+        if (SUCCEEDED(result) && assemblyBlob) {
             const char *ptr = static_cast<const char *>(assemblyBlob->GetBufferPointer());
             newShaderCode = String(ptr, assemblyBlob->GetBufferSize());
             desc.bytecode.ptr = reinterpret_cast<const nanoem_u8_t *>(newShaderCode.c_str());
             desc.bytecode.size = newShaderCode.size();
-            assemblyBlob->Release();
         }
         else {
-            String reason(static_cast<const char *>(errorBlob->GetBufferPointer()), errorBlob->GetBufferSize());
+            const String reason = errorBlob
+                ? String(static_cast<const char *>(errorBlob->GetBufferPointer()), errorBlob->GetBufferSize())
+                : String("D3DCompile failed without a diagnostic");
             error = Error(reason.c_str(), result, Error::kDomainTypeOS);
+        }
+        if (assemblyBlob) {
+            assemblyBlob->Release();
+        }
+        if (errorBlob) {
+            errorBlob->Release();
         }
     }
     else {
@@ -980,77 +984,53 @@ PrivateEffectUtils::setRegisterIndex(const Fx9__Effect__Symbol *symbolPtr, Regis
     }
 }
 
-void
+bool
 PrivateEffectUtils::attachShaderSource(const Fx9__Effect__Shader *shaderPtr, const char *techniqueName,
-    const char *passName, sg_shader_stage_desc &desc, String &newShaderCode, Error &error)
+    const char *passName, sg_shader_stage_desc &desc, String &newShaderCode, Error &error,
+    const PipelineDescriptor *pipeline)
 {
-    switch (shaderPtr->body_case) {
-    case FX9__EFFECT__SHADER__BODY_GLSL: {
-        appendShaderVariablesHeaderComment(shaderPtr, newShaderCode);
-        newShaderCode.append(shaderPtr->glsl);
-        desc.source = newShaderCode.c_str();
+    const Fx9__Effect__Shader__BodyCase body = shaderPtr->body_case;
+    const bool needsOutputState = pipeline && shaderPtr->type == FX9__EFFECT__SHADER__TYPE__ST_PIXEL &&
+        ((pipeline->m_hasAlphaTestEnabled && pipeline->m_alphaTestEnabled) ||
+            (pipeline->m_hasSRGBWriteEnabled && pipeline->m_srgbWriteEnabled));
+    const char *source = nullptr;
+    switch (body) {
+    case FX9__EFFECT__SHADER__BODY_HLSL:
+        source = shaderPtr->hlsl;
         break;
-    }
-    case FX9__EFFECT__SHADER__BODY_HLSL: {
-        appendShaderVariablesHeaderComment(shaderPtr, newShaderCode);
-        newShaderCode.append(shaderPtr->hlsl);
-        compileHLSLShaderSource(shaderPtr, techniqueName, passName, desc, newShaderCode, error);
+    case FX9__EFFECT__SHADER__BODY_GLSL:
+        source = shaderPtr->glsl;
         break;
-    }
-    case FX9__EFFECT__SHADER__BODY_MSL: {
-        appendShaderVariablesHeaderComment(shaderPtr, newShaderCode);
-        newShaderCode.append(shaderPtr->msl);
-        desc.source = newShaderCode.c_str();
+    case FX9__EFFECT__SHADER__BODY_MSL:
+        source = shaderPtr->msl;
         desc.entry = "fx9_metal_main";
         break;
-    }
-    case FX9__EFFECT__SHADER__BODY_SPIRV: {
+    case FX9__EFFECT__SHADER__BODY_SPIRV:
         desc.bytecode.ptr = shaderPtr->spirv.data;
         desc.bytecode.size = shaderPtr->spirv.len;
-        break;
-    }
-    case FX9__EFFECT__SHADER__BODY__NOT_SET:
+        return !needsOutputState;
     default:
-        break;
-    }
-}
-
-bool
-PrivateEffectUtils::injectPixelShaderOutputStateShaderSource(const Fx9__Effect__Shader *shaderPtr,
-    const PipelineDescriptor &pd,
-    const char *techniqueName, const char *passName, sg_shader_stage_desc &desc, String &newShaderCode, Error &error)
-{
-    const bool hasAlphaTest = pd.m_hasAlphaTestEnabled && pd.m_alphaTestEnabled;
-    const bool hasSRGBWrite = pd.m_hasSRGBWriteEnabled && pd.m_srgbWriteEnabled;
-    if ((!hasAlphaTest && !hasSRGBWrite) || error.hasReason() || shaderPtr->type != FX9__EFFECT__SHADER__TYPE__ST_PIXEL) {
-        return true;
-    }
-    const Fx9__Effect__Shader__BodyCase bodyCase = shaderPtr->body_case;
-    if (bodyCase != FX9__EFFECT__SHADER__BODY_HLSL && bodyCase != FX9__EFFECT__SHADER__BODY_GLSL) {
         return false;
     }
-    if (bodyCase == FX9__EFFECT__SHADER__BODY_HLSL) {
-        newShaderCode.resize(0);
-        appendShaderVariablesHeaderComment(shaderPtr, newShaderCode);
-        newShaderCode.append(shaderPtr->hlsl);
-    }
-    /* the fx9 pipeline bakes alpha test and the sRGB write curve into the synthesized
-       pixel shader main for every backend language; re-applying the text injection here
-       would encode gamma twice, so only legacy (pre-baked) bodies take this path
-       (0.0031308 is the sRGB threshold constant unique to the injected curve) */
-    if (strstr(newShaderCode.c_str(), "0.0031308") != nullptr) {
-        return true;
-    }
-    if (!injectPixelShaderOutputStateAssignmentBlock(bodyCase, pd, newShaderCode)) {
+    if (!source || !*source) {
         return false;
     }
-    if (bodyCase == FX9__EFFECT__SHADER__BODY_HLSL) {
+    appendShaderVariablesHeaderComment(shaderPtr, newShaderCode);
+    newShaderCode.append(source);
+    // Older effect products need a final output transform. Apply it while the
+    // storage still contains text. D3DCompile replaces it with owned bytecode.
+    bool outputStateReady = !needsOutputState || strstr(source, "nanoem_output_color") ||
+        strstr(source, "0.0031308");
+    if (!outputStateReady && body != FX9__EFFECT__SHADER__BODY_MSL) {
+        outputStateReady = injectPixelShaderOutputStateAssignmentBlock(body, *pipeline, newShaderCode);
+    }
+    if (body == FX9__EFFECT__SHADER__BODY_HLSL) {
         compileHLSLShaderSource(shaderPtr, techniqueName, passName, desc, newShaderCode, error);
     }
     else {
         desc.source = newShaderCode.c_str();
     }
-    return !error.hasReason();
+    return outputStateReady && !error.hasReason();
 }
 
 void
@@ -1172,13 +1152,14 @@ void
 PrivateEffectUtils::fillShaderImageDescriptions(const char *prefix, sg_shader_image_desc *desc, StringList &names)
 {
     bool found = false;
+    names.reserve(SG_MAX_SHADERSTAGE_IMAGES);
     for (int i = SG_MAX_SHADERSTAGE_IMAGES - 1; i >= 0; i--) {
         sg_shader_image_desc &id = desc[i];
         if (found && id.image_type == _SG_IMAGETYPE_DEFAULT) {
             String name;
             StringUtils::format(name, "%s_%d", prefix, i);
             names.push_back(name);
-            id.name = name.c_str();
+            id.name = names.back().c_str();
             id.image_type = SG_IMAGETYPE_2D;
         }
         else if (id.image_type != _SG_IMAGETYPE_DEFAULT) {
@@ -1414,14 +1395,15 @@ void
 Effect::parseScript(const String &script, ScriptCommandMap &output, int &clearColorScriptIndex,
     int &clearDepthScriptIndex, bool &hasScriptExternal)
 {
-    static const String kScriptClearColorValue = "Color", kScriptClearDepthValue = "Depth";
     hasScriptExternal = false;
+    clearColorScriptIndex = clearDepthScriptIndex = -1;
     if (!script.empty()) {
         MutableString newScriptString;
-        StringUtils::copyString(script, newScriptString);
+        String terminated(script);
+        terminated.append(";");
+        StringUtils::copyString(terminated, newScriptString);
         char *ptr = newScriptString.data();
-        bool hasClearViewportColor = true, hasClearViewportDepth = true;
-        clearColorScriptIndex = clearDepthScriptIndex = -1;
+        ViewportClearState pending;
         while (char *p = StringUtils::indexOf(ptr, ';')) {
             *p = '\0';
             if (char *q = StringUtils::indexOf(ptr, '=')) {
@@ -1432,9 +1414,7 @@ Effect::parseScript(const String &script, ScriptCommandMap &output, int &clearCo
                 if (StringUtils::equals(key, kScriptRenderColorTargetValueLiteral) ||
                     StringUtils::equals(key, kScriptRenderColorTarget0ValueLiteral)) {
                     output.push_back(tinystl::make_pair(kScriptCommandTypeSetRenderColorTarget0, value));
-                    if (value.empty()) {
-                        hasClearViewportColor = hasClearViewportDepth = false;
-                    }
+                    pending.selectPrimary(value);
                 }
                 else if (StringUtils::equals(key, kScriptRenderColorTarget1ValueLiteral)) {
                     output.push_back(tinystl::make_pair(kScriptCommandTypeSetRenderColorTarget1, value));
@@ -1456,28 +1436,20 @@ Effect::parseScript(const String &script, ScriptCommandMap &output, int &clearCo
                 }
                 else if (StringUtils::equals(key, kScriptClearValueLiteral)) {
                     output.push_back(tinystl::make_pair(kScriptCommandTypeClear, value));
-                    if (value == kScriptClearColorValue) {
-                        hasClearViewportColor = true;
-                    }
-                    else if (value == kScriptClearDepthValue) {
-                        hasClearViewportDepth = true;
-                    }
+                    pending.recordClear(value);
                 }
                 else if (StringUtils::equals(key, kScriptScriptExternalValueLiteral)) {
                     output.push_back(tinystl::make_pair(kScriptCommandTypeSetScriptExternal, value));
                     hasScriptExternal = true;
                 }
                 else if (StringUtils::equals(key, kScriptPassValueLiteral)) {
-                    if (!hasClearViewportColor && !hasClearViewportDepth) {
-                        clearColorScriptIndex = Inline::saturateInt32(output.size());
-                        clearDepthScriptIndex = Inline::saturateInt32(output.size());
-                    }
-                    else if (!hasClearViewportColor) {
+                    if (pending.m_color) {
                         clearColorScriptIndex = Inline::saturateInt32(output.size());
                     }
-                    else if (!hasClearViewportDepth) {
+                    if (pending.m_depth) {
                         clearDepthScriptIndex = Inline::saturateInt32(output.size());
                     }
+                    pending = ViewportClearState();
                     output.push_back(tinystl::make_pair(kScriptCommandTypeExecutePass, value));
                 }
                 else if (StringUtils::equals(key, kScriptLoopByCountValueLiteral)) {
@@ -1543,6 +1515,7 @@ Effect::Effect(Project *project, GlobalUniform *globalUniformPtr, AccessoryProgr
     , m_scriptClass(kScriptClassTypeSceneObject)
     , m_scriptOrder(kScriptOrderTypeStandard)
     , m_userData(nullptr, nullptr)
+    , m_implicitDepth(String("@nanoem/EffectDepth"))
     , m_clearColor(Vector4(0xff))
     , m_clearDepth(1.0f)
     , m_enabled(false, false)
@@ -1667,8 +1640,8 @@ Effect::~Effect() NANOEM_DECL_NOEXCEPT
     }
     m_techniqueByPassTypes.clear();
     m_allTechniques.clear();
-    for (RenderTargetNormalizerMap::iterator it = m_normalizers.begin(), end = m_normalizers.end(); it != end; ++it) {
-        nanoem_delete(it->second);
+    for (RenderTargetNormalizerList::iterator it = m_normalizers.begin(), end = m_normalizers.end(); it != end; ++it) {
+        nanoem_delete(*it);
     }
     m_normalizers.clear();
     nanoem_delete_safe(m_logger);
@@ -2063,8 +2036,6 @@ Effect::load(const nanoem_u8_t *data, size_t size, Progress &progress, Error &er
                             pixelShader, passRegisterIndices.m_pixelShader, pixelShaderRegisterUniformBufferOffsetMap);
                         PrivateEffectUtils::retrievePixelShaderSamplers(passPtr, shaderDescription.fs.images,
                             m_imageDescriptions, passRegisterIndices.m_pixelShaderSamplers);
-                        PrivateEffectUtils::attachShaderSource(pixelShader, techniquePtr->name, passPtr->name,
-                            shaderDescription.fs, pixelShaderCode, error);
                         const size_t numRenderStates = passPtr->n_render_states;
                         typedef tinystl::vector<Fx9__Effect__RenderState *, TinySTLAllocator> RenderStateList;
                         RenderStateList states(numRenderStates);
@@ -2089,10 +2060,9 @@ Effect::load(const nanoem_u8_t *data, size_t size, Progress &progress, Error &er
                             shaderDescription.fs.uniform_blocks[0].uniforms[0].name = name;
                         }
                         if (!error.hasReason()) {
-                            const bool outputStateInjected =
-                                PrivateEffectUtils::injectPixelShaderOutputStateShaderSource(pixelShader,
-                                pd, techniquePtr->name, passPtr->name, shaderDescription.fs, pixelShaderCode, error);
-                            if (!outputStateInjected &&
+                            const bool outputStateInjected = PrivateEffectUtils::attachShaderSource(pixelShader,
+                                techniquePtr->name, passPtr->name, shaderDescription.fs, pixelShaderCode, error, &pd);
+                            if (!outputStateInjected && !error.hasReason() &&
                                 ((pd.m_hasAlphaTestEnabled && pd.m_alphaTestEnabled) ||
                                     (pd.m_hasSRGBWriteEnabled && pd.m_srgbWriteEnabled))) {
                                 m_logger->log("Pass \"%s/%s/%s\" enables pixel shader output state emulation "
@@ -2386,7 +2356,7 @@ Effect::upload(effect::AttachmentType type, const Archiver *archiver, Progress &
     if (type == kAttachmentTypeNone && scriptOrder() != IEffect::kScriptOrderTypePostProcess) {
         for (TechniqueList::const_iterator it = m_allTechniques.begin(), end = m_allTechniques.end(); it != end; ++it) {
             Technique *technique = *it;
-            technique->ensureScriptCommandClear();
+            technique->enableImplicitViewportClear();
         }
     }
     bool cancelled = error.isCancelled(), succeeded = m_errorMessages.empty() && !cancelled;
@@ -2453,13 +2423,7 @@ Effect::resizeAllRenderTargetImages(
             m_imageStagingBuffers.erase(it);
         }
     }
-    for (RenderTargetNormalizerMap::iterator it = m_normalizers.begin(), end = m_normalizers.end(); it != end; ++it) {
-        RenderTargetNormalizer *pass = it->second;
-        pass->destroy();
-        nanoem_delete(it->second);
-    }
-    m_normalizers.clear();
-    m_hashes.clear();
+    destroyAllRenderTargetNormalizers();
     PassList passes;
     for (TechniqueList::iterator it = m_allTechniques.begin(), end = m_allTechniques.end(); it != end; ++it) {
         Technique *technique = *it;
@@ -2616,12 +2580,6 @@ Effect::generateOffscreenMipmapImagesChain(const effect::OffscreenRenderTargetOp
 }
 
 void
-Effect::updateCurrentRenderTargetPixelFormatSampleCount()
-{
-    m_currentRenderTargetPixelFormat.setNumSamples(m_project->sampleCount());
-}
-
-void
 Effect::destroy()
 {
     SG_PUSH_GROUPF("Effect::destroy(name=%s)", nameConstString());
@@ -2630,6 +2588,7 @@ Effect::destroy()
     }
     destroyAllRenderTargetNormalizers();
     destroyAllOverridenImages();
+    m_imageSamplers.clear();
     destroyAllTechniques();
     destroyAllSemanticImages(m_resourceImages);
     destroyAllRenderTargetDepthStencilImages(m_renderTargetDepthStencilImages);
@@ -2727,11 +2686,16 @@ Effect::searchRenderTargetColorImageContainer(const IDrawable *drawable, sg_imag
     return containerPtr;
 }
 
-const ImageSamplerList *
-Effect::findImageSamplerList(const Pass *passPtr) const NANOEM_DECL_NOEXCEPT
+void
+Effect::resetPassBindings(const effect::Pass *pass)
 {
-    ImageSamplerMap::const_iterator it = m_imageSamplers.find(passPtr);
-    return it != m_imageSamplers.end() ? &it->second : nullptr;
+    ImageSamplerMap::iterator it = m_imageSamplers.find(pass);
+    if (it != m_imageSamplers.end()) {
+        it->second = ImageSamplerBindings();
+    }
+    // All Draw commands in this pass share the values set before execute().
+    m_globalUniformPtr->m_vertexShaderBuffer.reset();
+    m_globalUniformPtr->m_pixelShaderBuffer.reset();
 }
 
 void
@@ -2814,7 +2778,7 @@ Effect::getPrimaryRenderTargetColorImageSubPixelOffset(Vector4 &value) const
     const sg_image_desc &colorImageDesc = m_currentNamedPrimaryRenderTargetColorImageDescription.second;
     const int width = colorImageDesc.width;
     const int height = colorImageDesc.height;
-    value = Vector4(Vector2(-0.5f) / Vector2(width, height), 0, 0);
+    value = Vector4(Vector2(-0.5f) / Vector2(glm::max(width, 1), glm::max(height, 1)), 0, 0);
 }
 
 void
@@ -5208,12 +5172,16 @@ Effect::setImageUniform(const String &name, const effect::Pass *pass, sg_image h
     SamplerRegisterIndex::List indices;
     if (pass->findPixelShaderSamplerRegisterIndex(name, indices)) {
         for (SamplerRegisterIndex::List::const_iterator it = indices.begin(), end = indices.end(); it != end; ++it) {
-            m_imageSamplers[pass].push_back(ImageSampler(name, SG_SHADERSTAGE_FS, handle, *it));
+            if (*it < SG_MAX_SHADERSTAGE_IMAGES) {
+                m_imageSamplers[pass].m_pixel[*it] = handle;
+            }
         }
     }
     if (pass->findVertexShaderSamplerRegisterIndex(name, indices)) {
         for (SamplerRegisterIndex::List::const_iterator it = indices.begin(), end = indices.end(); it != end; ++it) {
-            m_imageSamplers[pass].push_back(ImageSampler(name, SG_SHADERSTAGE_VS, handle, *it));
+            if (*it < SG_MAX_SHADERSTAGE_IMAGES) {
+                m_imageSamplers[pass].m_vertex[*it] = handle;
+            }
         }
     }
 }
@@ -5629,43 +5597,17 @@ Effect::updatePassImageHandles(effect::Pass *pass, sg_bindings &bindings)
     nanoem_parameter_assert(pass, "must not be nullptr");
     sg_image *pixelShaderImages = bindings.fs_images, *vertexShaderImages = bindings.vs_images,
              fallbackImage = m_project->sharedFallbackImage();
-    pixelShaderImages[0] = m_firstImageHandle;
-    ImageSamplerMap::iterator it = m_imageSamplers.find(pass);
+    const ImageSamplerMap::const_iterator it = m_imageSamplers.find(pass);
     if (it != m_imageSamplers.end()) {
-        ImageSamplerList &samplers = it->second;
-        for (ImageSamplerList::const_iterator it = samplers.begin(), end = samplers.end(); it != end; ++it) {
-            const ImageSampler &sampler = *it;
-            const nanoem_u8_t samplerOffset = sampler.m_offset;
-            if (samplerOffset < SG_MAX_SHADERSTAGE_IMAGES) {
-                switch (sampler.m_stage) {
-                case SG_SHADERSTAGE_FS: {
-                    pixelShaderImages[samplerOffset] = sampler.m_image;
-                    break;
-                }
-                case SG_SHADERSTAGE_VS: {
-                    vertexShaderImages[samplerOffset] = sampler.m_image;
-                    break;
-                }
-                default:
-                    break;
-                }
-            }
-        }
-        samplers.clear();
+        const ImageSamplerBindings &images = it->second;
+        memcpy(pixelShaderImages, images.m_pixel, sizeof(images.m_pixel));
+        memcpy(vertexShaderImages, images.m_vertex, sizeof(images.m_vertex));
+    }
+    if (pass->pixelShaderImageCount() > 0 && !sg::is_valid(pixelShaderImages[0])) {
+        pixelShaderImages[0] = m_firstImageHandle;
     }
     PrivateEffectUtils::fillFallbackImage(pixelShaderImages, pass->pixelShaderImageCount(), fallbackImage);
     PrivateEffectUtils::fillFallbackImage(vertexShaderImages, pass->vertexShaderImageCount(), fallbackImage);
-}
-
-void
-Effect::updatePassUniformHandles(sg::PassBlock &pb)
-{
-    GlobalUniform::Buffer &pbuffer = m_globalUniformPtr->m_pixelShaderBuffer;
-    GlobalUniform::Buffer &vbuffer = m_globalUniformPtr->m_vertexShaderBuffer;
-    pbuffer.apply(pb);
-    vbuffer.apply(pb);
-    vbuffer.reset();
-    pbuffer.reset();
 }
 
 void
@@ -5724,13 +5666,12 @@ void
 Effect::destroyAllRenderTargetNormalizers()
 {
     SG_PUSH_GROUPF("Effect::destroyAllRenderTargetNormalizers(size=%d)", m_normalizers.size());
-    for (RenderTargetNormalizerMap::iterator it = m_normalizers.begin(), end = m_normalizers.end(); it != end; ++it) {
-        RenderTargetNormalizer *normalizer = it->second;
-        normalizer->destroy();
-        nanoem_delete(it->second);
+    m_implicitDepth.destroy(this);
+    for (RenderTargetNormalizerList::iterator it = m_normalizers.begin(), end = m_normalizers.end(); it != end; ++it) {
+        (*it)->destroy();
+        nanoem_delete(*it);
     }
     m_normalizers.clear();
-    m_hashes.clear();
     SG_POP_GROUP();
 }
 
@@ -5868,62 +5809,6 @@ Effect::setClearDepth(const String &parameterName)
     }
 }
 
-void
-Effect::overridePipelineDescription(sg_pipeline_desc &pd, ScriptClassType classType) const NANOEM_DECL_NOEXCEPT
-{
-    const sg_pass currentRenderPass = m_project->currentRenderPass();
-    sg_pass activeRenderPass;
-    if (m_project->isOffscreenRenderPassActive()) {
-        activeRenderPass = m_project->currentOffscreenRenderPass();
-    }
-    /* for script external */
-    else if (classType != kScriptClassTypeScene && sg::is_valid(currentRenderPass) &&
-        m_currentNamedPrimaryRenderTargetColorImageDescription.first.empty()) {
-        activeRenderPass = currentRenderPass;
-    }
-    else {
-        activeRenderPass = { SG_INVALID_ID };
-    }
-    if (sg::is_valid(activeRenderPass)) {
-        const int numSampleCount = m_currentRenderTargetPixelFormat.numSamples();
-        const PixelFormat format(m_project->findRenderPassPixelFormat(activeRenderPass, numSampleCount));
-        const int numColorAttachments = format.numColorAttachments();
-        if (numColorAttachments != m_currentRenderTargetPixelFormat.numColorAttachments()) {
-            m_project->overrideOffscreenRenderPass(
-                m_currentRenderTargetPassDescription, m_currentRenderTargetPixelFormat);
-            const int numColorAttachments = m_currentRenderTargetPixelFormat.numColorAttachments();
-            pd.color_count = numColorAttachments;
-            for (int i = 0; i < numColorAttachments; i++) {
-                pd.colors[i].pixel_format = m_currentRenderTargetPixelFormat.colorPixelFormat(i);
-            }
-            pd.depth.pixel_format = m_currentRenderTargetPixelFormat.depthPixelFormat();
-            pd.sample_count = numSampleCount;
-        }
-        else {
-            pd.color_count = numColorAttachments;
-            for (int i = 0; i < numColorAttachments; i++) {
-                pd.colors[i].pixel_format = format.colorPixelFormat(i);
-            }
-            pd.depth.pixel_format = format.depthPixelFormat();
-            pd.sample_count = format.numSamples();
-        }
-    }
-    else {
-        const int numColorAttachments = m_currentRenderTargetPixelFormat.numColorAttachments();
-        pd.color_count = numColorAttachments;
-        for (int i = 0; i < numColorAttachments; i++) {
-            pd.colors[i].pixel_format = m_currentRenderTargetPixelFormat.colorPixelFormat(i);
-        }
-        pd.depth.pixel_format = m_currentRenderTargetPixelFormat.depthPixelFormat();
-        pd.sample_count = m_currentRenderTargetPixelFormat.numSamples();
-    }
-    SG_INSERT_MARKERF(
-        "Effect::overridePipelineDescription(handle=%d, active=%s, colorFormat=%d, depthFormat=%d, sampleCount=%d, "
-        "numColorAttachments=%d)",
-        activeRenderPass.id, sg::is_valid(activeRenderPass) ? "true" : "false", pd.colors[0].pixel_format,
-        pd.depth.pixel_format, pd.sample_count, pd.color_count);
-}
-
 tinystl::pair<const Model *, const Accessory *>
 Effect::findOffscreenOwnerObject(const IDrawable *ownerDrawable, const Project *project) const NANOEM_DECL_NOEXCEPT
 {
@@ -6033,203 +5918,208 @@ Effect::resetPassDescription()
     Inline::clearZeroMemory(m_currentRenderTargetPassDescription);
     Inline::clearZeroMemory(m_currentNamedDepthStencilImageDescription.second);
     Inline::clearZeroMemory(colorImageDesc);
-    m_currentRenderTargetPixelFormat.reset(m_project->sampleCount());
-    if (!m_project->getOriginOffscreenRenderPassColorImageDescription(
-            m_currentRenderTargetPassDescription, colorImageDesc)) {
-        m_project->getViewportRenderPassColorImageDescription(m_currentRenderTargetPassDescription, colorImageDesc);
-    }
-    if (!m_project->getOriginOffscreenRenderPassDepthImageDescription(
-            m_currentRenderTargetPassDescription, colorImageDesc)) {
-        m_project->getViewportRenderPassDepthImageDescription(m_currentRenderTargetPassDescription, colorImageDesc);
-    }
+    m_currentNamedPrimaryRenderTargetColorImageDescription.first.clear();
+    m_currentNamedDepthStencilImageDescription.first.clear();
+    // Use the same implicit outputs at entry and after RenderColorTarget0=
+    // or RenderDepthStencilTarget=, including the single-sample resolve chain.
+    setRenderTargetColorImageDescription(nullptr, 0, String());
+    setRenderTargetDepthStencilImageDescription(String());
     m_firstImageHandle = m_project->sharedFallbackImage();
 }
 
-sg_pass
-Effect::resetRenderPass(
-    const IDrawable *drawable, const char *label, Pass *passPtr, RenderTargetNormalizer *&normalizer)
+RenderTargetNormalizer *
+Effect::findOrCreateIntermediate(sg_image image, const sg_image_desc &desc, int width, int height, int samples)
 {
-    const sg_image_desc &colorImageDesc = m_currentNamedPrimaryRenderTargetColorImageDescription.second;
-    const sg_pixel_format primaryColorFormat = colorImageDesc.pixel_format;
-    const int numSamples = glm::max(colorImageDesc.sample_count, 1);
-    sg_pixel_format normalizedColorFormat = primaryColorFormat;
-    const bool validated =
-                   validateAllPassColorAttachments(drawable, primaryColorFormat, numSamples, normalizedColorFormat),
-               contained = containsPassOutputImageSampler(passPtr),
-               normalizeRenderTarget = !sg::query_features().mrt_independent_blend_state && (!validated || contained);
-    if (normalizeRenderTarget) {
-        bx::HashMurmur2A hash;
-        hash.begin();
-        hash.add(m_currentRenderTargetPassDescription);
-        nanoem_u32_t currentPassDescriptionKey = hash.end();
-        HashMap::const_iterator it0 = m_hashes.find(currentPassDescriptionKey);
-        nanoem_u32_t originPassDescriptionKey = it0 != m_hashes.end() ? it0->second : 0;
-        RenderTargetNormalizerMap::const_iterator it = m_normalizers.find(originPassDescriptionKey);
-        if (it != m_normalizers.end()) {
-            normalizer = it->second;
-            normalizer->normalize(drawable, passPtr, m_currentRenderTargetPixelFormat, normalizedColorFormat,
-                m_currentRenderTargetPassDescription);
-            m_currentNamedPrimaryRenderTargetColorImageDescription.second.pixel_format =
-                m_currentRenderTargetPixelFormat.colorPixelFormat(0);
-        }
-        else {
-            normalizer = nanoem_new(RenderTargetNormalizer(this));
-            PixelFormat normalizedPixelFormat(m_currentRenderTargetPixelFormat);
-            normalizedPixelFormat.setColorPixelFormat(normalizedColorFormat, 0);
-            normalizer->setNormalizedColorImagePixelFormat(normalizedPixelFormat);
-            m_normalizers.insert(tinystl::make_pair(currentPassDescriptionKey, normalizer));
-            normalizer->normalize(drawable, passPtr, m_currentRenderTargetPixelFormat, normalizedColorFormat,
-                m_currentRenderTargetPassDescription);
-            m_currentNamedPrimaryRenderTargetColorImageDescription.second.pixel_format = normalizedColorFormat;
-            m_currentRenderTargetPixelFormat.setColorPixelFormat(normalizedColorFormat, 0);
-            hash.begin();
-            hash.add(m_currentRenderTargetPassDescription);
-            nanoem_u32_t newPassDescriptionKey = hash.end();
-            m_hashes.insert(tinystl::make_pair(newPassDescriptionKey, currentPassDescriptionKey));
-            m_hashes.insert(tinystl::make_pair(currentPassDescriptionKey, currentPassDescriptionKey));
+    for (RenderTargetNormalizerList::const_iterator it = m_normalizers.begin(), end = m_normalizers.end(); it != end;
+         ++it) {
+        if ((*it)->matches(image, width, height, samples)) {
+            return *it;
         }
     }
-    sg_pass pass = { SG_INVALID_ID };
-    if (Inline::isDebugLabelEnabled()) {
-        sg_pass_desc labeledCurrentPassDescription(m_currentRenderTargetPassDescription);
-        labeledCurrentPassDescription.label = label;
-        pass = m_project->registerRenderPass(labeledCurrentPassDescription, m_currentRenderTargetPixelFormat);
+    RenderTargetNormalizer *copy = nanoem_new(RenderTargetNormalizer(this));
+    if (!copy->create(image, desc, width, height, samples)) {
+        copy->destroy();
+        nanoem_delete(copy);
+        return nullptr;
+    }
+    m_normalizers.push_back(copy);
+    return copy;
+}
+
+bool
+Effect::prepareRenderPass(const IDrawable *drawable, const char *label, const sg_bindings &bindings, sg_pass active,
+    RenderTargetPlan &plan, bool external)
+{
+    sg_pass_desc targets(m_currentRenderTargetPassDescription);
+    const sg_image_desc &primary = m_currentNamedPrimaryRenderTargetColorImageDescription.second;
+    if (sg::is_valid(active) && (!m_project->getRenderPassDescription(active, targets) ||
+                                    !sg::is_valid(targets.color_attachments[0].image))) {
+        /* Host-owned passes such as the shadow camera have their own layout. */
+        plan.m_handle = active;
+        plan.m_format = m_project->findRenderPassPixelFormat(active, m_project->sampleCount());
+        plan.m_width = primary.width;
+        plan.m_height = primary.height;
+        return true;
+    }
+    if (external) {
+        /* ScriptExternal=Color captures only RT0. The script's other targets
+         * remain selected for the commands following the capture. */
+        for (int i = 1; i < SG_MAX_COLOR_ATTACHMENTS; ++i) {
+            targets.color_attachments[i] = sg_pass_attachment_desc();
+        }
+    }
+    const int count = Project::countColorAttachments(targets);
+    if (count == 0) {
+        m_logger->log("%s has no primary render target", label);
+        return false;
+    }
+    for (int i = count; i < SG_MAX_COLOR_ATTACHMENTS; ++i) {
+        if (sg::is_valid(targets.color_attachments[i].image)) {
+            m_logger->log("%s has a gap before render target %d", label, i);
+            return false;
+        }
+    }
+    const sg_pass_desc logicalTargets(targets);
+    plan.m_format.setNumColorAttachemnts(count);
+    bool redirected = false;
+    for (int i = 0; i < count; ++i) {
+        sg_pass_attachment_desc &attachment = targets.color_attachments[i];
+        const sg_image image = attachment.image;
+        for (int j = 0; j < i; ++j) {
+            if (image.id == logicalTargets.color_attachments[j].image.id) {
+                m_logger->log("%s binds the same output to slots %d and %d", label, j, i);
+                return false;
+            }
+        }
+        sg_image_desc desc = {};
+        if (sg::query_image_desc) {
+            desc = sg::query_image_desc(image);
+        }
+        else if (const RenderTargetColorImageContainer *container = searchRenderTargetColorImageContainer(drawable, image)) {
+            desc = container->colorImageDescription();
+        }
+        else if (i == 0) {
+            desc = primary;
+        }
+        if (desc.width <= 0 || desc.height <= 0 || desc.pixel_format == _SG_PIXELFORMAT_DEFAULT ||
+            attachment.mip_level != 0 || attachment.slice != 0) {
+            m_logger->log("%s has an invalid or unsupported color attachment %d (image=%u)", label, i, image.id);
+            return false;
+        }
+        if (i == 0) {
+            plan.m_width = desc.width;
+            plan.m_height = desc.height;
+            plan.m_format.setNumSamples(desc.sample_count);
+        }
+        plan.m_format.setColorPixelFormat(desc.pixel_format, i);
+        const int samples = plan.m_format.numSamples();
+        if (RenderTargetPlan::needsIntermediate(bindings, image, desc, plan.m_width, plan.m_height, samples)) {
+            RenderTargetNormalizer *copy = findOrCreateIntermediate(image, desc, plan.m_width, plan.m_height, samples);
+            if (!copy) {
+                m_logger->log("%s cannot allocate intermediate for color attachment %d", label, i);
+                return false;
+            }
+            plan.m_copies[i] = copy;
+            attachment.image = copy->image();
+            redirected = true;
+        }
+    }
+    sg_image &depth = targets.depth_stencil_attachment.image;
+    sg_image_desc depthDesc = m_currentNamedDepthStencilImageDescription.second;
+    if (sg::query_image_desc && sg::is_valid(depth)) {
+        depthDesc = sg::query_image_desc(depth);
+    }
+    if (RenderTargetPlan::samples(bindings, depth)) {
+        m_logger->log("%s cannot sample the active depth attachment", label);
+        return false;
+    }
+    if (!sg::is_valid(depth) || (depthDesc.width > 0 && (depthDesc.width != plan.m_width ||
+        depthDesc.height != plan.m_height || depthDesc.sample_count != plan.m_format.numSamples()))) {
+        /* A script can change RT0 without re-selecting its depth target.
+         * Keep implicit depth buffers per size/sample count, not per command. */
+        Inline::clearZeroMemory(depthDesc);
+        depthDesc.width = plan.m_width;
+        depthDesc.height = plan.m_height;
+        depthDesc.sample_count = plan.m_format.numSamples();
+        depthDesc.pixel_format = SG_PIXELFORMAT_DEPTH_STENCIL;
+        depthDesc.render_target = true;
+        depth = m_implicitDepth.findImage(this, depthDesc);
+        if (!sg::is_valid(depth)) {
+            m_logger->log("%s cannot allocate a matching depth buffer", label);
+            return false;
+        }
+        redirected = true;
+    }
+    plan.m_format.setDepthPixelFormat(depthDesc.pixel_format == _SG_PIXELFORMAT_DEFAULT
+            ? SG_PIXELFORMAT_DEPTH_STENCIL : depthDesc.pixel_format);
+    if (!redirected && sg::is_valid(active)) {
+        plan.m_handle = active;
     }
     else {
-        pass = m_project->registerRenderPass(m_currentRenderTargetPassDescription, m_currentRenderTargetPixelFormat);
+        targets.label = Inline::isDebugLabelEnabled() ? label : nullptr;
+        plan.m_handle = m_project->registerEffectRenderPass(targets, plan.m_format);
+        if (!sg::is_valid(plan.m_handle)) {
+            m_logger->log("%s cannot create a pass for %d color attachments and depth image %u", label, count, depth.id);
+            return false;
+        }
+        m_project->setRenderPassName(plan.m_handle, label);
     }
-    SG_INSERT_MARKERF(
-        "Effect::resetRenderPass(id=%d, label=%s, normalize=%s, validate=%s, contain=%s, format=%d, RTN=0x%p)", pass.id,
-        label, normalizeRenderTarget ? "true" : "false", validated ? "true" : "false", contained ? "true" : "false",
-        primaryColorFormat, normalizer);
-    return pass;
+    return sg::is_valid(plan.m_handle);
 }
 
 bool
-Effect::validateAllPassColorAttachments(const IDrawable *drawable, const sg_pixel_format primaryColorFormat,
-    int numSamples, sg_pixel_format &normalizedColorFormat) const NANOEM_DECL_NOEXCEPT
-{
-    bool result = true;
-    for (nanoem_rsize_t i = 1; result && i < SG_MAX_COLOR_ATTACHMENTS; i++) {
-        sg_image outputColorImage = m_currentRenderTargetPassDescription.color_attachments[i].image;
-        if (const RenderTargetColorImageContainer *containerPtr =
-                searchRenderTargetColorImageContainer(drawable, outputColorImage)) {
-            const sg_image_desc &desc = containerPtr->colorImageDescription();
-            sg_pixel_format outputColorImageFormat = desc.pixel_format;
-            if (primaryColorFormat < outputColorImageFormat) {
-                normalizedColorFormat = outputColorImageFormat;
-                result = false;
-            }
-            else if (primaryColorFormat > outputColorImageFormat) {
-                normalizedColorFormat = primaryColorFormat;
-                result = false;
-            }
-            else if (numSamples != desc.sample_count) {
-                result = false;
-            }
-        }
-    }
-    return result;
-}
-
-bool
-Effect::containsPassOutputImageSampler(const Pass *passPtr) const NANOEM_DECL_NOEXCEPT
-{
-    bool result = false;
-    if (passPtr) {
-        ImageSamplerMap::const_iterator it = m_imageSamplers.find(passPtr);
-        if (it != m_imageSamplers.end()) {
-            const ImageSamplerList &images = it->second;
-            for (nanoem_rsize_t i = 0; !result && i < SG_MAX_COLOR_ATTACHMENTS; i++) {
-                sg_image outputColorImage = m_currentRenderTargetPassDescription.color_attachments[i].image;
-                if (sg::is_valid(outputColorImage)) {
-                    for (ImageSamplerList::const_iterator it = images.begin(), end = images.end(); it != end; ++it) {
-                        const ImageSampler &sampler = *it;
-                        if (sampler.m_image.id == outputColorImage.id) {
-                            result = true;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-    }
-    return result;
-}
-
-void
-Effect::internalDrawRenderPass(const IDrawable *drawable, effect::Pass *pass, sg::PassBlock::IDrawQueue *drawQueue,
-    int offset, int numIndices, sg_pipeline_desc &pd, sg_bindings &bindings, ScriptClassType classType)
+Effect::internalDrawRenderPass(const IDrawable *drawable, effect::Pass *pass, int offset, int numIndices,
+    sg_pipeline_desc &pd, sg_bindings &bindings, ScriptClassType classType)
 {
     nanoem_parameter_assert(pass, "must not be nullptr");
-    nanoem_parameter_assert(
-        classType == kScriptClassTypeScene || classType == kScriptClassTypeObject, "must be object or scene");
-    sg_pass_action pa;
-    Inline::clearZeroMemory(pa);
-    for (size_t i = 0; i < SG_MAX_COLOR_ATTACHMENTS; i++) {
+    /* Resolve the actual sampler table before selecting outputs. The last
+     * assignment to a register wins, including animated and fallback images. */
+    setFoundImageSamplers(m_animatedTextureUniforms, m_animatedTextureImages, pass);
+    updatePassImageHandles(pass, bindings);
+    const bool scene = classType == kScriptClassTypeScene;
+    char label[Inline::kMarkerStringLength];
+    StringUtils::format(label, sizeof(label), "Effects/%s/%s/%s/Draw%sPass", nameConstString(),
+        pass->technique()->nameConstString(), pass->nameConstString(), scene ? "Scene" : "Geometry");
+    sg_pass active = { SG_INVALID_ID };
+    if (!scene && !m_project->isOffscreenRenderPassActive() &&
+        m_currentNamedPrimaryRenderTargetColorImageDescription.first.empty() &&
+        m_currentNamedDepthStencilImageDescription.first.empty() &&
+        Project::countColorAttachments(m_currentRenderTargetPassDescription) == 1) {
+        active = m_project->currentRenderPass();
+        if (!sg::is_valid(active)) {
+            active = m_project->viewportPrimaryPass();
+        }
+    }
+    RenderTargetPlan plan;
+    if (!prepareRenderPass(drawable, label, bindings, active, plan, false)) {
+        return false;
+    }
+    plan.configure(pd);
+    if (pd.colors[0].write_mask == _SG_COLORMASK_DEFAULT) {
+        pd.colors[0].write_mask = SG_COLORMASK_RGBA;
+    }
+    const sg_pipeline pipeline = pass->registerPipelineSet(pd);
+    if (!sg::is_valid(pipeline)) {
+        return false;
+    }
+    sg_pass_action pa = {};
+    for (int i = 0; i < pd.color_count; ++i) {
         pa.colors[i].action = SG_ACTION_LOAD;
     }
     pa.depth.action = pa.stencil.action = SG_ACTION_LOAD;
-    const sg_pass currentRenderPass = m_project->currentRenderPass();
-    sg_pass handle = currentRenderPass;
-    RenderTargetNormalizer *renderTargetNormalizer = nullptr;
-    RenderPassScope *renderPassScope = pass->technique()->currentRenderPassScope();
-    bool isOffscreenRenderPass = m_project->isOffscreenRenderPassActive();
-    if (isOffscreenRenderPass || classType == kScriptClassTypeScene ||
-        (classType == kScriptClassTypeObject &&
-            !m_currentNamedPrimaryRenderTargetColorImageDescription.first.empty())) {
-        char nameBuffer[Inline::kMarkerStringLength];
-        StringUtils::format(nameBuffer, sizeof(nameBuffer), "Effects/%s/%s/%s/Draw%sPass", nameConstString(),
-            pass->technique()->nameConstString(), pass->nameConstString(),
-            classType == kScriptClassTypeScene ? "Scene" : "Geometry");
-        handle = resetRenderPass(drawable, nameBuffer, pass, renderTargetNormalizer);
-        if (renderTargetNormalizer) {
-            renderPassScope->reset(renderTargetNormalizer);
-        }
-        m_project->setRenderPassName(handle, nameBuffer);
-    }
-    SG_INSERT_MARKERF("Effect::internalDrawRenderPass(id=%d, name=%s, RTN=0x%p)", handle.id,
-        m_project->findRenderPassName(handle), renderTargetNormalizer);
-    renderPassScope->modifyPipelineDescription(pd);
+    plan.read();
     {
-        sg::PassBlock pb(drawQueue, m_project->beginRenderPass(handle), pa);
-        const effect::PipelineDescriptor &epd = pass->pipelineDescriptor();
-        if (epd.m_hasScissorTestEnabled && !epd.m_scissorTestEnabled) {
-            Vector2UI16 passImageSize;
-            const sg_image_desc &colorImageDescription = m_currentNamedPrimaryRenderTargetColorImageDescription.second;
-            if (colorImageDescription.width > 0 && colorImageDescription.height > 0) {
-                passImageSize = Vector2UI16(colorImageDescription.width, colorImageDescription.height);
-            }
-            else if (sg::is_valid(handle) && handle.id == m_project->viewportPrimaryPass().id) {
-                passImageSize = m_project->deviceScaleViewportPrimaryImageSize();
-            }
-            else {
-                passImageSize = m_project->deviceScaleUniformedViewportImageSize();
-            }
-            SG_INSERT_MARKERF("Effect::internalDrawRenderPass(resetScissorRect=true, width=%d, height=%d)",
-                passImageSize.x, passImageSize.y);
-            pb.applyScissorRect(0, 0, passImageSize.x, passImageSize.y);
+        sg::PassBlock pb(m_project->sharedSerialDrawQueue(), m_project->beginRenderPass(plan.m_handle), pa);
+        const PipelineDescriptor &state = pass->pipelineDescriptor();
+        if (state.m_hasScissorTestEnabled && !state.m_scissorTestEnabled) {
+            pb.applyScissorRect(0, 0, plan.m_width, plan.m_height);
         }
-        if (pd.colors[0].write_mask == _SG_COLORMASK_DEFAULT) {
-#if defined(NANOEM_ENABLE_BLENDOP_MINMAX)
-            pd.colors[0].write_mask = SG_COLORMASK_RGBA;
-#else
-            pd.blend.color_write_mask = !sg::is_valid(handle) && !m_project->isOffscreenRenderPassActive()
-                ? SG_COLORMASK_RGB
-                : SG_COLORMASK_RGBA;
-#endif
-        }
-        sg_pipeline pipeline = pass->registerPipelineSet(pd);
-        /* call animation texture sampler here to fetch "SeekVariable" parameter */
-        setFoundImageSamplers(m_animatedTextureUniforms, m_animatedTextureImages, pass);
-        updatePassImageHandles(pass, bindings);
-        renderPassScope->apply(bindings, drawable, pass, pipeline, pb);
-        updatePassUniformHandles(pb);
+        pb.applyPipelineBindings(pipeline, bindings);
+        pass->applyUniformBlocks(pb);
         pb.draw(offset, numIndices);
     }
-    if (classType == kScriptClassTypeScene && !isOffscreenRenderPass) {
-        renderPassScope->reset(nullptr);
-    }
+    plan.write();
+    return true;
 }
 
 void
@@ -6334,28 +6224,32 @@ Effect::setParameterUniform(const String &name, const Vector4 &value)
 void
 Effect::pushLoopCounter(const String &name, size_t scriptIndex, LoopCounter::Stack &counterStack)
 {
-    if (!name.empty()) {
+    size_t count = 0;
+    if (counterStack.empty() || counterStack.back().m_last != 0) {
         Vector4 value;
-        if (findParameterUniform(name, value)) {
-            const LoopCounter counter(name, size_t(value.x), scriptIndex);
-            counterStack.push_back(counter);
-            SG_PUSH_GROUPF("Effect::pushLoopCounter(name=%s)", name.c_str());
-        }
-        else {
-            m_logger->log("LoopByCount \"%s\" at %d in \"%s\" cannot found parameter", name.c_str(), scriptIndex,
+        if (name.empty() || !findParameterUniform(name, value)) {
+            m_logger->log("LoopByCount \"%s\" at %d in \"%s\" has no parameter", name.c_str(), scriptIndex,
                 nameConstString());
         }
+        else if (value.x > 0 && value.x < static_cast<nanoem_f32_t>(UINT32_MAX)) {
+            count = static_cast<size_t>(value.x);
+        }
     }
-    else {
-        m_logger->log("LoopByCount at %d in \"%s\" specified empty parameter", scriptIndex, nameConstString());
-    }
+    counterStack.push_back(LoopCounter(name, count, scriptIndex));
+    SG_PUSH_GROUPF("Effect::pushLoopCounter(name=%s)", name.c_str());
 }
 
 void
-Effect::handleLoopGetIndex(const String &name, const LoopCounter::Stack &counterStack)
+Effect::handleLoopGetIndex(const String &name, const LoopCounter::Stack &counterStack, const effect::Pass *pass)
 {
     if (!counterStack.empty() && !name.empty()) {
-        setParameterUniform(name, Vector4(counterStack.back().m_offset));
+        const Vector4 index(static_cast<nanoem_f32_t>(counterStack.back().m_offset));
+        setParameterUniform(name, index);
+        if (pass) {
+            // The pass is already executing. Refresh its registers as well as
+            // the parameter used by the next pass.
+            writeUniformBuffer(name, pass, index);
+        }
     }
     else {
         m_logger->log("LoopGetIndex \"%s\" in \"%s\" cannot execute due to underflow", name.c_str(), nameConstString());
@@ -6395,9 +6289,6 @@ Effect::setRenderTargetColorImageDescription(const IDrawable *drawable, size_t r
             const sg_image_desc &sourceColorImageDescription = container->colorImageDescription();
             m_currentRenderTargetPassDescription.color_attachments[renderTargetIndex].image =
                 container->colorImageHandle();
-            m_currentRenderTargetPixelFormat.setColorPixelFormat(
-                sourceColorImageDescription.pixel_format, renderTargetIndex);
-            m_currentRenderTargetPixelFormat.setNumSamples(sourceColorImageDescription.sample_count);
             if (renderTargetIndex == 0) {
                 const String &name = m_currentNamedDepthStencilImageDescription.first;
                 const sg_image_desc &dd = m_currentNamedDepthStencilImageDescription.second;
@@ -6405,7 +6296,7 @@ Effect::setRenderTargetColorImageDescription(const IDrawable *drawable, size_t r
                 m_currentNamedPrimaryRenderTargetColorImageDescription.first = value;
                 if (!name.empty() &&
                     (sourceColorImageDescription.width != dd.width ||
-                        sourceColorImageDescription.height != dd.height)) {
+                        sourceColorImageDescription.height != dd.height || sourceColorImageDescription.sample_count != dd.sample_count)) {
                     setRenderTargetDepthStencilImageDescription(name);
                 }
             }
@@ -6421,7 +6312,7 @@ Effect::setRenderTargetColorImageDescription(const IDrawable *drawable, size_t r
         m_currentRenderTargetPassDescription.color_attachments[renderTargetIndex].image = { SG_INVALID_ID };
         if (renderTargetIndex == 0) {
             Inline::clearZeroMemory(destColorImageDescription);
-            int numSamples = m_project->sampleCount();
+            m_currentNamedPrimaryRenderTargetColorImageDescription.first.clear();
             if (!m_project->getOriginOffscreenRenderPassColorImageDescription(
                     m_currentRenderTargetPassDescription, destColorImageDescription) &&
                 !m_project->getScriptExternalRenderPassColorImageDescription(
@@ -6431,23 +6322,15 @@ Effect::setRenderTargetColorImageDescription(const IDrawable *drawable, size_t r
                        keep the whole effect chain single sampled to avoid mixed passes */
                     m_project->getViewportRenderPassResolvedColorImageDescription(
                         m_currentRenderTargetPassDescription, destColorImageDescription);
-                    numSamples = 1;
                 }
                 else {
                     m_project->getViewportRenderPassColorImageDescription(
                         m_currentRenderTargetPassDescription, destColorImageDescription);
                 }
             }
-            else if (destColorImageDescription.sample_count > 0) {
-                numSamples = destColorImageDescription.sample_count;
-            }
-            m_currentRenderTargetPixelFormat.setColorPixelFormat(destColorImageDescription.pixel_format, 0);
-            m_currentRenderTargetPixelFormat.setNumSamples(numSamples);
         }
         SG_POP_GROUP();
     }
-    m_currentRenderTargetPixelFormat.setNumColorAttachemnts(
-        Project::countColorAttachments(m_currentRenderTargetPassDescription));
 }
 
 void
@@ -6477,7 +6360,8 @@ Effect::setRenderTargetDepthStencilImageDescription(const String &value)
     }
     else {
         SG_PUSH_GROUP("Effect::setRenderTargetDepthStencilImageDescription(name=(null))");
-        sg_image_desc &colorImageDesc = m_currentNamedPrimaryRenderTargetColorImageDescription.second;
+        sg_image_desc &colorImageDesc = m_currentNamedDepthStencilImageDescription.second;
+        Inline::clearZeroMemory(colorImageDesc);
         if (!m_project->getOriginOffscreenRenderPassDepthImageDescription(
                 m_currentRenderTargetPassDescription, colorImageDesc)) {
             if (m_scriptOrder == kScriptOrderTypePostProcess && m_project->isEffectResolveChainActive()) {
@@ -6500,78 +6384,60 @@ Effect::setRenderTargetDepthStencilImageDescription(const String &value)
 sg_pass
 Effect::resetRenderPass(const IDrawable *drawable)
 {
-    RenderTargetNormalizer *normalizer = nullptr;
-    return resetRenderPass(drawable, nullptr, nullptr, normalizer);
+    const sg_bindings bindings = {};
+    const sg_pass active = { SG_INVALID_ID };
+    RenderTargetPlan plan;
+    if (!prepareRenderPass(drawable, nameConstString(), bindings, active, plan, true)) {
+        return active;
+    }
+    return plan.m_handle;
 }
 
 void
 Effect::drawSceneRenderPass(const IDrawable *drawable, Pass *pass, sg_pipeline_desc &pd, sg_bindings &bindings)
 {
-    internalDrawRenderPass(
-        drawable, pass, m_project->sharedSerialDrawQueue(), 0, 4, pd, bindings, kScriptClassTypeScene);
-    generateRenderTargetMipmapImagesChain(drawable, m_currentNamedPrimaryRenderTargetColorImageDescription.first,
-        m_currentNamedDepthStencilImageDescription.first,
-        m_currentNamedPrimaryRenderTargetColorImageDescription.second);
+    if (internalDrawRenderPass(drawable, pass, 0, 4, pd, bindings, kScriptClassTypeScene)) {
+        generateRenderTargetMipmapImagesChain(drawable, m_currentNamedPrimaryRenderTargetColorImageDescription.first,
+            m_currentNamedDepthStencilImageDescription.first,
+            m_currentNamedPrimaryRenderTargetColorImageDescription.second);
+    }
 }
 
 void
 Effect::drawGeometryRenderPass(
     const IDrawable *drawable, Pass *pass, int offset, int numIndices, sg_pipeline_desc &pd, sg_bindings &bindings)
 {
-    internalDrawRenderPass(
-        drawable, pass, m_project->sharedBatchDrawQueue(), offset, numIndices, pd, bindings, kScriptClassTypeObject);
+    internalDrawRenderPass(drawable, pass, offset, numIndices, pd, bindings, kScriptClassTypeObject);
 }
 
 void
-Effect::clearRenderPass(
-    const IDrawable *drawable, const char *name, const String &target, RenderPassScope *renderPassScope)
+Effect::clearRenderPass(const IDrawable *drawable, const char *name, const String &target)
 {
-    sg_pass_action pa;
-    Inline::clearZeroMemory(pa);
-    /* supply depth stencil render target with MSAA to prevent validation error */
-    if (m_currentNamedPrimaryRenderTargetColorImageDescription.second.sample_count >
-        m_currentNamedDepthStencilImageDescription.second.sample_count) {
-        const String passName(name);
-        sg_image_desc desc(m_currentNamedPrimaryRenderTargetColorImageDescription.second);
-        desc.pixel_format = SG_PIXELFORMAT_DEPTH_STENCIL;
-        desc.render_target = true;
-        RenderTargetDepthStencilImageContainerMap::iterator it = m_renderTargetDepthStencilImages.find(passName);
-        if (it != m_renderTargetDepthStencilImages.end()) {
-            RenderTargetDepthStencilImageContainer *container = it->second;
-            m_currentRenderTargetPassDescription.depth_stencil_attachment.image = container->findImage(this, desc);
-            container->setImageDescription(desc);
-        }
-        else {
-            RenderTargetDepthStencilImageContainer *newContainer =
-                nanoem_new(RenderTargetDepthStencilImageContainer(name));
-            newContainer->setImageDescription(desc);
-            m_currentRenderTargetPassDescription.depth_stencil_attachment.image = newContainer->findImage(this, desc);
-            m_renderTargetDepthStencilImages.insert(tinystl::make_pair(passName, newContainer));
-        }
-        m_currentNamedDepthStencilImageDescription.second = desc;
+    const bool color = StringUtils::equalsIgnoreCase(target.c_str(), "Color");
+    const bool depth = StringUtils::equalsIgnoreCase(target.c_str(), "Depth");
+    if (!color && !depth) {
+        m_logger->log("Unknown Clear target %s in %s", target.c_str(), name);
+        return;
     }
-    if (StringUtils::equals(target.c_str(), "Color")) {
-        const Vector4 clearColor(m_clearColor);
-        for (size_t i = 0; i < SG_MAX_COLOR_ATTACHMENTS; i++) {
-            sg_color_attachment_action &action = pa.colors[i];
-            action.action = SG_ACTION_CLEAR;
-            memcpy(&action.value, glm::value_ptr(clearColor), sizeof(action.value));
+    const sg_pass active = { SG_INVALID_ID };
+    const sg_bindings bindings = {};
+    RenderTargetPlan plan;
+    if (!prepareRenderPass(drawable, name, bindings, active, plan, false)) {
+        return;
+    }
+    sg_pass_action pa = {};
+    for (int i = 0; i < plan.m_format.numColorAttachments(); ++i) {
+        sg_color_attachment_action &action = pa.colors[i];
+        action.action = color ? SG_ACTION_CLEAR : SG_ACTION_LOAD;
+        if (color) {
+            memcpy(&action.value, glm::value_ptr(m_clearColor), sizeof(action.value));
         }
     }
-    else if (StringUtils::equals(target.c_str(), "Depth")) {
-        pa.depth.action = pa.stencil.action = SG_ACTION_CLEAR;
-        pa.depth.value = m_clearDepth;
-    }
-    RenderTargetNormalizer *renderTargetNormalizer = nullptr;
-    sg_pass pass = resetRenderPass(drawable, name, nullptr, renderTargetNormalizer);
-    m_project->setRenderPassName(pass, name);
-    if (renderTargetNormalizer) {
-        renderPassScope->reset(renderTargetNormalizer);
-        m_project->clearRenderPass(
-            m_project->sharedSerialDrawQueue(), pass, pa, renderTargetNormalizer->normalizedColorImagePixelFormat());
-    }
-    else {
-        m_project->clearRenderPass(m_project->sharedSerialDrawQueue(), pass, pa, m_currentRenderTargetPixelFormat);
+    pa.depth.action = pa.stencil.action = depth ? SG_ACTION_CLEAR : SG_ACTION_LOAD;
+    pa.depth.value = m_clearDepth;
+    m_project->clearRenderPass(m_project->sharedSerialDrawQueue(), plan.m_handle, pa, plan.m_format);
+    if (color) {
+        plan.write();
     }
 }
 

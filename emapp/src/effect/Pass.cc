@@ -44,13 +44,12 @@ Pass::Pass(Effect *effect, const String &name, const PipelineDescriptor &pd,
     , m_pipelineDescriptor(pd)
     , m_vertexShaderImageCount(countShaderImages(desc.vs.images))
     , m_pixelShaderImageCount(countShaderImages(desc.fs.images))
+    , m_vertexUniformSize(desc.vs.uniform_blocks[0].size)
+    , m_pixelUniformSize(desc.fs.uniform_blocks[0].size)
     , m_effect(effect)
     , m_techniquePtr(nullptr)
     , m_preshaderPair(preshaderPair)
-    , m_renderTargetIndexOffset(SIZE_MAX)
-    , m_techniqueScriptIndex(SIZE_MAX)
 {
-    m_vertexBuffer = { SG_INVALID_ID };
     const String s(annotations.stringAnnotation(kScriptKeyLiteral, String("Draw=Geometry;")));
     Effect::parseScript(s, m_script);
 }
@@ -68,10 +67,10 @@ Pass::destroy()
         sg::destroy_pipeline(it->second);
     }
     sg_shader shader = m_pipelineDescriptor.m_body.shader;
-    SG_INSERT_MARKERF("effect::Pass::destroy(shader=%d, buffer=%d)", shader.id, m_vertexBuffer.id);
+    SG_INSERT_MARKERF("effect::Pass::destroy(shader=%d)", shader.id);
     m_effect->removeShaderLabel(shader);
     sg::destroy_shader(shader);
-    sg::destroy_buffer(m_vertexBuffer);
+    resetVertexBuffer();
     SG_POP_GROUP();
 }
 
@@ -123,18 +122,6 @@ Pass::setModelParameter(const String &name, const Model *model, ControlObjectTar
 }
 
 void
-Pass::ensureScriptCommandClearColor()
-{
-    m_script.insert(m_script.begin(), tinystl::make_pair(kScriptCommandTypeClear, String("Color")));
-}
-
-void
-Pass::ensureScriptCommandClearDepth()
-{
-    m_script.insert(m_script.begin(), tinystl::make_pair(kScriptCommandTypeClear, String("Depth")));
-}
-
-void
 Pass::interpretScriptCommand(ScriptCommandType type, const String &value, const IDrawable *drawable,
     const Buffer &buffer, LoopCounter::Stack &counterStack, size_t &scriptIndex)
 {
@@ -151,7 +138,7 @@ Pass::interpretScriptCommand(ScriptCommandType type, const String &value, const 
         char nameBuffer[Inline::kMarkerStringLength];
         StringUtils::format(nameBuffer, sizeof(nameBuffer), "Effects/%s/Techniques/%s/Passes/%s",
             m_effect->nameConstString(), m_techniquePtr->nameConstString(), nameConstString());
-        m_effect->clearRenderPass(drawable, nameBuffer, value, m_techniquePtr->currentRenderPassScope());
+        m_effect->clearRenderPass(drawable, nameBuffer, value);
         break;
     }
     case kScriptCommandTypeSetRenderDepthStencilTarget: {
@@ -163,7 +150,7 @@ Pass::interpretScriptCommand(ScriptCommandType type, const String &value, const 
     case kScriptCommandTypeGetLoopIndex: {
         SG_INSERT_MARKERF("%d: %s/%s/%s/GetLoopIndex=%s", scriptIndex, m_effect->nameConstString(),
             m_techniquePtr->nameConstString(), nameConstString(), value.c_str());
-        m_effect->handleLoopGetIndex(value, counterStack);
+        m_effect->handleLoopGetIndex(value, counterStack, this);
         break;
     }
     case kScriptCommandTypeDraw: {
@@ -195,14 +182,18 @@ Pass::interpretScriptCommand(ScriptCommandType type, const String &value, const 
             }
             PipelineDescriptor dest(m_pipelineDescriptor);
             m_techniquePtr->overrideScenePipelineDescription(drawable, dest);
-            if (!sg::is_valid(m_vertexBuffer)) {
+            /* A script can reuse one pass at several resolutions in one
+             * frame. Recorded commands must retain their original quad. */
+            Vector4 offset;
+            m_effect->getPrimaryRenderTargetColorImageSubPixelOffset(offset);
+            const nanoem_u32_t key = bx::hash<bx::HashMurmur2A>(offset);
+            sg_buffer &vertexBuffer = m_quadBuffers[key];
+            if (!sg::is_valid(vertexBuffer)) {
                 sg_buffer_desc vbd;
                 Inline::clearZeroMemory(vbd);
                 sg::QuadVertexUnit vertices[4];
                 sg::QuadVertexUnit::generateQuadTriStrip(vertices);
                 /* add subpixel offset shift due to DirectX9 spec */
-                Vector4 offset;
-                m_effect->getPrimaryRenderTargetColorImageSubPixelOffset(offset);
                 vertices[0].m_texcoord += offset;
                 vertices[1].m_texcoord += offset;
                 vertices[2].m_texcoord += offset;
@@ -219,13 +210,13 @@ Pass::interpretScriptCommand(ScriptCommandType type, const String &value, const 
                 else {
                     *label = 0;
                 }
-                m_vertexBuffer = sg::make_buffer(&vbd);
-                nanoem_assert(sg::query_buffer_state(m_vertexBuffer) == SG_RESOURCESTATE_VALID, "buffer must be valid");
-                SG_LABEL_BUFFER(m_vertexBuffer, label);
+                vertexBuffer = sg::make_buffer(&vbd);
+                nanoem_assert(sg::query_buffer_state(vertexBuffer) == SG_RESOURCESTATE_VALID, "buffer must be valid");
+                SG_LABEL_BUFFER(vertexBuffer, label);
             }
             sg_bindings bindings;
             Inline::clearZeroMemory(bindings);
-            bindings.vertex_buffers[0] = m_vertexBuffer;
+            bindings.vertex_buffers[0] = vertexBuffer;
             bindings.index_buffer = { SG_INVALID_ID };
             m_effect->drawSceneRenderPass(drawable, this, dest.m_body, bindings);
         }
@@ -258,7 +249,6 @@ Pass::interpretScriptCommand(ScriptCommandType type, const String &value, const 
             m_techniquePtr->nameConstString(), nameConstString(), renderTargetIndexOffset,
             value.empty() ? "(null)" : value.c_str());
         m_effect->setRenderTargetColorImageDescription(drawable, renderTargetIndexOffset, value);
-        m_renderTargetIndexOffset = renderTargetIndexOffset;
         break;
     }
     case kScriptCommandTypeExecutePass:
@@ -275,11 +265,10 @@ void
 Pass::resetVertexBuffer()
 {
     SG_PUSH_GROUPF("effect::Pass::resetVertexBuffer(name=%s)", nameConstString());
-    if (sg::is_valid(m_vertexBuffer)) {
-        SG_INSERT_MARKERF("effect::Pass::resetVertexBuffer(buffer=%d)", m_vertexBuffer.id);
-        sg::destroy_buffer(m_vertexBuffer);
-        m_vertexBuffer.id = SG_INVALID_ID;
+    for (QuadBufferMap::iterator it = m_quadBuffers.begin(), end = m_quadBuffers.end(); it != end; ++it) {
+        sg::destroy_buffer(it->second);
     }
+    m_quadBuffers.clear();
     SG_POP_GROUP();
 }
 
@@ -345,6 +334,14 @@ Pass::setShadowMapParameters(const ShadowCamera *shadowCamera, const Matrix4x4 &
 }
 
 void
+Pass::applyUniformBlocks(sg::PassBlock &block) const
+{
+    const GlobalUniform *uniforms = m_effect->globalUniform();
+    uniforms->m_pixelShaderBuffer.apply(block, m_pixelUniformSize);
+    uniforms->m_vertexShaderBuffer.apply(block, m_vertexUniformSize);
+}
+
+void
 Pass::execute(const IDrawable *drawable, const Buffer &buffer)
 {
     SG_PUSH_GROUPF("effect::Pass::execute(%s/%s)", m_techniquePtr->nameConstString(), nameConstString());
@@ -355,6 +352,7 @@ Pass::execute(const IDrawable *drawable, const Buffer &buffer)
             interpretScriptCommand(script.first, script.second, drawable, buffer, counterStack, i);
         }
     }
+    m_effect->resetPassBindings(this);
     SG_POP_GROUP();
 }
 
@@ -404,18 +402,6 @@ void
 Pass::setParentTechnique(Technique *value)
 {
     m_techniquePtr = value;
-}
-
-void
-Pass::setRenderTargetIndexOffset(size_t value)
-{
-    m_renderTargetIndexOffset = value;
-}
-
-void
-Pass::setTechniqueScriptIndex(size_t value)
-{
-    m_techniqueScriptIndex = value;
 }
 
 bool

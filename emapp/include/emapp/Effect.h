@@ -34,6 +34,7 @@ class Pass;
 class RenderTargetDepthStencilImageContainer;
 class RenderTargetColorImageContainer;
 class RenderTargetNormalizer;
+struct RenderTargetPlan;
 } /* namespace effect */
 
 class Effect NANOEM_DECL_SEALED : public IEffect, private NonCopyable {
@@ -120,14 +121,12 @@ public:
     void destroyAllDrawableRenderTargetColorImages(const IDrawable *drawable);
     void generateRenderTargetMipmapImagesChain();
     void generateOffscreenMipmapImagesChain(const effect::OffscreenRenderTargetOption &option);
-    void updateCurrentRenderTargetPixelFormatSampleCount();
     void destroy();
 
     const effect::RenderTargetColorImageContainer *findRenderTargetImageContainer(
         const IDrawable *drawable, sg_image value) const NANOEM_DECL_NOEXCEPT;
     const effect::RenderTargetColorImageContainer *searchRenderTargetColorImageContainer(
         const IDrawable *drawable, sg_image value) const NANOEM_DECL_NOEXCEPT;
-    const effect::ImageSamplerList *findImageSamplerList(const effect::Pass *passPtr) const NANOEM_DECL_NOEXCEPT;
     void getAllOffscreenRenderTargetOptions(effect::OffscreenRenderTargetOptionList &value) const;
     void getAllRenderTargetImageContainers(NamedRenderTargetColorImageContainerMap &value) const;
     void getAllUIWidgetParameters(effect::UIWidgetParameterList &value);
@@ -166,23 +165,21 @@ public:
     bool findParameterUniform(const String &name, Vector4 &value) const NANOEM_DECL_NOEXCEPT;
     void setParameterUniform(const String &name, const Vector4 &value);
     void pushLoopCounter(const String &name, size_t scriptIndex, effect::LoopCounter::Stack &counterStack);
-    void handleLoopGetIndex(const String &name, const effect::LoopCounter::Stack &counterStack);
+    void handleLoopGetIndex(const String &name, const effect::LoopCounter::Stack &counterStack,
+        const effect::Pass *pass = nullptr);
     void popLoopCounter(effect::LoopCounter::Stack &counterStack, size_t &scriptIndex);
     void setRenderTargetColorImageDescription(const IDrawable *drawable, size_t renderTargetIndex, const String &value);
     void setRenderTargetDepthStencilImageDescription(const String &value);
-    void beginRenderPass(const sg_bindings &bindings);
     sg_pass resetRenderPass(const IDrawable *drawable);
     void drawSceneRenderPass(
         const IDrawable *drawable, effect::Pass *pass, sg_pipeline_desc &pd, sg_bindings &bindings);
     void drawGeometryRenderPass(const IDrawable *drawable, effect::Pass *pass, int offset, int numIndices,
         sg_pipeline_desc &pd, sg_bindings &bindings);
-    void clearRenderPass(
-        const IDrawable *drawable, const char *name, const String &target, effect::RenderPassScope *renderPassScope);
+    void clearRenderPass(const IDrawable *drawable, const char *name, const String &target);
     void setClearColor(const String &parameterName);
     void setClearDepth(const String &parameterName);
-    void overridePipelineDescription(sg_pipeline_desc &pd, ScriptClassType classType) const NANOEM_DECL_NOEXCEPT;
+    void resetPassBindings(const effect::Pass *pass);
     void updatePassImageHandles(effect::Pass *pass, sg_bindings &bindings);
-    void updatePassUniformHandles(sg::PassBlock &pb);
     effect::GlobalUniform *globalUniform();
     effect::ViewPassSet viewPassSet() const;
 
@@ -205,15 +202,13 @@ private:
     typedef void (*SemanticParameterHandler)(
         Effect *self, const effect::TypedSemanticParameter &parameter, Progress &progress);
     typedef tinystl::unordered_map<String, SemanticParameterHandler, TinySTLAllocator> SemanticParameterHandlerMap;
-    typedef tinystl::unordered_map<const effect::Pass *, effect::ImageSamplerList, TinySTLAllocator> ImageSamplerMap;
-    typedef tinystl::unordered_map<nanoem_u32_t, nanoem_u32_t, TinySTLAllocator> HashMap;
+    typedef tinystl::unordered_map<const effect::Pass *, effect::ImageSamplerBindings, TinySTLAllocator> ImageSamplerMap;
     typedef tinystl::unordered_map<nanoem_u32_t, sg_image, TinySTLAllocator> OverridenImageHandleMap;
     typedef tinystl::unordered_map<String, effect::TechniqueList, TinySTLAllocator> TechniqueListMap;
     typedef tinystl::unordered_map<const IDrawable *, NamedRenderTargetColorImageContainerMap, TinySTLAllocator>
         DrawableNamedRenderTargetColorImageContainerMap;
     typedef tinystl::unordered_map<nanoem_u32_t, String, TinySTLAllocator> NamedHandleMap;
-    typedef tinystl::unordered_map<nanoem_u32_t, effect::RenderTargetNormalizer *, TinySTLAllocator>
-        RenderTargetNormalizerMap;
+    typedef tinystl::vector<effect::RenderTargetNormalizer *, TinySTLAllocator> RenderTargetNormalizerList;
 
     static void handleWorldMatrixSemantic(
         Effect *self, const effect::TypedSemanticParameter &parameter, Progress &progress);
@@ -399,13 +394,12 @@ private:
     void setNormalizedColorImageContainer(
         const String &name, int numMipLevels, effect::RenderTargetColorImageContainer *container);
     void resetPassDescription();
-    sg_pass resetRenderPass(const IDrawable *drawable, const char *label, effect::Pass *passPtr,
-        effect::RenderTargetNormalizer *&normalizer);
-    bool validateAllPassColorAttachments(const IDrawable *drawable, const sg_pixel_format primaryColorFormat,
-        int numSamples, sg_pixel_format &normalizedColorFormat) const NANOEM_DECL_NOEXCEPT;
-    bool containsPassOutputImageSampler(const effect::Pass *passPtr) const NANOEM_DECL_NOEXCEPT;
-    void internalDrawRenderPass(const IDrawable *drawable, effect::Pass *pass, sg::PassBlock::IDrawQueue *drawQueue,
-        int offset, int numIndices, sg_pipeline_desc &pd, sg_bindings &bindings, ScriptClassType classType);
+    bool prepareRenderPass(const IDrawable *drawable, const char *label, const sg_bindings &bindings, sg_pass active,
+        effect::RenderTargetPlan &plan, bool external);
+    effect::RenderTargetNormalizer *findOrCreateIntermediate(
+        sg_image image, const sg_image_desc &desc, int width, int height, int samples);
+    bool internalDrawRenderPass(const IDrawable *drawable, effect::Pass *pass, int offset, int numIndices,
+        sg_pipeline_desc &pd, sg_bindings &bindings, ScriptClassType classType);
     void generateRenderTargetMipmapImagesChain(const IDrawable *drawable, const String &colorContainerName,
         const String &depthContainerName, const sg_image_desc &imageDescription);
     bool validateTechnique(const String &passType) const NANOEM_DECL_NOEXCEPT;
@@ -486,7 +480,6 @@ private:
     ImageSamplerMap m_imageSamplers;
     NamedHandleMap m_namedImageHandles;
     NamedHandleMap m_namedShaderHandles;
-    HashMap m_hashes;
     StringList m_errorMessages;
     String m_scriptOutput;
     ScriptClassType m_scriptClass;
@@ -498,8 +491,8 @@ private:
     sg_image m_firstImageHandle;
     tinystl::pair<String, sg_image_desc> m_currentNamedPrimaryRenderTargetColorImageDescription;
     tinystl::pair<String, sg_image_desc> m_currentNamedDepthStencilImageDescription;
-    PixelFormat m_currentRenderTargetPixelFormat;
-    RenderTargetNormalizerMap m_normalizers;
+    RenderTargetNormalizerList m_normalizers;
+    effect::RenderTargetDepthStencilImageContainer m_implicitDepth;
     String m_name;
     URI m_fileURI;
     String m_filename;

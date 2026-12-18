@@ -25,7 +25,7 @@ public:
     ~Technique() NANOEM_DECL_NOEXCEPT;
 
     void destroy();
-    void ensureScriptCommandClear();
+    void enableImplicitViewportClear();
 
     IPass *execute(const IDrawable *drawable, bool scriptExternalColor) NANOEM_DECL_OVERRIDE;
     void resetScriptCommandState() NANOEM_DECL_OVERRIDE;
@@ -40,8 +40,6 @@ public:
 
     const Effect *effect() const NANOEM_DECL_NOEXCEPT;
     Effect *effect() NANOEM_DECL_NOEXCEPT;
-    RenderPassScope *currentRenderPassScope() NANOEM_DECL_NOEXCEPT;
-    RenderPassScope *renderPassScope() NANOEM_DECL_NOEXCEPT;
     void getAllPasses(PassList &value) const;
     String name() const;
     const char *nameConstString() const NANOEM_DECL_NOEXCEPT;
@@ -85,15 +83,13 @@ private:
     Effect *m_effect;
     PassList m_passes;
     PassMap m_passRefs;
-    RenderPassScope m_renderPassScope;
     LoopCounter::Stack m_counterStack;
     ScriptCommandMap m_scriptCommands;
     ScriptExternal m_scriptExternalColor;
     sg_pipeline_desc m_pipelineDescription;
-    size_t m_renderTargetIndexOffset;
     tinystl::pair<size_t, size_t> m_offsets;
-    int m_clearColorScriptIndex;
-    int m_clearDepthScriptIndex;
+    ViewportClearState m_pendingClear;
+    bool m_enableImplicitViewportClear;
 };
 typedef tinystl::vector<Technique *, TinySTLAllocator> TechniqueList;
 

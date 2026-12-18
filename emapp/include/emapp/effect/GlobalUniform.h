@@ -27,7 +27,7 @@ struct GlobalUniform {
     struct Buffer {
         Buffer(sg_shader_stage stage);
         ~Buffer() NANOEM_DECL_NOEXCEPT;
-        void apply(sg::PassBlock &pb) const;
+        void apply(sg::PassBlock &pb, size_t declaredSize) const;
         void reset();
         const void *data() const NANOEM_DECL_NOEXCEPT;
         size_t size() const NANOEM_DECL_NOEXCEPT;

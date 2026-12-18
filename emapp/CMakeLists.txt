@@ -161,6 +161,7 @@ function(nanoem_emapp_build_emapp suffix)
   get_property(_compile_definition_nanoem TARGET nanoem PROPERTY COMPILE_DEFINITIONS)
   get_property(_compile_definition_embundle TARGET ${_embundle_name} PROPERTY COMPILE_DEFINITIONS)
   target_compile_definitions(${_emapp_name} PRIVATE
+               NANOEM_EFFECT_COMPILER_ID="${NANOEM_EFFECT_COMPILER}"
                BX_CONFIG_ALLOCATOR_CRT=0
                BX_CONFIG_ALLOCATOR_DEBUG=$<BOOL:${NANOEM_ENABLE_DEBUG_ALLOCATOR}>
                $<$<BOOL:${NANOEM_ENABLE_SDEF}>:NANOEM_ENABLE_SDEF>

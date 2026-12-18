@@ -45,6 +45,7 @@
 #include "emapp/internal/BlitPass.h"
 #include "emapp/internal/ClearPass.h"
 #include "emapp/internal/DebugDrawer.h"
+#include "emapp/internal/RenderPassOrder.h"
 #include "emapp/internal/project/Archive.h"
 #include "emapp/internal/project/JSON.h"
 #include "emapp/internal/project/Native.h"
@@ -347,9 +348,11 @@ struct Project::DrawQueue {
         CommandBuffer *m_items;
         sg_pass m_handle;
         bool m_batch;
+        bool m_sealed;
         PassCommandBuffer()
             : m_items(nullptr)
             , m_batch(false)
+            , m_sealed(false)
         {
             m_handle = { SG_INVALID_ID };
         }
@@ -363,7 +366,7 @@ struct Project::DrawQueue {
     static void applyUniformBlock(CommandBuffer &buffer, sg_shader_stage stage, const void *data, nanoem_rsize_t size);
     static void draw(CommandBuffer &buffer, int offset, int count);
     static void registerCallback(CommandBuffer &buffer, sg::PassBlock::Callback callback, void *userData);
-    static void drawPass(const PassCommandBuffer *pass, Project *project, bx::HashMurmur2A &hasher);
+    static void drawPass(const PassCommandBuffer *pass, Project *project);
 
     DrawQueue();
     ~DrawQueue() NANOEM_DECL_NOEXCEPT;
@@ -371,9 +374,8 @@ struct Project::DrawQueue {
     size_t size() const NANOEM_DECL_NOEXCEPT;
     void flush(Project *project);
 
-    Project *m_project;
+    static void release(CommandBuffer *items);
     PassCommandBufferList m_commandBuffers;
-    int m_counts;
 };
 
 void
@@ -433,7 +435,7 @@ Project::DrawQueue::applyUniformBlock(
         break;
     }
     default:
-        break;
+        return;
     }
     item.u.m_ub.m_data = new nanoem_u8_t[size];
     memcpy(item.u.m_ub.m_data, data, size);
@@ -464,7 +466,7 @@ Project::DrawQueue::registerCallback(CommandBuffer &buffer, sg::PassBlock::Callb
 }
 
 void
-Project::DrawQueue::drawPass(const DrawQueue::PassCommandBuffer *pass, Project *project, bx::HashMurmur2A &hasher)
+Project::DrawQueue::drawPass(const DrawQueue::PassCommandBuffer *pass, Project *project)
 {
     BX_UNUSED_1(project);
     SG_PUSH_GROUPF(
@@ -486,9 +488,7 @@ Project::DrawQueue::drawPass(const DrawQueue::PassCommandBuffer *pass, Project *
     SG_INSERT_MARKERF("Project::DrawQueue::beginPass(color=%s, depth=%s, stencil=%s, batch=%s)",
         EnumStringifyUtils::toString(pa.colors[0].action), EnumStringifyUtils::toString(pa.depth.action),
         EnumStringifyUtils::toString(pa.stencil.action), pass->m_batch ? "true" : "false");
-    nanoem_u32_t lastDrawPassHash = 0;
     bool pipelineApplied = false;
-    hasher.begin();
     for (CommandBuffer::const_iterator it2 = pass->m_items->begin() + 1, end2 = pass->m_items->end(); it2 != end2;
          ++it2) {
         const Command &item = *it2;
@@ -506,11 +506,10 @@ Project::DrawQueue::drawPass(const DrawQueue::PassCommandBuffer *pass, Project *
                 project->findRenderPipelineName(item.u.m_pb.m_pipeline));
 #endif /* NANOEM_ENABLE_DEBUG_LABEL */
             const sg_pipeline pipeline = item.u.m_pb.m_pipeline;
-            if (sg::query_pipeline_state(pipeline) == SG_RESOURCESTATE_VALID) {
+            pipelineApplied = sg::query_pipeline_state(pipeline) == SG_RESOURCESTATE_VALID;
+            if (pipelineApplied) {
                 sg::apply_pipeline(pipeline);
                 sg::apply_bindings(&item.u.m_pb.m_bindings);
-                hasher.add(item.u.m_pb);
-                pipelineApplied = true;
             }
             break;
         }
@@ -521,7 +520,6 @@ Project::DrawQueue::drawPass(const DrawQueue::PassCommandBuffer *pass, Project *
                 item.u.m_rect.m_height);
             sg::apply_viewport(
                 item.u.m_rect.m_x, item.u.m_rect.m_y, item.u.m_rect.m_width, item.u.m_rect.m_height, true);
-            hasher.add(item.u.m_rect);
             break;
         }
         case kCommandTypeApplyScissorRect: {
@@ -531,7 +529,6 @@ Project::DrawQueue::drawPass(const DrawQueue::PassCommandBuffer *pass, Project *
                 item.u.m_rect.m_height);
             sg::apply_scissor_rect(
                 item.u.m_rect.m_x, item.u.m_rect.m_y, item.u.m_rect.m_width, item.u.m_rect.m_height, true);
-            hasher.add(item.u.m_rect);
             break;
         }
         case kCommandTypeApplyUniformBlockVertex: {
@@ -540,9 +537,9 @@ Project::DrawQueue::drawPass(const DrawQueue::PassCommandBuffer *pass, Project *
                 it2 - pass->m_items->begin(), item.u.m_ub.m_size);
             nanoem_u8_t *data = item.u.m_ub.m_data;
             int size = Inline::saturateInt32(item.u.m_ub.m_size);
-            sg::apply_uniforms(SG_SHADERSTAGE_VS, 0, data, size);
-            hasher.add(data, size);
-            delete[] data;
+            if (pipelineApplied) {
+                sg::apply_uniforms(SG_SHADERSTAGE_VS, 0, data, size);
+            }
             break;
         }
         case kCommandTypeApplyUniformBlockFragment: {
@@ -551,21 +548,18 @@ Project::DrawQueue::drawPass(const DrawQueue::PassCommandBuffer *pass, Project *
                 it2 - pass->m_items->begin(), item.u.m_ub.m_size);
             nanoem_u8_t *data = item.u.m_ub.m_data;
             int size = Inline::saturateInt32(item.u.m_ub.m_size);
-            sg::apply_uniforms(SG_SHADERSTAGE_FS, 0, data, size);
-            hasher.add(data, size);
-            delete[] data;
+            if (pipelineApplied) {
+                sg::apply_uniforms(SG_SHADERSTAGE_FS, 0, data, size);
+            }
             break;
         }
         case kCommandTypeDraw: {
             SG_INSERT_MARKERF("Project::DrawQueue::drawPass(index=%d, type=kCommandTypeDraw, offset=%d, count=%d)",
                 it2 - pass->m_items->begin(), item.u.m_draw.m_offset, item.u.m_draw.m_count);
-            hasher.add(item.u.m_draw);
-            nanoem_u32_t drawPassHash = hasher.end();
-            hasher.begin();
-            if (pipelineApplied && lastDrawPassHash != drawPassHash) {
+            /* Identical commands still have side effects, e.g. additive blending,
+             * stencil increments and MME LoopByCount. Never deduplicate draws. */
+            if (pipelineApplied) {
                 sg::draw(item.u.m_draw.m_offset, item.u.m_draw.m_count, 1);
-                lastDrawPassHash = drawPassHash;
-                pipelineApplied = false;
             }
             break;
         }
@@ -585,15 +579,26 @@ Project::DrawQueue::drawPass(const DrawQueue::PassCommandBuffer *pass, Project *
 }
 
 Project::DrawQueue::DrawQueue()
-    : m_counts(0)
 {
+}
+
+void
+Project::DrawQueue::release(CommandBuffer *items)
+{
+    /* Uniform data belongs to the recording, including discarded passes. */
+    for (CommandBuffer::const_iterator it = items->begin(), end = items->end(); it != end; ++it) {
+        if (it->m_type == kCommandTypeApplyUniformBlockVertex || it->m_type == kCommandTypeApplyUniformBlockFragment) {
+            delete[] it->u.m_ub.m_data;
+        }
+    }
+    nanoem_delete(items);
 }
 
 Project::DrawQueue::~DrawQueue() NANOEM_DECL_NOEXCEPT
 {
     for (PassCommandBufferList::const_iterator it = m_commandBuffers.begin(), end = m_commandBuffers.end(); it != end;
          ++it) {
-        nanoem_delete(it->m_items);
+        release(it->m_items);
     }
     m_commandBuffers.clear();
 }
@@ -607,280 +612,99 @@ Project::DrawQueue::size() const NANOEM_DECL_NOEXCEPT
 void
 Project::DrawQueue::flush(Project *project)
 {
-    bx::HashMurmur2A hasher;
-    for (PassCommandBufferList::const_iterator it = m_commandBuffers.begin(), end = m_commandBuffers.end(); it != end;
-         ++it) {
+    // Callbacks may record work for the next flush. Keep their new commands
+    // separate so they cannot invalidate the buffer currently being replayed.
+    PassCommandBufferList pending;
+    pending.swap(m_commandBuffers);
+    for (PassCommandBufferList::const_iterator it = pending.begin(), end = pending.end(); it != end; ++it) {
         const sg_pass pass = it->m_handle;
         if (sg::query_pass_state(pass) == SG_RESOURCESTATE_VALID) {
-            drawPass(it, project, hasher);
+            drawPass(it, project);
         }
         else {
             SG_INSERT_MARKERF("[WARN] The pass \"%s\" (%d) was skipped", project->findRenderPassName(pass), pass.id);
         }
-        nanoem_delete(it->m_items);
+        release(it->m_items);
     }
-    m_commandBuffers.clear();
-}
-
-struct Project::BatchDrawQueue : sg::PassBlock::IDrawQueue {
-    typedef tinystl::unordered_map<nanoem_u32_t, DrawQueue::CommandBuffer *, TinySTLAllocator> CommandBufferMap;
-
-    BatchDrawQueue(DrawQueue *drawQueue);
-    ~BatchDrawQueue();
-
-    void beginPass(sg_pass pass, const sg_pass_action &action) NANOEM_DECL_OVERRIDE;
-    void endPass() NANOEM_DECL_OVERRIDE;
-    void applyPipelineBindings(sg_pipeline pipeline, const sg_bindings &bindings) NANOEM_DECL_OVERRIDE;
-    void applyViewport(int x, int y, int width, int height) NANOEM_DECL_OVERRIDE;
-    void applyScissorRect(int x, int y, int width, int height) NANOEM_DECL_OVERRIDE;
-    void applyUniformBlock(const void *data, nanoem_rsize_t size) NANOEM_DECL_OVERRIDE;
-    void applyUniformBlock(sg_shader_stage stage, const void *data, nanoem_rsize_t size) NANOEM_DECL_OVERRIDE;
-    void draw(int offset, int count) NANOEM_DECL_OVERRIDE;
-    void registerCallback(sg::PassBlock::Callback callback, void *userData) NANOEM_DECL_OVERRIDE;
-    void clear();
-
-    DrawQueue *m_drawQueue;
-    sg_pass m_pass;
-    CommandBufferMap m_batch;
-};
-
-Project::BatchDrawQueue::BatchDrawQueue(DrawQueue *drawQueue)
-    : m_drawQueue(drawQueue)
-{
-}
-
-Project::BatchDrawQueue::~BatchDrawQueue()
-{
-}
-
-void
-Project::BatchDrawQueue::beginPass(sg_pass pass, const sg_pass_action &action)
-{
-    CommandBufferMap::const_iterator it = m_batch.find(pass.id);
-    const bool found = it != m_batch.end();
-    if (!found) {
-        SG_INSERT_MARKERF("Project::BatchDrawQueue::beginPass(handle=%d, name=%s, color=%s, depth=%s, stencil=%s)",
-            pass, m_drawQueue->m_project->findRenderPassName(pass),
-            EnumStringifyUtils::toString(action.colors[0].action), EnumStringifyUtils::toString(action.depth.action),
-            EnumStringifyUtils::toString(action.stencil.action));
-        DrawQueue::PassCommandBuffer pb;
-        DrawQueue::Command item;
-        item.m_type = DrawQueue::kCommandTypeSetPassAction;
-        item.u.m_action = action;
-        pb.m_handle = pass;
-        pb.m_items = nanoem_new(DrawQueue::CommandBuffer);
-        pb.m_items->push_back(item);
-        pb.m_batch = true;
-        m_batch[pass.id] = pb.m_items;
-        m_drawQueue->m_commandBuffers.push_back(pb);
-    }
-    m_pass = pass;
-}
-
-void
-Project::BatchDrawQueue::endPass()
-{
-    m_pass = { SG_INVALID_ID };
-}
-
-void
-Project::BatchDrawQueue::applyPipelineBindings(sg_pipeline pipeline, const sg_bindings &bindings)
-{
-    CommandBufferMap::iterator it = m_batch.find(m_pass.id);
-    if (it != m_batch.end()) {
-        DrawQueue::applyPipelineBindings(*it->second, pipeline, bindings);
+    if (m_commandBuffers.empty()) {
+        pending.clear();
+        pending.swap(m_commandBuffers);
     }
 }
 
-void
-Project::BatchDrawQueue::applyViewport(int x, int y, int width, int height)
-{
-    CommandBufferMap::iterator it = m_batch.find(m_pass.id);
-    if (it != m_batch.end()) {
-        DrawQueue::applyViewport(*it->second, x, y, width, height);
+/* Both front ends record into one timeline. A handle may recur after a
+ * sampling pass or blit, so only the tail of the timeline may be extended.
+ * Serial and batch boundaries also keep viewport/scissor state isolated. */
+struct Project::OrderedDrawQueue : sg::PassBlock::IDrawQueue {
+    OrderedDrawQueue(DrawQueue *drawQueue, bool batch)
+        : m_drawQueue(drawQueue)
+        , m_batch(batch)
+    {
     }
-}
 
-void
-Project::BatchDrawQueue::applyScissorRect(int x, int y, int width, int height)
-{
-    CommandBufferMap::iterator it = m_batch.find(m_pass.id);
-    if (it != m_batch.end()) {
-        DrawQueue::applyScissorRect(*it->second, x, y, width, height);
-    }
-}
-
-void
-Project::BatchDrawQueue::applyUniformBlock(const void *data, nanoem_rsize_t size)
-{
-    CommandBufferMap::iterator it = m_batch.find(m_pass.id);
-    if (it != m_batch.end()) {
-        DrawQueue::applyUniformBlock(*it->second, SG_SHADERSTAGE_VS, data, size);
-        DrawQueue::applyUniformBlock(*it->second, SG_SHADERSTAGE_FS, data, size);
-    }
-}
-
-void
-Project::BatchDrawQueue::applyUniformBlock(sg_shader_stage stage, const void *data, nanoem_rsize_t size)
-{
-    CommandBufferMap::iterator it = m_batch.find(m_pass.id);
-    if (it != m_batch.end()) {
-        DrawQueue::applyUniformBlock(*it->second, stage, data, size);
-    }
-}
-
-void
-Project::BatchDrawQueue::draw(int offset, int count)
-{
-    CommandBufferMap::iterator it = m_batch.find(m_pass.id);
-    if (it != m_batch.end()) {
-        SG_INSERT_MARKERF("Project::BatchDrawQueue::draw(offset=%d, count=%d)", offset, count);
-        DrawQueue::draw(*it->second, offset, count);
-    }
-}
-
-void
-Project::BatchDrawQueue::registerCallback(sg::PassBlock::Callback callback, void *userData)
-{
-    CommandBufferMap::iterator it = m_batch.find(m_pass.id);
-    if (it != m_batch.end()) {
-        DrawQueue::registerCallback(*it->second, callback, userData);
-    }
-}
-
-void
-Project::BatchDrawQueue::clear()
-{
-    m_batch.clear();
-}
-
-struct Project::SerialDrawQueue : sg::PassBlock::IDrawQueue {
-    SerialDrawQueue(DrawQueue *drawQueue);
-    ~SerialDrawQueue();
-
-    void beginPass(sg_pass pass, const sg_pass_action &action) NANOEM_DECL_OVERRIDE;
-    void endPass() NANOEM_DECL_OVERRIDE;
-    void applyPipelineBindings(sg_pipeline pipeline, const sg_bindings &bindings) NANOEM_DECL_OVERRIDE;
-    void applyViewport(int x, int y, int width, int height) NANOEM_DECL_OVERRIDE;
-    void applyScissorRect(int x, int y, int width, int height) NANOEM_DECL_OVERRIDE;
-    void applyUniformBlock(const void *data, nanoem_rsize_t size) NANOEM_DECL_OVERRIDE;
-    void applyUniformBlock(sg_shader_stage stage, const void *data, nanoem_rsize_t size) NANOEM_DECL_OVERRIDE;
-    void draw(int offset, int count) NANOEM_DECL_OVERRIDE;
-    void registerCallback(sg::PassBlock::Callback callback, void *userData) NANOEM_DECL_OVERRIDE;
-
-    DrawQueue *m_drawQueue;
-};
-
-Project::SerialDrawQueue::SerialDrawQueue(DrawQueue *drawQueue)
-    : m_drawQueue(drawQueue)
-{
-}
-
-Project::SerialDrawQueue::~SerialDrawQueue()
-{
-}
-
-void
-Project::SerialDrawQueue::beginPass(sg_pass pass, const sg_pass_action &action)
-{
-    DrawQueue::PassCommandBufferList &buffers = m_drawQueue->m_commandBuffers;
-    bool mergeable = false;
-    if (!buffers.empty()) {
-        DrawQueue::PassCommandBuffer &buffer = buffers.back();
-        DrawQueue::Command &command = buffer.m_items->front();
-        sg_pass_action &dstAction = command.u.m_action;
-        mergeable = buffer.m_handle.id == pass.id && !buffer.m_batch;
-        if (mergeable) {
-            for (int i = 0; i < SG_MAX_COLOR_ATTACHMENTS; i++) {
-                const sg_color_attachment_action &sca = action.colors[i];
-                sg_color_attachment_action &dca = dstAction.colors[i];
-                if (dca.action == _SG_ACTION_DEFAULT && sca.action != _SG_ACTION_DEFAULT) {
-                    SG_INSERT_MARKERF("Project::SerialDrawQueue::setColorAttachmentAction(index=%d, action=%s, "
-                                      "R=%.2f, G=%.2f, B=%.2f, A=%.2f)",
-                        i, EnumStringifyUtils::toString(sca.action), sca.value.r, sca.value.g, sca.value.b,
-                        sca.value.a);
-                    dca = sca;
-                    mergeable &= sca.action != SG_ACTION_LOAD;
-                }
-            }
-            if (dstAction.depth.action == _SG_ACTION_DEFAULT && action.depth.action != _SG_ACTION_DEFAULT) {
-                SG_INSERT_MARKERF("Project::SerialDrawQueue::setDepthAttachmentAction(action=%s, value=%.2f)",
-                    EnumStringifyUtils::toString(action.depth.action), action.depth.value);
-                dstAction.depth = action.depth;
-                mergeable &= dstAction.depth.action != SG_ACTION_LOAD;
-            }
-            if (dstAction.stencil.action == _SG_ACTION_DEFAULT && action.stencil.action != _SG_ACTION_DEFAULT) {
-                SG_INSERT_MARKERF("Project::SerialDrawQueue::setStencilAttachmentAction(action=%s, value=%d)",
-                    EnumStringifyUtils::toString(action.stencil.action), action.stencil.value);
-                dstAction.stencil = action.stencil;
-                mergeable &= dstAction.stencil.action != SG_ACTION_LOAD;
+    void beginPass(sg_pass pass, const sg_pass_action &action) NANOEM_DECL_OVERRIDE
+    {
+        DrawQueue::PassCommandBufferList &buffers = m_drawQueue->m_commandBuffers;
+        if (!buffers.empty()) {
+            const DrawQueue::PassCommandBuffer &last = buffers.back();
+            if (last.m_batch == m_batch && !last.m_sealed &&
+                internal::RenderPassOrder::canAppend(last.m_handle, pass, action)) {
+                return;
             }
         }
-    }
-    if (!mergeable) {
-        SG_INSERT_MARKERF(
-            "Project::SerialDrawQueue::beginPass(offset=%d, handle=%d, name=%s, color=%s, depth=%s, stencil=%s)",
-            Inline::saturateInt32(buffers.size() + 1), pass, m_drawQueue->m_project->findRenderPassName(pass),
-            EnumStringifyUtils::toString(action.colors[0].action), EnumStringifyUtils::toString(action.depth.action),
-            EnumStringifyUtils::toString(action.stencil.action));
         DrawQueue::PassCommandBuffer buffer;
         DrawQueue::Command item;
         item.m_type = DrawQueue::kCommandTypeSetPassAction;
         item.u.m_action = action;
         buffer.m_handle = pass;
+        buffer.m_batch = m_batch;
         buffer.m_items = nanoem_new(DrawQueue::CommandBuffer);
         buffer.m_items->push_back(item);
         buffers.push_back(buffer);
     }
-}
+    void endPass() NANOEM_DECL_OVERRIDE
+    {
+    }
+    void applyPipelineBindings(sg_pipeline pipeline, const sg_bindings &bindings) NANOEM_DECL_OVERRIDE
+    {
+        DrawQueue::applyPipelineBindings(current(), pipeline, bindings);
+    }
+    void applyViewport(int x, int y, int width, int height) NANOEM_DECL_OVERRIDE
+    {
+        DrawQueue::applyViewport(current(), x, y, width, height);
+        m_drawQueue->m_commandBuffers.back().m_sealed = true;
+    }
+    void applyScissorRect(int x, int y, int width, int height) NANOEM_DECL_OVERRIDE
+    {
+        DrawQueue::applyScissorRect(current(), x, y, width, height);
+        m_drawQueue->m_commandBuffers.back().m_sealed = true;
+    }
+    void applyUniformBlock(const void *data, nanoem_rsize_t size) NANOEM_DECL_OVERRIDE
+    {
+        DrawQueue::applyUniformBlock(current(), data, size);
+    }
+    void applyUniformBlock(sg_shader_stage stage, const void *data, nanoem_rsize_t size) NANOEM_DECL_OVERRIDE
+    {
+        DrawQueue::applyUniformBlock(current(), stage, data, size);
+    }
+    void draw(int offset, int count) NANOEM_DECL_OVERRIDE
+    {
+        DrawQueue::draw(current(), offset, count);
+    }
+    void registerCallback(sg::PassBlock::Callback callback, void *userData) NANOEM_DECL_OVERRIDE
+    {
+        DrawQueue::registerCallback(current(), callback, userData);
+        m_drawQueue->m_commandBuffers.back().m_sealed = true;
+    }
 
-void
-Project::SerialDrawQueue::endPass()
-{
-}
-
-void
-Project::SerialDrawQueue::applyPipelineBindings(sg_pipeline pipeline, const sg_bindings &bindings)
-{
-    DrawQueue::applyPipelineBindings(*m_drawQueue->m_commandBuffers.back().m_items, pipeline, bindings);
-}
-
-void
-Project::SerialDrawQueue::applyViewport(int x, int y, int width, int height)
-{
-    DrawQueue::applyViewport(*m_drawQueue->m_commandBuffers.back().m_items, x, y, width, height);
-}
-
-void
-Project::SerialDrawQueue::applyScissorRect(int x, int y, int width, int height)
-{
-    DrawQueue::applyScissorRect(*m_drawQueue->m_commandBuffers.back().m_items, x, y, width, height);
-}
-
-void
-Project::SerialDrawQueue::applyUniformBlock(const void *data, nanoem_rsize_t size)
-{
-    DrawQueue::applyUniformBlock(*m_drawQueue->m_commandBuffers.back().m_items, data, size);
-}
-
-void
-Project::SerialDrawQueue::applyUniformBlock(sg_shader_stage stage, const void *data, nanoem_rsize_t size)
-{
-    DrawQueue::applyUniformBlock(*m_drawQueue->m_commandBuffers.back().m_items, stage, data, size);
-}
-
-void
-Project::SerialDrawQueue::draw(int offset, int count)
-{
-    SG_INSERT_MARKERF("Project::SerialDrawQueue::draw(offset=%d, count=%d)", offset, count);
-    DrawQueue::draw(*m_drawQueue->m_commandBuffers.back().m_items, offset, count);
-}
-
-void
-Project::SerialDrawQueue::registerCallback(sg::PassBlock::Callback callback, void *userData)
-{
-    DrawQueue::registerCallback(*m_drawQueue->m_commandBuffers.back().m_items, callback, userData);
-}
+private:
+    DrawQueue::CommandBuffer &current()
+    {
+        return *m_drawQueue->m_commandBuffers.back().m_items;
+    }
+    DrawQueue *m_drawQueue;
+    const bool m_batch;
+};
 
 struct Project::SaveState {
     SaveState(Project *project)
@@ -971,7 +795,8 @@ Project::Pass::update(const Vector2UI16 &size, int sampleCountOverride)
     m_handle = sg::make_pass(&pd);
     nanoem_assert(sg::query_pass_state(m_handle) == SG_RESOURCESTATE_VALID, "pass must be valid");
     RenderPassBundle &desc = m_project->m_renderPassBundleMap[m_handle.id];
-    m_project->m_hashedRenderPassBundleMap[bx::hash<bx::HashMurmur2A>(pd)] = &desc;
+    pd.label = nullptr;
+    m_project->m_hashedRenderPassBundleMap[m_project->resolveRenderPassKey(pd)] = m_handle;
     m_project->setRenderPassName(m_handle, m_name.c_str());
     desc.m_handle = m_handle;
     desc.m_colorImage = m_colorImage;
@@ -1034,7 +859,6 @@ Project::FPSUnit::operator=(nanoem_u32_t value) NANOEM_DECL_NOEXCEPT
 
 Project::RenderPassBundle::RenderPassBundle()
 {
-    Inline::clearZeroMemory(m_format);
     Inline::clearZeroMemory(m_desciption);
     m_handle = { SG_INVALID_ID };
     m_colorImage = m_depthImage = { SG_INVALID_ID };
@@ -1228,7 +1052,6 @@ Project::Project(const Injector &injector)
     , m_drawQueue(nullptr)
     , m_batchDrawQueue(nullptr)
     , m_serialDrawQueue(nullptr)
-    , m_offscreenRenderPassScope(nullptr)
     , m_viewportPassBlitter(nullptr)
     , m_viewportPassAAPass(nullptr)
     , m_renderPassBlitter(nullptr)
@@ -1292,9 +1115,8 @@ Project::Project(const Injector &injector)
     m_viewportPassAAPass = nanoem_new(internal::AAPass(this));
     m_renderPassCleaner = nanoem_new(internal::ClearPass(this));
     m_drawQueue = nanoem_new(DrawQueue);
-    m_drawQueue->m_project = this;
-    m_batchDrawQueue = nanoem_new(BatchDrawQueue(m_drawQueue));
-    m_serialDrawQueue = nanoem_new(SerialDrawQueue(m_drawQueue));
+    m_batchDrawQueue = nanoem_new(OrderedDrawQueue(m_drawQueue, true));
+    m_serialDrawQueue = nanoem_new(OrderedDrawQueue(m_drawQueue, false));
     m_undoStack = undoStackCreateWithSoftLimit(glm::clamp(injector.m_preferredUndoCount, 64, undoStackGetHardLimit()));
     nanoem_assert(m_audioPlayer, "must not be nullptr");
     nanoem_assert(m_backgroundVideoRenderer, "must not be nullptr");
@@ -3047,7 +2869,6 @@ Project::flushAllCommandBuffers()
 {
     SG_PUSH_GROUPF("Project::flushAllCommandBuffers(size=%d)", m_drawQueue->size());
     m_drawQueue->flush(this);
-    m_batchDrawQueue->clear();
     SG_POP_GROUP();
 }
 
@@ -3137,9 +2958,10 @@ Project::getOriginOffscreenRenderPassColorImageDescription(
                 id.pixel_format = format.colorPixelFormat(0);
                 id.sample_count = format.numSamples();
                 pd.color_attachments[0].image = colorImage;
+                const sg_image_desc actual = sg::query_image_desc ? sg::query_image_desc(colorImage) : sg_image_desc();
                 const Vector2UI16 imageSize(deviceScaleViewportPrimaryImageSize());
-                id.width = imageSize.x;
-                id.height = imageSize.y;
+                id.width = actual.width > 0 ? actual.width : imageSize.x;
+                id.height = actual.height > 0 ? actual.height : imageSize.y;
             }
         }
     }
@@ -3205,7 +3027,6 @@ bool
 Project::getOriginOffscreenRenderPassDepthImageDescription(
     sg_pass_desc &pd, sg_image_desc &id) const NANOEM_DECL_NOEXCEPT
 {
-    BX_UNUSED_1(id);
     bool found = false;
     if (sg::is_valid(m_originOffscreenRenderPass)) {
         RenderPassBundleMap::const_iterator it = m_renderPassBundleMap.find(m_originOffscreenRenderPass.id);
@@ -3215,6 +3036,9 @@ Project::getOriginOffscreenRenderPassDepthImageDescription(
             found = sg::is_valid(depthImage);
             if (found) {
                 pd.depth_stencil_attachment.image = depthImage;
+                if (sg::query_image_desc) {
+                    id = sg::query_image_desc(depthImage);
+                }
             }
         }
     }
@@ -3223,7 +3047,7 @@ Project::getOriginOffscreenRenderPassDepthImageDescription(
 
 bool
 Project::getCurrentRenderPassDepthImageDescription(
-    sg_pass_desc &pd, sg_image_desc & /* id */) const NANOEM_DECL_NOEXCEPT
+    sg_pass_desc &pd, sg_image_desc &id) const NANOEM_DECL_NOEXCEPT
 {
     bool found = false;
     if (sg::is_valid(m_currentRenderPass)) {
@@ -3231,7 +3055,11 @@ Project::getCurrentRenderPassDepthImageDescription(
         found = it != m_renderPassBundleMap.end();
         if (found) {
             const RenderPassBundle &desc = it->second;
-            pd.depth_stencil_attachment.image = desc.m_desciption.depth_stencil_attachment.image;
+            pd.depth_stencil_attachment.image = desc.m_depthImage;
+            found = sg::is_valid(desc.m_depthImage);
+            if (found && sg::query_image_desc) {
+                id = sg::query_image_desc(desc.m_depthImage);
+            }
         }
     }
     return found;
@@ -3241,7 +3069,11 @@ void
 Project::getViewportRenderPassDepthImageDescription(sg_pass_desc &pd, sg_image_desc &id) const NANOEM_DECL_NOEXCEPT
 {
     pd.depth_stencil_attachment.image = m_viewportPrimaryPass.m_depthImage;
-    BX_UNUSED_1(id);
+    id.pixel_format = SG_PIXELFORMAT_DEPTH_STENCIL;
+    id.sample_count = sampleCount();
+    const Vector2UI16 imageSize(deviceScaleViewportPrimaryImageSize());
+    id.width = imageSize.x;
+    id.height = imageSize.y;
 }
 
 void
@@ -5177,8 +5009,26 @@ Project::setDrawType(IDrawable::DrawType value)
 sg_pass
 Project::registerRenderPass(const sg_pass_desc &desc, const PixelFormat &format)
 {
-    RenderPassBundle *descPtrRef = nullptr;
-    return registerRenderPass(desc, format, descPtrRef);
+    return registerRenderPass(desc, format, true);
+}
+
+sg_pass
+Project::registerEffectRenderPass(const sg_pass_desc &desc, const PixelFormat &format)
+{
+    /* A new combination of existing attachments is not a request to clear
+     * them or to redirect subsequent draws in the enclosing offscreen pass. */
+    return registerRenderPass(desc, format, false);
+}
+
+bool
+Project::getRenderPassDescription(sg_pass pass, sg_pass_desc &desc) const NANOEM_DECL_NOEXCEPT
+{
+    RenderPassBundleMap::const_iterator it = m_renderPassBundleMap.find(pass.id);
+    if (it == m_renderPassBundleMap.end()) {
+        return false;
+    }
+    desc = it->second.m_desciption;
+    return true;
 }
 
 sg_pass
@@ -5186,7 +5036,6 @@ Project::registerOffscreenRenderPass(const Effect *ownerEffect, const effect::Of
 {
     sg_pass_desc pd;
     char label[Inline::kMarkerStringLength];
-    RenderPassBundle *descPtrRef = nullptr;
     option.getPassDescription(pd);
     if (Inline::isDebugLabelEnabled()) {
         StringUtils::format(label, sizeof(label), "Effects/%s/OffscreenRenderTarget/%s/Pass",
@@ -5198,10 +5047,7 @@ Project::registerOffscreenRenderPass(const Effect *ownerEffect, const effect::Of
     format.setDepthPixelFormat(option.m_depthStencilImageDescription.pixel_format);
     format.setNumColorAttachemnts(countColorAttachments(pd));
     format.setNumSamples(option.m_colorImageDescription.sample_count);
-    const sg_pass pass = registerRenderPass(pd, format, descPtrRef);
-    descPtrRef->m_colorImage = option.m_colorImage;
-    descPtrRef->m_depthImage = option.m_depthStencilImage;
-    return pass;
+    return registerRenderPass(pd, format);
 }
 
 void
@@ -5516,12 +5362,6 @@ Project::findSharedRenderTargetImageContainer(sg_image handle, const IEffect *ef
         }
     }
     return containerPtr;
-}
-
-effect::RenderPassScope *
-Project::offscreenRenderPassScope() NANOEM_DECL_NOEXCEPT
-{
-    return m_offscreenRenderPassScope;
 }
 
 int
@@ -6795,17 +6635,17 @@ Project::cancelRenderOffscreenRenderTarget(Effect *ownerEffect)
          ++it) {
         sg_pass_desc pd;
         it->getPassDescription(pd);
-        const nanoem_u32_t key = bx::hash<bx::HashMurmur2A>(pd);
+        const nanoem_u32_t key = resolveRenderPassKey(pd);
         HashedRenderPassBundleMap::const_iterator it2 = m_hashedRenderPassBundleMap.find(key);
         if (it2 != m_hashedRenderPassBundleMap.end()) {
-            const sg_pass pass = it2->second->m_handle;
+            const sg_pass pass = it2->second;
             DrawQueue::PassCommandBufferList &buffers = m_drawQueue->m_commandBuffers;
             /* Why: erase invalidates end iterators; always re-evaluate buffers.end() and only advance on keep. */
             for (DrawQueue::PassCommandBufferList::iterator it3 = buffers.begin(); it3 != buffers.end();) {
                 if (it3->m_handle.id == pass.id) {
                     DrawQueue::CommandBuffer *items = it3->m_items;
                     it3 = buffers.erase(it3);
-                    nanoem_delete(items);
+                    DrawQueue::release(items);
                     forceResetAllPasses();
                 }
                 else {
@@ -6970,7 +6810,65 @@ Project::destroyDetachedEffect(Effect *effect)
 {
     if (effect) {
         effect->destroy();
+        releaseInvalidRenderPasses();
         nanoem_delete(effect);
+    }
+}
+
+void
+Project::releaseInvalidRenderPasses()
+{
+    // Effects may share targets. Inspect the actual images after the owner has
+    // released them, so a still-live shared target keeps its original pass.
+    typedef tinystl::vector<sg_pass, TinySTLAllocator> StalePassList;
+    StalePassList stale;
+    for (RenderPassBundleMap::const_iterator it = m_renderPassBundleMap.begin(),
+                                             end = m_renderPassBundleMap.end(); it != end; ++it) {
+        const RenderPassBundle &bundle = it->second;
+        if (!sg::is_valid(bundle.m_handle)) {
+            continue; // externally owned pass
+        }
+        const sg_pass_desc &desc = bundle.m_desciption;
+        const sg_image depth = desc.depth_stencil_attachment.image;
+        bool invalid = sg::is_valid(depth) && sg::query_image_state(depth) != SG_RESOURCESTATE_VALID;
+        for (int i = 0; i < SG_MAX_COLOR_ATTACHMENTS && !invalid; ++i) {
+            const sg_image color = desc.color_attachments[i].image;
+            invalid = sg::is_valid(color) && sg::query_image_state(color) != SG_RESOURCESTATE_VALID;
+        }
+        if (invalid) {
+            stale.push_back(bundle.m_handle);
+        }
+    }
+    if (stale.empty()) {
+        return;
+    }
+    for (StalePassList::const_iterator it = stale.begin(), end = stale.end(); it != end; ++it) {
+        const sg_pass pass = *it;
+        sg_pass *references[] = { &m_currentRenderPass, &m_lastDrawnRenderPass, &m_currentOffscreenRenderPass,
+            &m_originOffscreenRenderPass, &m_scriptExternalRenderPass };
+        for (size_t i = 0; i < BX_COUNTOF(references); ++i) {
+            if (references[i]->id == pass.id) {
+                references[i]->id = SG_INVALID_ID;
+            }
+        }
+        SGHandleStringMap::iterator label = m_renderPassStringMap.find(pass.id);
+        if (label != m_renderPassStringMap.end()) {
+            m_renderPassStringMap.erase(label);
+        }
+        m_renderPassBundleMap.erase(m_renderPassBundleMap.find(pass.id));
+        sg::destroy_pass(pass);
+    }
+    // Removing a hash key can leave a gap in a collision chain. Re-index the
+    // surviving attachments before the next lookup. Recorded stale handles
+    // will be skipped and their uniform snapshots released by DrawQueue::flush.
+    m_hashedRenderPassBundleMap.clear();
+    for (RenderPassBundleMap::const_iterator it = m_renderPassBundleMap.begin(),
+                                             end = m_renderPassBundleMap.end(); it != end; ++it) {
+        const RenderPassBundle &bundle = it->second;
+        if (sg::is_valid(bundle.m_handle) && sg::is_valid(bundle.m_desciption.color_attachments[0].image)) {
+            const nanoem_u32_t key = resolveRenderPassKey(bundle.m_desciption);
+            m_hashedRenderPassBundleMap.insert(tinystl::make_pair(key, bundle.m_handle));
+        }
     }
 }
 
@@ -7136,44 +7034,91 @@ Project::resetViewportPassFormatAndDescription()
     PixelFormat format;
     format.setColorPixelFormat(viewportPixelFormat(), 0);
     format.setNumSamples(sampleCount());
+    format.setDepthPixelFormat(SG_PIXELFORMAT_DEPTH_STENCIL);
     RenderPassBundle &descRef = m_renderPassBundleMap[viewportPass.id];
     descRef.m_format = format;
     m_viewportPrimaryPass.getDescription(descRef.m_desciption);
 }
 
-sg_pass
-Project::registerRenderPass(const sg_pass_desc &desc, const PixelFormat &format, RenderPassBundle *&descPtrRef)
+nanoem_u32_t
+Project::resolveRenderPassKey(const sg_pass_desc &desc) const
 {
-    sg_pass_desc pd(desc);
-    pd.label = nullptr;
-    const nanoem_u32_t key = bx::hash<bx::HashMurmur2A>(pd);
+    // Only the attachments define identity. Debug labels and descriptor padding
+    // vary between callers, and the hash alone is insufficient on a collision.
+    bx::HashMurmur2A hash;
+    hash.begin();
+    hash.add(desc.color_attachments, sizeof(desc.color_attachments));
+    hash.add(desc.depth_stencil_attachment);
+    nanoem_u32_t key = hash.end();
+    for (;;) {
+        HashedRenderPassBundleMap::const_iterator it = m_hashedRenderPassBundleMap.find(key);
+        if (it == m_hashedRenderPassBundleMap.end()) {
+            return key;
+        }
+        RenderPassBundleMap::const_iterator bundle = m_renderPassBundleMap.find(it->second.id);
+        if (bundle != m_renderPassBundleMap.end()) {
+            const sg_pass_desc &other = bundle->second.m_desciption;
+            if (memcmp(desc.color_attachments, other.color_attachments, sizeof(desc.color_attachments)) == 0 &&
+                memcmp(&desc.depth_stencil_attachment, &other.depth_stencil_attachment,
+                    sizeof(desc.depth_stencil_attachment)) == 0) {
+                return key;
+            }
+        }
+        ++key;
+    }
+}
+
+sg_pass
+Project::registerRenderPass(const sg_pass_desc &desc, const PixelFormat &format, bool initialize)
+{
+    const nanoem_u32_t key = resolveRenderPassKey(desc);
     HashedRenderPassBundleMap::const_iterator it = m_hashedRenderPassBundleMap.find(key);
     sg_pass pass = { SG_INVALID_ID };
     if (it != m_hashedRenderPassBundleMap.end()) {
-        descPtrRef = it->second;
-        pass = descPtrRef->m_handle;
+        pass = it->second;
     }
     else if (sg::is_valid(desc.color_attachments[0].image) && sg::is_valid(desc.depth_stencil_attachment.image)) {
         pass = sg::make_pass(&desc);
-        nanoem_assert(sg::query_pass_state(pass) == SG_RESOURCESTATE_VALID, "pass must be valid");
-        descPtrRef = &m_renderPassBundleMap[pass.id];
-        descPtrRef->m_desciption = desc;
-        descPtrRef->m_format = format;
-        descPtrRef->m_handle = pass;
-        m_hashedRenderPassBundleMap.insert(tinystl::make_pair(key, descPtrRef));
-        sg_pass_action pa;
-        Inline::clearZeroMemory(pa);
-        for (int i = 0; i < SG_MAX_COLOR_ATTACHMENTS; i++) {
-            pa.colors[i].action = SG_ACTION_CLEAR;
+        if (!sg::is_valid(pass) || sg::query_pass_state(pass) != SG_RESOURCESTATE_VALID) {
+            if (sg::is_valid(pass)) {
+                sg::destroy_pass(pass);
+            }
+            return sg_pass { SG_INVALID_ID };
         }
-        pa.depth.value = 1;
-        pa.depth.action = SG_ACTION_CLEAR;
-        pa.stencil.action = SG_ACTION_CLEAR;
-        clearRenderPass(m_serialDrawQueue, pass, pa, format);
+        // A newly allocated depth image must start at 1. Never reset an existing
+        // depth buffer just because a script changed one of its color outputs.
+        bool newDepth = true;
+        if (!initialize) {
+            for (RenderPassBundleMap::const_iterator i = m_renderPassBundleMap.begin(),
+                                                     end = m_renderPassBundleMap.end(); i != end; ++i) {
+                if (i->second.m_depthImage.id == desc.depth_stencil_attachment.image.id) {
+                    newDepth = false;
+                    break;
+                }
+            }
+        }
+        RenderPassBundle &bundle = m_renderPassBundleMap[pass.id];
+        bundle.m_desciption = desc;
+        bundle.m_desciption.label = nullptr;
+        bundle.m_colorImage = desc.color_attachments[0].image;
+        bundle.m_depthImage = desc.depth_stencil_attachment.image;
+        bundle.m_format = format;
+        bundle.m_handle = pass;
+        m_hashedRenderPassBundleMap.insert(tinystl::make_pair(key, pass));
+        if (initialize || newDepth) {
+            sg_pass_action pa = {};
+            for (int i = 0; i < format.numColorAttachments(); ++i) {
+                pa.colors[i].action = initialize ? SG_ACTION_CLEAR : SG_ACTION_LOAD;
+            }
+            pa.depth.value = 1;
+            pa.depth.action = SG_ACTION_CLEAR;
+            pa.stencil.action = format.depthPixelFormat() == SG_PIXELFORMAT_DEPTH_STENCIL
+                ? SG_ACTION_CLEAR : SG_ACTION_LOAD;
+            clearRenderPass(m_serialDrawQueue, pass, pa, format);
+        }
         SG_INSERT_MARKERF("Project::registerRenderPass(handle=%d)", pass.id);
     }
-    nanoem_assert(sg::is_valid(pass), "must be valid");
-    if (sg::is_valid(pass) && sg::is_valid(m_currentOffscreenRenderPass)) {
+    if (initialize && sg::is_valid(pass) && sg::is_valid(m_currentOffscreenRenderPass)) {
         m_currentOffscreenRenderPass = pass;
     }
     return pass;
@@ -7203,13 +7148,14 @@ Project::drawOffscreenRenderTarget(Effect *ownerEffect)
         const effect::OffscreenRenderTargetOption *option = *it;
         const String &name = option->m_name;
         const sg_pass pass = registerOffscreenRenderPass(ownerEffect, *option);
-        effect::RenderPassScope renderPassScope;
+        if (!sg::is_valid(pass)) {
+            continue;
+        }
         PassScope scope(m_currentOffscreenRenderPass, pass), scope2(m_originOffscreenRenderPass, pass);
         BX_UNUSED_2(scope, scope2);
         SG_PUSH_GROUPF("Project::drawOffscreenRenderTarget(name=%s, pass=%s, owner=%s)", name.c_str(),
             findRenderPassName(pass), ownerEffect->nameConstString());
         option->getPassAction(pa);
-        setOffscreenRenderPassScope(&renderPassScope);
         const int numSamples = option->m_colorImageDescription.sample_count;
         const PixelFormat format(findRenderPassPixelFormat(pass, numSamples));
         clearRenderPass(sharedBatchDrawQueue(), pass, pa, format);
@@ -7218,8 +7164,6 @@ Project::drawOffscreenRenderTarget(Effect *ownerEffect)
             drawObjectToOffscreenRenderTarget(*it2, ownerEffect, name);
         }
         ownerEffect->generateOffscreenMipmapImagesChain(*option);
-        setOffscreenRenderPassScope(nullptr);
-        renderPassScope.reset(nullptr);
         SG_POP_GROUP();
     }
 }
@@ -7367,10 +7311,16 @@ void
 Project::blitRenderPass(
     sg::PassBlock::IDrawQueue *drawQueue, sg_pass destRenderPass, sg_pass sourceRenderPass, internal::BlitPass *blitter)
 {
-    if (sourceRenderPass.id != destRenderPass.id) {
+    if (sg::is_valid(destRenderPass) && sourceRenderPass.id != destRenderPass.id) {
         RenderPassBundleMap::const_iterator source = m_renderPassBundleMap.find(sourceRenderPass.id);
         if (source != m_renderPassBundleMap.end()) {
-            sg_image sourceColorImage = source->second.m_desciption.color_attachments[0].image;
+            sg_image sourceColorImage = source->second.m_colorImage;
+            RenderPassBundleMap::const_iterator dest = m_renderPassBundleMap.find(destRenderPass.id);
+            if (!sg::is_valid(sourceColorImage) ||
+                (dest != m_renderPassBundleMap.end() && dest->second.m_colorImage.id == sourceColorImage.id)) {
+                // Different pass handles may still share RT0.
+                return;
+            }
             /* prevent blitting dest(viewportPrimaryPass) == source(viewportPrimaryPass) */
             if (sourceColorImage.id == m_viewportPrimaryPass.m_colorImage.id &&
                 destRenderPass.id != m_viewportSecondaryPass.m_handle.id) {
@@ -7541,10 +7491,17 @@ URI
 Project::resolveSourceEffectCachePath(const URI &fileURI)
 {
     nanoem_u8_t digest[SHA256_BLOCK_SIZE];
-    char buffer[40];
+    char buffer[sizeof(digest) * 2 + 1];
     const String &filePath = fileURI.absolutePath();
     SHA256_CTX ctx;
     sha256_init(&ctx);
+    // A translated program is only valid for the compiler and binding layout that produced it.
+#if defined(NANOEM_EFFECT_COMPILER_ID)
+    static const char kEffectCacheVersion[] = "mme-2/" NANOEM_EFFECT_COMPILER_ID;
+#else
+    static const char kEffectCacheVersion[] = "mme-2/unknown";
+#endif
+    sha256_update(&ctx, reinterpret_cast<const nanoem_u8_t *>(kEffectCacheVersion), sizeof(kEffectCacheVersion));
     nanoem_u32_t renderer = static_cast<nanoem_u32_t>(sg::query_backend());
     sha256_update(&ctx, reinterpret_cast<const nanoem_u8_t *>(&renderer), sizeof(renderer));
     sha256_update(
@@ -7654,12 +7611,6 @@ Project::addLoadedEffectSet(Effect *value)
         m_effectReferences.insert(tinystl::make_pair(path, tinystl::make_pair(value, 1)));
     }
     m_loadedEffectSet.insert(value);
-}
-
-void
-Project::setOffscreenRenderPassScope(effect::RenderPassScope *value)
-{
-    m_offscreenRenderPassScope = value;
 }
 
 bool

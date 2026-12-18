@@ -1,0 +1,112 @@
+/*
+   This file is part of emapp component and it's licensed under Mozilla Public License. see LICENSE.md for more details.
+ */
+
+#include "../common.h"
+
+#include "emapp/Effect.h"
+#include "emapp/effect/RenderTargetNormalizer.h"
+#include "emapp/internal/RenderPassOrder.h"
+
+using namespace nanoem;
+
+TEST_CASE("effect_pass_order_only_extends_a_preserving_tail", "[emapp][effect]")
+{
+    const sg_pass first = { 1 }, second = { 2 };
+    sg_pass_action action = {};
+    CHECK(internal::RenderPassOrder::canAppend(first, first, action));
+    CHECK_FALSE(internal::RenderPassOrder::canAppend(first, second, action));
+    CHECK_FALSE(internal::RenderPassOrder::canAppend(second, first, action));
+    action.colors[0].action = SG_ACTION_LOAD;
+    action.colors[1].action = SG_ACTION_CLEAR;
+    CHECK_FALSE(internal::RenderPassOrder::canAppend(first, first, action));
+    action.colors[1].action = SG_ACTION_LOAD;
+    action.depth.action = SG_ACTION_CLEAR;
+    CHECK_FALSE(internal::RenderPassOrder::canAppend(first, first, action));
+    action.depth.action = SG_ACTION_LOAD;
+    action.stencil.action = SG_ACTION_DONTCARE;
+    CHECK_FALSE(internal::RenderPassOrder::canAppend(first, first, action));
+    action.stencil.action = SG_ACTION_LOAD;
+    CHECK(internal::RenderPassOrder::canAppend(first, first, action));
+}
+
+TEST_CASE("effect_feedback_checks_the_final_vertex_and_pixel_bindings", "[emapp][effect]")
+{
+    const sg_image invalid = { SG_INVALID_ID }, target = { 11 }, other = { 12 };
+    sg_bindings bindings = {};
+    sg_image_desc desc = {};
+    desc.width = 640;
+    desc.height = 480;
+    desc.sample_count = 1;
+    CHECK_FALSE(effect::RenderTargetPlan::samples(bindings, invalid));
+    CHECK_FALSE(effect::RenderTargetPlan::needsIntermediate(bindings, target, desc, 640, 480, 1));
+    bindings.vs_images[SG_MAX_SHADERSTAGE_IMAGES - 1] = target;
+    CHECK(effect::RenderTargetPlan::needsIntermediate(bindings, target, desc, 640, 480, 1));
+    bindings.vs_images[SG_MAX_SHADERSTAGE_IMAGES - 1] = other;
+    CHECK_FALSE(effect::RenderTargetPlan::needsIntermediate(bindings, target, desc, 640, 480, 1));
+    bindings.fs_images[3] = target;
+    CHECK(effect::RenderTargetPlan::needsIntermediate(bindings, target, desc, 640, 480, 1));
+    bindings.fs_images[3] = invalid;
+    CHECK(effect::RenderTargetPlan::needsIntermediate(bindings, target, desc, 320, 480, 1));
+    CHECK(effect::RenderTargetPlan::needsIntermediate(bindings, target, desc, 640, 240, 1));
+    CHECK(effect::RenderTargetPlan::needsIntermediate(bindings, target, desc, 640, 480, 4));
+    desc.sample_count = 0;
+    CHECK_FALSE(effect::RenderTargetPlan::needsIntermediate(bindings, target, desc, 640, 480, 1));
+}
+
+TEST_CASE("effect_pass_preserves_per_attachment_formats_and_masks", "[emapp][effect]")
+{
+    effect::RenderTargetPlan plan;
+    plan.m_format.setNumColorAttachemnts(2);
+    plan.m_format.setColorPixelFormat(SG_PIXELFORMAT_RGBA16F, 0);
+    plan.m_format.setColorPixelFormat(SG_PIXELFORMAT_R32F, 1);
+    plan.m_format.setNumSamples(4);
+    plan.m_format.setDepthPixelFormat(SG_PIXELFORMAT_DEPTH_STENCIL);
+    sg_pipeline_desc pipeline = {};
+    pipeline.colors[0].blend.enabled = true;
+    pipeline.colors[0].blend.dst_factor_rgb = SG_BLENDFACTOR_ONE;
+    pipeline.colors[1].write_mask = SG_COLORMASK_R;
+    plan.configure(pipeline);
+    CHECK(pipeline.color_count == 2);
+    CHECK(pipeline.colors[0].pixel_format == SG_PIXELFORMAT_RGBA16F);
+    CHECK(pipeline.colors[1].pixel_format == SG_PIXELFORMAT_R32F);
+    CHECK(pipeline.colors[0].blend.enabled);
+    CHECK(pipeline.colors[1].blend.enabled);
+    CHECK(pipeline.colors[1].blend.dst_factor_rgb == SG_BLENDFACTOR_ONE);
+    CHECK(pipeline.colors[1].write_mask == SG_COLORMASK_R);
+    CHECK(pipeline.depth.pixel_format == SG_PIXELFORMAT_DEPTH_STENCIL);
+    CHECK(pipeline.sample_count == 4);
+}
+
+TEST_CASE("effect_viewport_clear_is_consumed_at_the_first_pass_after_a_target_change", "[emapp][effect]")
+{
+    effect::ScriptCommandMap commands;
+    int color = 0, depth = 0;
+    bool external = false;
+    Effect::parseScript("RenderColorTarget0=;Clear=Depth;Pass=Reuse;Pass=Reuse;", commands, color, depth, external);
+    CHECK(color == 2);
+    CHECK(depth == -1);
+    CHECK_FALSE(external);
+    commands.clear();
+    Effect::parseScript("RenderColorTarget0=;RenderColorTarget0=Work;Pass=Reuse;", commands, color, depth, external);
+    CHECK(color == -1);
+    CHECK(depth == -1);
+    commands.clear();
+    Effect::parseScript("RenderColorTarget0=;Clear=Color;Pass=Reuse;", commands, color, depth, external);
+    CHECK(color == -1);
+    CHECK(depth == 2);
+}
+
+TEST_CASE("effect_script_keeps_the_final_draw_and_nested_loop_boundaries", "[emapp][effect]")
+{
+    effect::ScriptCommandMap commands;
+    Effect::parseScript("LoopByCount=N;LoopByCount=M;Draw=Geometry;LoopEnd=;LoopEnd=;Draw=Buffer", commands);
+    REQUIRE(commands.size() == 6);
+    CHECK(commands.back().first == effect::kScriptCommandTypeDraw);
+    CHECK(commands.back().second == String("Buffer"));
+    effect::LoopCounter::Stack stack;
+    stack.push_back(effect::LoopCounter("N", 0, 0));
+    CHECK_FALSE(effect::LoopCounter::isScriptCommandIgnorable(commands[1].first, stack));
+    CHECK(effect::LoopCounter::isScriptCommandIgnorable(commands[2].first, stack));
+    CHECK_FALSE(effect::LoopCounter::isScriptCommandIgnorable(commands[3].first, stack));
+}

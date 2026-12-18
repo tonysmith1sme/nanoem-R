@@ -76,7 +76,12 @@ RenderTargetDepthStencilImageContainer::findImage(const Effect *effect, const sg
             *label = 0;
         }
         image = sg::make_image(&depthStencilImageDescription);
-        nanoem_assert(sg::query_image_state(image) == SG_RESOURCESTATE_VALID, "image must be valid");
+        if (!sg::is_valid(image) || sg::query_image_state(image) != SG_RESOURCESTATE_VALID) {
+            if (sg::is_valid(image)) {
+                sg::destroy_image(image);
+            }
+            return sg_image { SG_INVALID_ID };
+        }
         /* Track via Effect label map so residual handles are freed on Effect::destroy. */
         const_cast<Effect *>(effect)->setImageLabel(image, label[0] ? label : m_name.c_str());
         m_allDepthStencilImages.insert(tinystl::make_pair(key, image));

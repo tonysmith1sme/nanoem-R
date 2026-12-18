@@ -22,9 +22,14 @@ GlobalUniform::Buffer::~Buffer() NANOEM_DECL_NOEXCEPT
 }
 
 void
-GlobalUniform::Buffer::apply(sg::PassBlock &pb) const
+GlobalUniform::Buffer::apply(sg::PassBlock &pb, size_t declaredSize) const
 {
-    pb.applyUniformBlock(m_stage, data(), size());
+    // The shared register array can grow when another effect is loaded.
+    // Sokol requires the exact block size declared when the shader was made.
+    nanoem_assert(declaredSize <= size(), "uniform block exceeds the register array");
+    if (declaredSize > 0 && declaredSize <= size()) {
+        pb.applyUniformBlock(m_stage, data(), declaredSize);
+    }
 }
 
 void

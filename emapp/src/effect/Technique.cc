@@ -254,6 +254,12 @@ Technique::ScriptExternal::save(const IDrawable *drawable, const char *name)
     Project *project = effect->project();
     sg_pass pass = effect->resetRenderPass(drawable);
     m_destinationPass = pass;
+    m_blitted = false;
+    if (!sg::is_valid(pass)) {
+        m_blitted = true;
+        effect->logger()->log("Cannot prepare ScriptExternal target for %s", name);
+        return;
+    }
     SG_PUSH_GROUPF("Technique::ScriptExternal::save(pass=%s)", project->findRenderPassName(pass));
     project->setRenderPassName(pass, name);
     project->setScriptExternalRenderPass(pass, effect->clearColor(), effect->clearDepth());
@@ -263,7 +269,7 @@ Technique::ScriptExternal::save(const IDrawable *drawable, const char *name)
 void
 Technique::ScriptExternal::blit()
 {
-    if (m_exists && !m_blitted) {
+    if (m_exists && !m_blitted && sg::is_valid(m_destinationPass)) {
         Effect *effect = m_techniquePtr->effect();
         Project *project = effect->project();
         const sg_pass lastDrawnRenderPass = project->lastDrawnRenderPass();
@@ -282,6 +288,7 @@ Technique::ScriptExternal::reset()
 {
     if (m_exists) {
         m_techniquePtr->effect()->project()->resetScriptExternalRenderPass();
+        m_destinationPass.id = SG_INVALID_ID;
         m_blitted = false;
     }
 }
@@ -296,15 +303,13 @@ Technique::Technique(Effect *effect, const String &name, const AnnotationMap &an
     , m_effect(effect)
     , m_passes(passes)
     , m_scriptExternalColor(this)
-    , m_renderTargetIndexOffset(SIZE_MAX)
     , m_offsets(0, 0)
-    , m_clearColorScriptIndex(-1)
-    , m_clearDepthScriptIndex(-1)
+    , m_enableImplicitViewportClear(false)
 {
     const String &v = annotations.stringAnnotation(kScriptKeyLiteral, String());
     if (!v.empty()) {
-        Effect::parseScript(
-            v, m_scriptCommands, m_clearColorScriptIndex, m_clearDepthScriptIndex, m_scriptExternalColor.m_exists);
+        int colorIndex, depthIndex;
+        Effect::parseScript(v, m_scriptCommands, colorIndex, depthIndex, m_scriptExternalColor.m_exists);
     }
     else {
         String s;
@@ -345,34 +350,9 @@ Technique::destroy()
 }
 
 void
-Technique::ensureScriptCommandClear()
+Technique::enableImplicitViewportClear()
 {
-    if (m_clearColorScriptIndex > -1 && m_clearDepthScriptIndex > -1) {
-        PassMap::const_iterator it = m_passRefs.find(m_scriptCommands[m_clearColorScriptIndex].second);
-        if (it != m_passRefs.end()) {
-            Pass *pass = it->second;
-            pass->ensureScriptCommandClearDepth();
-            pass->ensureScriptCommandClearColor();
-        }
-        // output.push_back(tinystl::make_pair(kScriptCommandTypeClear, kScriptClearColorValue));
-        // output.push_back(tinystl::make_pair(kScriptCommandTypeClear, kScriptClearDepthValue));
-    }
-    else if (m_clearColorScriptIndex > -1) {
-        PassMap::const_iterator it = m_passRefs.find(m_scriptCommands[m_clearColorScriptIndex].second);
-        if (it != m_passRefs.end()) {
-            Pass *pass = it->second;
-            pass->ensureScriptCommandClearColor();
-        }
-        // output.push_back(tinystl::make_pair(kScriptCommandTypeClear, kScriptClearColorValue));
-    }
-    else if (m_clearDepthScriptIndex > -1) {
-        PassMap::const_iterator it = m_passRefs.find(m_scriptCommands[m_clearDepthScriptIndex].second);
-        if (it != m_passRefs.end()) {
-            Pass *pass = it->second;
-            pass->ensureScriptCommandClearDepth();
-        }
-        // output.push_back(tinystl::make_pair(kScriptCommandTypeClear, kScriptClearDepthValue));
-    }
+    m_enableImplicitViewportClear = true;
 }
 
 IPass *
@@ -389,7 +369,6 @@ Technique::execute(const IDrawable *drawable, bool scriptExternalColor)
                     char nameBuffer[Inline::kMarkerStringLength];
                     StringUtils::format(nameBuffer, sizeof(nameBuffer), "%s/%s/ScriptExternalColor",
                         m_effect->nameConstString(), nameConstString());
-                    m_effect->updateCurrentRenderTargetPixelFormatSampleCount();
                     m_scriptExternalColor.save(drawable, nameBuffer);
                     m_offsets.second = scriptIndex + 1;
                     break;
@@ -423,8 +402,8 @@ void
 Technique::resetScriptCommandState()
 {
     m_counterStack.clear();
+    m_pendingClear = ViewportClearState();
     m_offsets.first = m_offsets.second = 0;
-    m_renderPassScope.reset(nullptr);
 }
 
 void
@@ -528,7 +507,6 @@ Technique::overrideObjectPipelineDescription(
     if (isDX9RuntimeEffectEnabled()) {
         applyDX9StateVector(pd);
     }
-    m_effect->overridePipelineDescription(body, Effect::kScriptClassTypeObject);
     SG_POP_GROUP();
 }
 
@@ -563,7 +541,6 @@ Technique::overrideScenePipelineDescription(
     if (isDX9RuntimeEffectEnabled()) {
         applyDX9StateVector(pd);
     }
-    m_effect->overridePipelineDescription(body, Effect::kScriptClassTypeScene);
 }
 
 const Effect *
@@ -576,19 +553,6 @@ Effect *
 Technique::effect() NANOEM_DECL_NOEXCEPT
 {
     return m_effect;
-}
-
-RenderPassScope *
-Technique::currentRenderPassScope() NANOEM_DECL_NOEXCEPT
-{
-    RenderPassScope *offscreenRenderPassScope = m_effect->project()->offscreenRenderPassScope();
-    return offscreenRenderPassScope ? offscreenRenderPassScope : renderPassScope();
-}
-
-RenderPassScope *
-Technique::renderPassScope() NANOEM_DECL_NOEXCEPT
-{
-    return &m_renderPassScope;
 }
 
 void
@@ -863,7 +827,8 @@ Technique::interpretScriptCommand(ScriptCommandType type, const String &value, c
         char nameBuffer[Inline::kMarkerStringLength];
         StringUtils::format(
             nameBuffer, sizeof(nameBuffer), "Effects/%s/Techniques/%s", m_effect->nameConstString(), nameConstString());
-        m_effect->clearRenderPass(drawable, nameBuffer, value, currentRenderPassScope());
+        m_effect->clearRenderPass(drawable, nameBuffer, value);
+        m_pendingClear.recordClear(value);
         break;
     }
     case kScriptCommandTypeSetRenderDepthStencilTarget: {
@@ -904,7 +869,9 @@ Technique::interpretScriptCommand(ScriptCommandType type, const String &value, c
         SG_INSERT_MARKERF("%d: %s/%s/RenderColorTarget%d=%s", scriptIndex, m_effect->nameConstString(),
             nameConstString(), renderTargetIndexOffset, value.empty() ? "(null)" : value.c_str());
         m_effect->setRenderTargetColorImageDescription(drawable, renderTargetIndexOffset, value);
-        m_renderTargetIndexOffset = renderTargetIndexOffset;
+        if (m_enableImplicitViewportClear && renderTargetIndexOffset == 0) {
+            m_pendingClear.selectPrimary(value);
+        }
         break;
     }
     case kScriptCommandTypeExecutePass: {
@@ -913,8 +880,15 @@ Technique::interpretScriptCommand(ScriptCommandType type, const String &value, c
         PassMap::iterator it = m_passRefs.find(value);
         if (it != m_passRefs.end()) {
             pass = it->second;
-            pass->setRenderTargetIndexOffset(m_renderTargetIndexOffset);
-            pass->setTechniqueScriptIndex(scriptIndex);
+            // The compatibility clear belongs to this transition, never to
+            // every invocation of a reusable pass (including inside a loop).
+            if (m_pendingClear.m_color) {
+                m_effect->clearRenderPass(drawable, nameConstString(), String("Color"));
+            }
+            if (m_pendingClear.m_depth) {
+                m_effect->clearRenderPass(drawable, nameConstString(), String("Depth"));
+            }
+            m_pendingClear = ViewportClearState();
             savedOffset = scriptIndex + 1;
             continuable = false;
         }

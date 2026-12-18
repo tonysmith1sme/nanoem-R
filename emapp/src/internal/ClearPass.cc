@@ -113,7 +113,11 @@ ClearPass::setupPipelineDescription(sg_pipeline_desc &desc)
 {
     desc.primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP;
     desc.cull_mode = SG_CULLMODE_BACK;
-    desc.colors[0].write_mask = SG_COLORMASK_NONE;
+    // Only the attachment actions perform the clear. The helper draw must
+    // leave every color attachment untouched, including MRT slots 1..3.
+    for (int i = 0; i < SG_MAX_COLOR_ATTACHMENTS; ++i) {
+        desc.colors[i].write_mask = SG_COLORMASK_NONE;
+    }
     sg_layout_desc &ld = desc.layout;
     ld.buffers[0].stride = sizeof(sg::QuadVertexUnit);
     ld.attrs[0] = sg_vertex_attr_desc { 0, offsetof(sg::QuadVertexUnit, m_position), SG_VERTEXFORMAT_FLOAT2 };

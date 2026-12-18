@@ -60,7 +60,6 @@ class UUID;
 
 namespace effect {
 struct GlobalUniform;
-class RenderPassScope;
 class RenderTargetColorImageContainer;
 } /* namespace effect */
 
@@ -607,6 +606,8 @@ public:
     IDrawable::DrawType drawType() const NANOEM_DECL_NOEXCEPT;
     void setDrawType(IDrawable::DrawType value);
     sg_pass registerRenderPass(const sg_pass_desc &desc, const PixelFormat &format);
+    sg_pass registerEffectRenderPass(const sg_pass_desc &desc, const PixelFormat &format);
+    bool getRenderPassDescription(sg_pass pass, sg_pass_desc &desc) const NANOEM_DECL_NOEXCEPT;
     sg_pass registerOffscreenRenderPass(const Effect *ownerEffect, const effect::OffscreenRenderTargetOption &option);
     void overrideOffscreenRenderPass(const sg_pass_desc &desc, const PixelFormat &format);
     sg_pass currentRenderPass() const NANOEM_DECL_NOEXCEPT;
@@ -642,7 +643,6 @@ public:
         const String &name, const IEffect *parent) const;
     effect::RenderTargetColorImageContainer *findSharedRenderTargetImageContainer(
         sg_image handle, const IEffect *parent) const NANOEM_DECL_NOEXCEPT;
-    effect::RenderPassScope *offscreenRenderPassScope() NANOEM_DECL_NOEXCEPT;
     int countSharedRenderTargetImageContainer(const String &name, const IEffect *parent) const;
     void setSharedRenderTargetImageContainer(
         const String &name, const IEffect *parent, effect::RenderTargetColorImageContainer *container);
@@ -757,8 +757,7 @@ public:
 
 private:
     struct DrawQueue;
-    struct BatchDrawQueue;
-    struct SerialDrawQueue;
+    struct OrderedDrawQueue;
     struct Pass {
         Pass(Project *project, const char *name);
         void update(const Vector2UI16 &size, int sampleCountOverride = 0);
@@ -814,7 +813,7 @@ private:
     typedef tinystl::unordered_map<IEffect::ScriptOrderType, DrawableSet, TinySTLAllocator> EffectOrderSet;
     typedef tinystl::unordered_map<const IDrawable *, int, TinySTLAllocator> TechniqueOffsetMap;
     typedef tinystl::unordered_map<nanoem_u32_t, RenderPassBundle, TinySTLAllocator> RenderPassBundleMap;
-    typedef tinystl::unordered_map<nanoem_u32_t, RenderPassBundle *, TinySTLAllocator> HashedRenderPassBundleMap;
+    typedef tinystl::unordered_map<nanoem_u32_t, sg_pass, TinySTLAllocator> HashedRenderPassBundleMap;
     typedef tinystl::vector<OffscreenRenderTargetCondition, TinySTLAllocator> OffscreenRenderTargetConditionList;
     typedef tinystl::unordered_map<String, OffscreenRenderTargetConditionList, TinySTLAllocator>
         NamedOffscreenRenderTargetConditionListMap;
@@ -868,6 +867,7 @@ private:
     void internalSeek(nanoem_frame_index_t frameIndex);
     void internalSeek(nanoem_frame_index_t frameIndex, nanoem_f32_t amount, nanoem_f32_t delta);
     void destroyDetachedEffect(Effect *effect);
+    void releaseInvalidRenderPasses();
     void synchronizeCamera(nanoem_frame_index_t frameIndex, nanoem_f32_t amount);
     void synchronizeLight(nanoem_frame_index_t frameIndex, nanoem_f32_t amount);
     void synchronizeSelfShadow(nanoem_frame_index_t frameIndex);
@@ -877,7 +877,8 @@ private:
     void internalResizeUniformedViewportImage(const Vector2UI16 &value);
     void internalResetAllRenderTargets(const Vector2UI16 &size);
     void resetViewportPassFormatAndDescription();
-    sg_pass registerRenderPass(const sg_pass_desc &desc, const PixelFormat &format, RenderPassBundle *&descPtrRef);
+    nanoem_u32_t resolveRenderPassKey(const sg_pass_desc &desc) const;
+    sg_pass registerRenderPass(const sg_pass_desc &desc, const PixelFormat &format, bool initialize);
     void resetOffscreenRenderTarget(const Effect *ownerEffect, const effect::OffscreenRenderTargetOption &option);
     void drawOffscreenRenderTarget(Effect *ownerEffect);
     void drawObjectToOffscreenRenderTarget(IDrawable *drawable, Effect *ownerEffect, const String &name);
@@ -899,7 +900,6 @@ private:
     bool findSourceEffectCache(const URI &fileURI, ByteArray &cache, Error &error);
     void setSourceEffectCache(const URI &fileURI, const ByteArray &cache, Error &error);
     void addLoadedEffectSet(Effect *value);
-    void setOffscreenRenderPassScope(effect::RenderPassScope *value);
     bool continuesPlaying();
 
     const IUnicodeStringFactoryRepository *m_unicodeStringFactoryRepository;
@@ -938,9 +938,8 @@ private:
     ITrack *m_selectedTrack;
     SaveState *m_lastSaveState;
     DrawQueue *m_drawQueue;
-    BatchDrawQueue *m_batchDrawQueue;
-    SerialDrawQueue *m_serialDrawQueue;
-    effect::RenderPassScope *m_offscreenRenderPassScope;
+    OrderedDrawQueue *m_batchDrawQueue;
+    OrderedDrawQueue *m_serialDrawQueue;
     internal::BlitPass *m_viewportPassBlitter;
     internal::AAPass *m_viewportPassAAPass;
     internal::BlitPass *m_renderPassBlitter;

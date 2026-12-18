@@ -13,53 +13,51 @@
 namespace nanoem {
 
 class Effect;
-class IDrawable;
 
 namespace effect {
 
-class RenderTargetColorImageContainer;
-class Pass;
-
+/* A reusable, single-color intermediate. The source is owned by the effect
+ * or project. Neither copy pass attaches the original depth/stencil image. */
 class RenderTargetNormalizer NANOEM_DECL_SEALED : private NonCopyable {
 public:
-    RenderTargetNormalizer(Effect *effect);
-    ~RenderTargetNormalizer() NANOEM_DECL_NOEXCEPT;
-
+    explicit RenderTargetNormalizer(Effect *effect);
+    bool create(sg_image origin, const sg_image_desc &desc, int width, int height, int samples);
     void destroy();
-    void normalize(const IDrawable *drawable, const effect::Pass *passPtr, const PixelFormat &originFormat,
-        sg_pixel_format normalizedColorFormat, sg_pass_desc &currentPassDescriptionRef);
+    bool matches(sg_image origin, int width, int height, int samples) const;
+    sg_image image() const;
     void read();
-    void apply(const sg_bindings &bindings, const IDrawable *drawable, effect::Pass *pass, sg::PassBlock &pb);
     void write();
-    void normalizePrimaryViewportImage(const PixelFormat &originFormat, const sg_pass_desc &pd, nanoem_rsize_t index,
-        sg_pixel_format normalizedColorFormat, sg_pass_desc &currentPassDescriptionRef);
-    void normalizeOffscreenRenderTargetColorImage(const sg_image_desc &originImageDescription,
-        const PixelFormat &originFormat, const sg_pass_desc &originPassDescription, nanoem_rsize_t index,
-        sg_pixel_format normalizedColorFormat, sg_pass_desc &currentPassDescriptionRef);
-    void normalizeRenderTargetColorImage(const RenderTargetColorImageContainer *containerPtr,
-        const PixelFormat &originFormat, const sg_pass_desc &originPassDescription, nanoem_rsize_t index,
-        sg_pixel_format normalizedColorFormat, sg_pass_desc &currentPassDescriptionRef);
-    void resolveRenderTargetIOConfliction(const effect::Pass *passPtr,
-        const RenderTargetColorImageContainer *containerPtr, const PixelFormat &originFormat,
-        const sg_pass_desc &originPassDescription, nanoem_rsize_t index, sg_pixel_format normalizedColorFormat,
-        sg_pass_desc &currentPassDescriptionRef);
-    void createNormalizePass(const char *name, const PixelFormat &originFormat,
-        const sg_image_desc &normalizedImageDescription, const sg_pass_desc &originPassDescription,
-        nanoem_rsize_t index);
-
-    PixelFormat normalizedColorImagePixelFormat() const NANOEM_DECL_NOEXCEPT;
-    void setNormalizedColorImagePixelFormat(const PixelFormat &value);
 
 private:
     Effect *m_effect;
-    PixelFormat m_normalizedColorImageFormat;
-    PixelFormat m_originColorImageFormats[SG_MAX_COLOR_ATTACHMENTS];
-    String m_normalizedColorImageNames[SG_MAX_COLOR_ATTACHMENTS];
-    String m_originColorImageNames[SG_MAX_COLOR_ATTACHMENTS];
-    sg::NamedImage m_originColorImageRefs[SG_MAX_COLOR_ATTACHMENTS];
-    sg::NamedImage m_normalizedColorImages[SG_MAX_COLOR_ATTACHMENTS];
-    sg::NamedPass m_originPasses[SG_MAX_COLOR_ATTACHMENTS];
-    sg::NamedPass m_normalizedPasses[SG_MAX_COLOR_ATTACHMENTS];
+    sg::NamedImage m_origin;
+    sg::NamedImage m_scratch;
+    sg::NamedPass m_readPass;
+    sg::NamedPass m_writePass;
+    PixelFormat m_originFormat;
+    PixelFormat m_scratchFormat;
+    String m_label;
+    int m_width;
+    int m_height;
+};
+
+/* One logical MME Clear/Draw. Build a physical attachment set without
+ * mutating the targets selected by the script. The next command sees writes
+ * to the original textures, including when reusing the very same pass. */
+struct RenderTargetPlan {
+    RenderTargetPlan();
+    static bool samples(const sg_bindings &bindings, sg_image target);
+    static bool needsIntermediate(const sg_bindings &bindings, sg_image target, const sg_image_desc &desc,
+        int width, int height, int samples);
+    void configure(sg_pipeline_desc &pipeline) const;
+    void read() const;
+    void write() const;
+
+    sg_pass m_handle;
+    PixelFormat m_format;
+    RenderTargetNormalizer *m_copies[SG_MAX_COLOR_ATTACHMENTS];
+    int m_width;
+    int m_height;
 };
 
 } /* namespace effect */

@@ -357,6 +357,12 @@ sgx_query_buffer_defaults(const sg_buffer_desc *desc)
 }
 
 SGX_API_DECL sg_image_desc APIENTRY
+sgx_query_image_desc(sg_image img)
+{
+    return sg_query_image_desc(img);
+}
+
+SGX_API_DECL sg_image_desc APIENTRY
 sgx_query_image_defaults(const sg_image_desc *desc)
 {
     return sg_query_image_defaults(desc);
