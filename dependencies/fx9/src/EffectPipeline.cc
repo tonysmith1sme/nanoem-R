@@ -52,6 +52,28 @@ using namespace glslang;
 
 namespace {
 
+// Every pass parses both stages of the complete effect. Keep their temporary
+// ASTs alive together, then return the pages before starting the next pass.
+// The serialized product and the outer parser use EffectPipeline::m_allocator.
+class ScopedPassPool {
+public:
+    ScopedPassPool()
+        : m_previous(&GetThreadPoolAllocator())
+    {
+        SetThreadPoolAllocator(&m_pool);
+    }
+    ~ScopedPassPool()
+    {
+        SetThreadPoolAllocator(m_previous);
+    }
+    ScopedPassPool(const ScopedPassPool &) = delete;
+    ScopedPassPool &operator=(const ScopedPassPool &) = delete;
+
+private:
+    TPoolAllocator *m_previous;
+    TPoolAllocator m_pool;
+};
+
 static bool
 isValidUTF8(const char *data, size_t size)
 {
@@ -2548,6 +2570,7 @@ EffectPipeline::compileAllPasses(const ParserContext::Technique &technique, cons
             fx9__effect__pass__init(basePassPtr);
             copyString(it->m_name, &basePassPtr->name);
             effectProduct.numPasses++;
+            ScopedPassPool passPool;
             InstructionList vertexShaderInstructions, fragmentShaderInstructions;
             std::unique_ptr<BasePassShader> parser;
             if (m_language == kLanguageTypeSPIRV) {
