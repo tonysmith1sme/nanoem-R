@@ -97,7 +97,7 @@ technique state_test_technique {
   	ColorWhiteEnable3 = false;
   	BlendFactor = 0xFFFFFFFF;
   	SRGBWriteEnable = false;
-  	DepthBias = 0.0;
+    DepthBias = -0.000001;
   	Wrap8 = 0;
   	Wrap9 = 0;
   	Wrap10 = 0;

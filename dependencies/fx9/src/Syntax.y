@@ -1099,6 +1099,9 @@ pass_state_arguments(A) ::= identifier(B) OR identifier. {
 pass_state_arguments(A) ::= identifier(B). {
     A = B;
 }
+pass_state_arguments(A) ::= MINUS literal(B). {
+    A = fx9ParserContextAcceptUnaryMathOperation(parser, fx9ParserContextCreateUnaryOperatorMinus(parser), B);
+}
 pass_state_arguments(A) ::= literal(B). {
     A = B;
 }
