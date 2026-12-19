@@ -58,7 +58,7 @@
 
 cbuffer smaa_parameters_t : register(b0) {
     float4 u_metrics; // inverse source size, source size
-    float4 u_pass;    // x = stage
+    float4 u_pass;    // stage, output width and height, unused
 };
 
 #define ViewportSize u_metrics.zw
@@ -454,6 +454,28 @@ float4 blendNeighbors(float2 uv)
         weights.x / max(total, 1e-5));
 }
 
+// A 1.5x output footprint overlaps at most three source texels per axis.
+// Combine the first two using linear filtering and blend the optional third.
+// Derive the actual ratio per axis to include the last row/column on odd sizes.
+float4 downsample(float2 uv)
+{
+    float2 outputSize = u_pass.yz;
+    float2 ratio = u_metrics.zw / outputSize;
+    float2 start = floor(uv * outputSize) * ratio;
+    float2 first = 1.0 - frac(start);
+    float2 third = max(ratio - first - 1.0, 0.0);
+    float2 origin = floor(start) + 0.5;
+    float2 a = (origin + 1.0 - first / (ratio - third)) * u_metrics.xy;
+    float2 b = (origin + 2.0) * u_metrics.xy;
+    float2 t = third / ratio;
+    float4 color = readSource(a);
+    [branch] if (any(t > 0.0)) {
+        color = lerp(lerp(color, readSource(float2(b.x, a.y)), t.x),
+            lerp(readSource(float2(a.x, b.y)), readSource(b), t.x), t.y);
+    }
+    return color;
+}
+
 float4
 nanoemPSMain(ps_input_t input) : SV_TARGET0
 {
@@ -462,5 +484,7 @@ nanoemPSMain(ps_input_t input) : SV_TARGET0
         return detectEdges(uv);
     [branch] if (u_pass.x == 1.0)
         return calculateWeights(uv);
-    return blendNeighbors(uv);
+    [branch] if (u_pass.x == 2.0)
+        return blendNeighbors(uv);
+    return downsample(uv);
 }

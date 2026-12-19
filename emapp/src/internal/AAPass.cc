@@ -136,8 +136,16 @@ AAPass::draw(sg::PassBlock::IDrawQueue *queue, sg_pass dest, sg_image source, co
 }
 
 void
+AAPass::downsample(sg::PassBlock::IDrawQueue *queue, sg_pass dest, sg_image source, const Vector2UI16 &size,
+    const Vector2UI16 &outputSize, const PixelFormat &format)
+{
+    // SSAA works independently of SMAA, including when no lookup tables exist.
+    drawStage(queue, kDownsample, dest, source, source, size, format, outputSize);
+}
+
+void
 AAPass::drawStage(sg::PassBlock::IDrawQueue *queue, Stage stage, sg_pass dest, sg_image source, sg_image aux,
-    const Vector2UI16 &size, const PixelFormat &format)
+    const Vector2UI16 &size, const PixelFormat &format, const Vector2UI16 &outputSize)
 {
     setupVertexBuffer();
     sg_pipeline pipeline = { SG_INVALID_ID };
@@ -148,11 +156,11 @@ AAPass::drawStage(sg::PassBlock::IDrawQueue *queue, Stage stage, sg_pass dest, s
     sg_bindings bindings(m_bindings);
     bindings.fs_images[0] = source;
     bindings.fs_images[1] = aux;
-    bindings.fs_images[2] = m_search;
+    bindings.fs_images[2] = stage == kDownsample ? source : m_search;
     sg::PassBlock pb(queue, dest, pa);
     pb.applyPipelineBindings(pipeline, bindings);
     const Vector4 parameters[] = { Vector4(1.0f / size.x, 1.0f / size.y, size.x, size.y),
-        Vector4(static_cast<nanoem_f32_t>(stage), 0, 0, 0) };
+        Vector4(static_cast<nanoem_f32_t>(stage), outputSize.x, outputSize.y, 0) };
     pb.applyUniformBlock(SG_SHADERSTAGE_FS, parameters, sizeof(parameters));
     pb.draw(0, 4);
 }

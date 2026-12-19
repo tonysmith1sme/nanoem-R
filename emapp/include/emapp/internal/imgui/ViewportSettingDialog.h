@@ -25,6 +25,7 @@ struct ViewportSettingDialog : BaseNonModalDialogWindow {
     Vector2SI32 m_viewportImageSize;
     bool m_viewportWithTransparent;
     bool m_smaaEnabled;
+    bool m_ssaaEnabled;
 };
 
 } /* namespace imgui */

@@ -107,6 +107,7 @@ static const nanoem_u64_t kEnablePowerSaving = 1ull << 29;
 static const nanoem_u64_t kEnableModelEditing = 1ull << 30;
 static const nanoem_u64_t kViewportWindowDetached = 1ull << 31;
 static const nanoem_u64_t kEnableSMAA = 1ull << 32;
+static const nanoem_u64_t kEnableSSAA = 1ull << 33;
 
 static const nanoem_u64_t kPrivateStateInitialValue = kDisplayTransformHandle | kDisplayUserInterface |
     kEnableMotionMerge | kEnableUniformedViewportImageSize | kEnableFPSCounter | kEnablePerformanceMonitor |
@@ -1080,6 +1081,8 @@ Project::Project(const Injector &injector)
     , m_viewportPrimaryPass(this, kViewportPrimaryName)
     , m_viewportSecondaryPass(this, kViewportSecondaryName)
     , m_viewportResolvedPass(this, kViewportResolvedName)
+    , m_viewportOutputPass(this, "@nanoem/Viewport/Output")
+    , m_viewportRenderSize(0)
     , m_context2DPass(this, "@nanoem/Context2D")
     , m_editingFPS(0)
     , m_boneInterpolationType(NANOEM_MOTION_BONE_KEYFRAME_INTERPOLATION_TYPE_FIRST_ENUM)
@@ -1287,6 +1290,7 @@ Project::destroy() NANOEM_DECL_NOEXCEPT
     m_viewportPrimaryPass.destroy();
     m_viewportSecondaryPass.destroy();
     m_viewportResolvedPass.destroy();
+    m_viewportOutputPass.destroy();
     m_context2DPass.destroy();
     m_renderPassBlitter->destroy();
     m_renderPassCleaner->destroy();
@@ -2650,7 +2654,17 @@ Project::resetAllPasses()
         const Vector2UI16 layoutSize(
             Vector2(m_uniformViewportLayoutRect.second.z, m_uniformViewportLayoutRect.second.w) *
             m_viewportDevicePixelRatio.second);
-        const Vector2UI16 imageSize(Vector2(m_uniformViewportImageSize.second) * m_viewportDevicePixelRatio.second);
+        const Vector2UI16 outputSize(Vector2(m_uniformViewportImageSize.second) * m_viewportDevicePixelRatio.second);
+        Vector2UI16 imageSize(outputSize);
+        if (isSSAAEnabled()) {
+            // Leave the logical viewport, camera and capture dimensions unchanged.
+            // Round up odd axes, and never wrap a scaled dimension into a uint16.
+            const int width = (3 * outputSize.x + 1) / 2, height = (3 * outputSize.y + 1) / 2;
+            const int limit = sg::query_limits().max_image_size_2d;
+            if (width <= UINT16_MAX && height <= UINT16_MAX && (limit <= 0 || (width <= limit && height <= limit))) {
+                imageSize = Vector2UI16(width, height);
+            }
+        }
         if (layoutSize.x > 0 && layoutSize.y > 0 && imageSize.x > 0 && imageSize.y > 0) {
             if (IDebugCapture *debugCapture = m_sharedDebugCaptureRepository->debugCapture()) {
                 debugCapture->start(nullptr);
@@ -2662,10 +2676,17 @@ Project::resetAllPasses()
             m_uniformViewportLayoutRect.first = m_uniformViewportLayoutRect.second;
             m_uniformViewportImageSize.first = m_uniformViewportImageSize.second;
             m_sampleLevel.first = m_sampleLevel.second;
+            m_viewportRenderSize = imageSize;
             internalResetAllRenderTargets(imageSize);
             m_viewportPrimaryPass.update(imageSize);
             m_viewportSecondaryPass.update(imageSize);
             m_viewportResolvedPass.update(imageSize, 1);
+            if (imageSize != outputSize) {
+                m_viewportOutputPass.update(outputSize, 1);
+            }
+            else {
+                m_viewportOutputPass.destroy();
+            }
             m_context2DPass.update(layoutSize);
             m_camera->update();
             m_lastDrawnRenderPass = m_viewportPrimaryPass.m_handle;
@@ -2948,6 +2969,12 @@ Project::drawViewport()
             blitRenderPass(sharedBatchDrawQueue(), m_viewportSecondaryPass.m_handle, m_viewportPrimaryPass.m_handle,
                 m_viewportPassBlitter);
         }
+        if (sg::is_valid(m_viewportOutputPass.m_handle)) {
+            const Vector2UI16 outputSize(Vector2(m_uniformViewportImageSize.first) * m_viewportDevicePixelRatio.first);
+            m_viewportPassAAPass->downsample(sharedSerialDrawQueue(), m_viewportOutputPass.m_handle,
+                m_viewportPrimaryPass.m_colorImage, m_viewportRenderSize, outputSize,
+                m_renderPassBundleMap[m_viewportOutputPass.m_handle.id].m_format);
+        }
         m_lastDrawnRenderPass = m_viewportPrimaryPass.m_handle;
         /* reset localFrameIndex here to apply elapsed local frame in effect */
         m_localFrameIndex.second = 0;
@@ -3107,7 +3134,7 @@ Project::getRenderPassColorImageDescription(
             id.sample_count = format.numSamples();
         }
         if (id.width == 0 || id.height == 0) {
-            const Vector2UI16 imageSize(deviceScaleUniformedViewportImageSize());
+            const Vector2UI16 imageSize(deviceScaleViewportPrimaryImageSize());
             id.width = imageSize.x;
             id.height = imageSize.y;
         }
@@ -5499,7 +5526,22 @@ Project::getAllOffscreenRenderTargetEffects(const IEffect *ownerEffect, LoadedEf
 Vector2UI16
 Project::deviceScaleViewportPrimaryImageSize() const NANOEM_DECL_NOEXCEPT
 {
+    if (m_viewportRenderSize.x > 0) {
+        return m_viewportRenderSize;
+    }
     return Vector2(logicalScaleUniformedViewportImageSize()) * viewportDevicePixelRatio();
+}
+
+sg_pass
+Project::viewportOutputPass() const NANOEM_DECL_NOEXCEPT
+{
+    return sg::is_valid(m_viewportOutputPass.m_handle) ? m_viewportOutputPass.m_handle : viewportPrimaryPass();
+}
+
+sg_image
+Project::viewportOutputImage() const NANOEM_DECL_NOEXCEPT
+{
+    return sg::is_valid(m_viewportOutputPass.m_handle) ? m_viewportOutputPass.m_colorImage : viewportPrimaryImage();
 }
 
 sg_pass
@@ -6337,6 +6379,21 @@ void
 Project::setSMAAEnabled(bool value)
 {
     EnumUtils::setEnabled(kEnableSMAA, m_stateFlags, value);
+}
+
+bool
+Project::isSSAAEnabled() const NANOEM_DECL_NOEXCEPT
+{
+    return EnumUtils::isEnabled(kEnableSSAA, m_stateFlags);
+}
+
+void
+Project::setSSAAEnabled(bool value)
+{
+    if (value != isSSAAEnabled()) {
+        EnumUtils::setEnabled(kEnableSSAA, m_stateFlags, value);
+        forceResetAllPasses();
+    }
 }
 
 bool

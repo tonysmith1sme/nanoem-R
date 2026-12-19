@@ -641,6 +641,8 @@ public:
     Vector2UI16 deviceScaleViewportPrimaryImageSize() const NANOEM_DECL_NOEXCEPT;
     sg_pass viewportPrimaryPass() const NANOEM_DECL_NOEXCEPT;
     sg_image viewportPrimaryImage() const NANOEM_DECL_NOEXCEPT;
+    sg_pass viewportOutputPass() const NANOEM_DECL_NOEXCEPT;
+    sg_image viewportOutputImage() const NANOEM_DECL_NOEXCEPT;
     sg_image viewportSecondaryImage() const NANOEM_DECL_NOEXCEPT;
     sg_image viewportResolvedImage() const NANOEM_DECL_NOEXCEPT;
     sg_image context2DImage() const NANOEM_DECL_NOEXCEPT;
@@ -742,6 +744,8 @@ public:
     bool isViewportWithTransparentEnabled() const NANOEM_DECL_NOEXCEPT;
     bool isSMAAEnabled() const NANOEM_DECL_NOEXCEPT;
     void setSMAAEnabled(bool value);
+    bool isSSAAEnabled() const NANOEM_DECL_NOEXCEPT;
+    void setSSAAEnabled(bool value);
     void setViewportWithTransparentEnabled(bool value);
     bool isConfirmSeekEnabled(nanoem_mutable_motion_keyframe_type_t type) const NANOEM_DECL_NOEXCEPT;
     void setConfirmSeekEnabled(nanoem_mutable_motion_keyframe_type_t type, bool value);
@@ -1006,6 +1010,8 @@ private:
     Pass m_viewportPrimaryPass;
     Pass m_viewportSecondaryPass;
     Pass m_viewportResolvedPass;
+    Pass m_viewportOutputPass;
+    Vector2UI16 m_viewportRenderSize;
     Pass m_context2DPass;
     FPSUnit m_preferredMotionFPS;
     nanoem_u32_t m_editingFPS;

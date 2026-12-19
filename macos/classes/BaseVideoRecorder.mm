@@ -470,7 +470,7 @@ BaseVideoRecorder::blitPass(sg::PassBlock::IDrawQueue *drawQueue, sg_pass value)
     static const char *kSourceImageName = "IOSurfaceRef";
     PixelFormat format;
     format.setColorPixelFormat(pixelFormat(), 0);
-    sg_image viewportImage = m_project->viewportPrimaryImage();
+    sg_image viewportImage = m_project->viewportOutputImage();
     uint32_t sampleCount = m_project->sampleCount();
     if (sampleCount > 1) {
         m_blitterMSAA->blit(drawQueue, tinystl::make_pair(m_receivePass, kSourceImageName),

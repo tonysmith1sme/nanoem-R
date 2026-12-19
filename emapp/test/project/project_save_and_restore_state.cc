@@ -19,6 +19,37 @@
 using namespace nanoem;
 using namespace test;
 
+TEST_CASE("project_viewport_supersampling_preserves_output_and_layout", "[emapp][project][viewport]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    CHECK(project->isSMAAEnabled());
+    CHECK_FALSE(project->isSSAAEnabled());
+    project->setUniformedViewportImageSizeEnabled(false);
+    project->setViewportDevicePixelRatio(1.0f);
+    const Vector2UI16 outputSize(641, 359);
+    project->resizeUniformedViewportImage(outputSize);
+    REQUIRE(project->resetAllPasses());
+    CHECK(project->deviceScaleViewportPrimaryImageSize() == outputSize);
+    CHECK(project->viewportOutputPass().id == project->viewportPrimaryPass().id);
+    project->setSSAAEnabled(true);
+    REQUIRE(project->resetAllPasses());
+    CHECK(project->logicalScaleUniformedViewportImageSize() == outputSize);
+    CHECK(project->deviceScaleViewportPrimaryImageSize() == Vector2UI16(962, 539));
+    CHECK(project->viewportOutputPass().id != project->viewportPrimaryPass().id);
+    CHECK(project->viewportOutputImage().id != project->viewportPrimaryImage().id);
+    sg_pass_desc pass = {};
+    REQUIRE(project->getRenderPassDescription(project->viewportOutputPass(), pass));
+    CHECK(pass.color_attachments[0].image.id == project->viewportOutputImage().id);
+    project->setSMAAEnabled(false);
+    CHECK(project->isSSAAEnabled());
+    project->setSSAAEnabled(false);
+    REQUIRE(project->resetAllPasses());
+    CHECK(project->deviceScaleViewportPrimaryImageSize() == outputSize);
+    CHECK(project->viewportOutputImage().id == project->viewportPrimaryImage().id);
+}
+
 TEST_CASE("project_save_and_restore_should_not_restore_different", "[emapp][project]")
 {
     TestScope scope;

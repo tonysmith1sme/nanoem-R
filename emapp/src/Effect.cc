@@ -3066,7 +3066,7 @@ Effect::setGlobalParameters(const IDrawable *drawable, const Project *project, e
         writeUniformBuffer(parameter.m_name, pass, parameter);
     }
     if (!m_viewportPixelUniforms.empty()) {
-        const Vector4 viewportParameterValue(project->deviceScaleUniformedViewportImageSize(), 0, 0);
+        const Vector4 viewportParameterValue(project->deviceScaleViewportPrimaryImageSize(), 0, 0);
         for (SemanticUniformList::const_iterator it = m_viewportPixelUniforms.begin(),
                                                  end = m_viewportPixelUniforms.end();
              it != end; ++it) {

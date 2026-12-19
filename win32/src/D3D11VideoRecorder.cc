@@ -481,7 +481,7 @@ void
 D3D11VideoRecorder::blitPass(sg::PassBlock::IDrawQueue *drawQueue, sg_pass value)
 {
     static const glm::vec4 kRect(0, 0, 1, 1);
-    const sg_image viewportImage = m_project->viewportPrimaryImage();
+    const sg_image viewportImage = m_project->viewportOutputImage();
     const int sampleCount = m_project->sampleCount();
     PixelFormat format;
     format.setColorPixelFormat(m_colorImageDescription.pixel_format, 0);

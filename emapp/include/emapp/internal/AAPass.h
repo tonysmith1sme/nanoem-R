@@ -21,9 +21,11 @@ public:
     void destroy() NANOEM_DECL_NOEXCEPT;
     bool draw(sg::PassBlock::IDrawQueue *drawQueue, sg_pass dest, sg_image source, const Vector2UI16 &sourceSize,
         const PixelFormat &format);
+    void downsample(sg::PassBlock::IDrawQueue *queue, sg_pass dest, sg_image source, const Vector2UI16 &size,
+        const Vector2UI16 &outputSize, const PixelFormat &format);
 
 private:
-    enum Stage { kEdges, kWeights, kBlend };
+    enum Stage { kEdges, kWeights, kBlend, kDownsample };
     struct Target {
         sg_image m_image = { SG_INVALID_ID };
         sg_pass m_pass = { SG_INVALID_ID };
@@ -32,7 +34,7 @@ private:
     };
     bool prepare(const Vector2UI16 &size);
     void drawStage(sg::PassBlock::IDrawQueue *queue, Stage stage, sg_pass dest, sg_image source, sg_image aux,
-        const Vector2UI16 &size, const PixelFormat &format);
+        const Vector2UI16 &size, const PixelFormat &format, const Vector2UI16 &outputSize = Vector2UI16(0));
     void setupVertexBuffer();
     void setupShaderDescription(sg_shader_desc &desc) NANOEM_DECL_OVERRIDE;
     void setupPipelineDescription(sg_pipeline_desc &desc) NANOEM_DECL_OVERRIDE;

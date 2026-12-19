@@ -1118,6 +1118,11 @@
     en_US: 'SMAA (High)'
     ja_JP: 'SMAA (高品質)'
     zh_CN: 'SMAA 抗锯齿（高）'
+- key: nanoem.gui.window.project.viewport.ssaa
+  phrase:
+    en_US: '1.5x SSAA (higher GPU load)'
+    ja_JP: '1.5倍 SSAA（GPU 負荷増加）'
+    zh_CN: '1.5 倍 SSAA 超采样（增加显卡负载）'
 - key: nanoem.gui.window.project.viewport.transparent.title
   phrase:
     en_US: Enable Transparent Background

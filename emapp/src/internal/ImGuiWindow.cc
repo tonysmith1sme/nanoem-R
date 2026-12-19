@@ -3857,7 +3857,7 @@ ImGuiWindow::drawViewport(Project *project, IState *state, nanoem_u32_t flags)
     bool hovered = ImGui::IsWindowHovered();
     project->resizeUniformedViewportLayout(viewportLayout * invertDeviceScaleRatio);
     const Vector4 viewportImageRect(createViewportImageRect(project, viewportLayout));
-    const sg_image viewportImageHandle = project->viewportPrimaryImage();
+    const sg_image viewportImageHandle = project->viewportOutputImage();
     ImGui::Dummy(size);
     ImDrawList *drawList = ImGui::GetWindowDrawList();
     const ImVec2 a(offset.x, offset.y), b(offset.x + size.x, offset.y + size.y),
@@ -5734,7 +5734,7 @@ ImGuiWindow::renderDrawList(const Project *project, const ImDrawData *drawData, 
         const ImVec2 displayPos, &displaySize = ImGui::GetIO().DisplaySize;
         const ImVec4 viewportRect(displayPos.x, displayPos.y, 1.0f / displaySize.x, 1.0f / displaySize.y);
 #endif /* IMGUI_HAS_VIEWPORT */
-        const sg_image viewportPrimaryImage = project->viewportPrimaryImage();
+        const sg_image viewportPrimaryImage = project->viewportOutputImage();
         const bool viewportWithOpaque = project->isViewportWithTransparentEnabled() ? false : true;
         const UniformBlock uniformBlockWithTransparentColor = { viewportRect, ImVec4(2, -2, 0, 0), ImVec4(1, 1, 1, 1),
             ImVec4(0, 0, 0, 0) },

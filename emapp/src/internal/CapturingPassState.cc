@@ -178,7 +178,7 @@ CapturingPassState::ImageBlitter::blit(sg_pass pass)
     format.setDepthPixelFormat(SG_PIXELFORMAT_DEPTH_STENCIL);
     format.setNumColorAttachemnts(1);
     setupPipeline(format, pipeline);
-    draw(pipeline, pass, m_project->viewportPrimaryImage());
+    draw(pipeline, pass, m_project->viewportOutputImage());
 }
 
 void
@@ -1271,7 +1271,7 @@ CapturingPassState::hasSaveState() const
 void
 CapturingPassState::blitOutputPass()
 {
-    sg_image primary = m_project->viewportPrimaryImage();
+    sg_image primary = m_project->viewportOutputImage();
     fprintf(stderr, "[capture] blitOutputPass: primary=%d valid=%d outputPass=%d\n",
         primary.id, sg::is_valid(primary) ? 1 : 0, m_outputPass.id);
     m_blitter->blit(m_outputPass);
@@ -1647,12 +1647,9 @@ CapturingPassAsVideoState::handleCaptureViaEncoderPlugin(Project *project, nanoe
         project->flushAllCommandBuffers();
         if (sg::read_pass_async) {
             AsyncReadHandler *handler = nanoem_new(AsyncReadHandler(this, audioPTS, videoPTS));
-            /* Read from the viewport primary pass instead of the custom output pass.
-             * The primary pass is rendered by drawViewport() + blitRenderPass every frame,
-             * bypassing the ImageBlitter output pass which has been producing all-zero data. */
-            sg_pass primaryPass = project->viewportPrimaryPass();
-            fprintf(stderr, "[capture] reading primary pass id=%d\n", primaryPass.id);
-            sg::read_pass_async(primaryPass, frameStagingBuffer(), &AsyncReadHandler::handleReadPassAsync, handler);
+            // Read the native-sized result even when the scene uses supersampling.
+            sg::read_pass_async(
+                project->viewportOutputPass(), frameStagingBuffer(), &AsyncReadHandler::handleReadPassAsync, handler);
         }
         else {
             readPassImage();
