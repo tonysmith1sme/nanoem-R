@@ -55,3 +55,44 @@ TEST_CASE("model_vertex_edge_combines_material_and_vertex_scale_once", "[emapp][
     nanoemMutableModelVertexDestroy(mv);
     nanoemMutableModelMaterialDestroy(mm);
 }
+
+TEST_CASE("model_vertex_edge_refreshes_after_reassigning_faces", "[emapp][model]")
+{
+    test::TestScope scope;
+    auto context = scope.createProject();
+    Model *model = context->createModel();
+    model->updateStagingVertexBuffer();
+    CHECK_FALSE(model->isStagingVertexBufferDirty());
+    model->setEdgeSizeScaleFactor(model->edgeSizeScaleFactor() + 0.25f);
+    CHECK(model->isStagingVertexBufferDirty());
+
+    nanoem_rsize_t numMaterials;
+    auto materials = nanoemModelGetAllMaterialObjects(model->data(), &numMaterials);
+    REQUIRE(numMaterials == 1);
+    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+    auto *mm = nanoemMutableModelCreateAsReference(model->data(), &status);
+    auto *material = nanoemMutableModelMaterialCreateAsReference(materials[0], &status);
+    nanoemMutableModelMaterialSetEdgeSize(material, 0.6f);
+    nanoemMutableModelMaterialSetNumVertexIndices(material, 3);
+    nanoemMutableModelMaterialDestroy(material);
+    model::Vertex *vertices[4];
+    for (auto &vertex : vertices) {
+        auto *mv = nanoemMutableModelVertexCreate(model->data(), &status);
+        nanoemMutableModelVertexSetEdgeSize(mv, 0.5f);
+        nanoemMutableModelInsertVertexObject(mm, mv, -1, &status);
+        vertex = model::Vertex::create();
+        vertex->bind(nanoemMutableModelVertexGetOriginObject(mv));
+        nanoemMutableModelVertexDestroy(mv);
+    }
+    const nanoem_u32_t original[] = { 0, 1, 2 }, changed[] = { 3, 1, 2 };
+    for (const auto *indices : { original, changed, original }) {
+        nanoemMutableModelSetVertexIndices(mm, indices, 3, &status);
+        model->rebuildIndexBuffer();
+        CHECK(vertices[indices[0]]->material() == materials[0]);
+        CHECK(bx::simd_x(vertices[indices[0]]->m_simd.m_info) == Approx(0.3f));
+        CHECK(vertices[3 - indices[0]]->material() == nullptr);
+        CHECK(bx::simd_x(vertices[3 - indices[0]]->m_simd.m_info) == Approx(0.5f));
+    }
+    nanoemMutableModelDestroy(mm);
+    CHECK(status == NANOEM_STATUS_SUCCESS);
+}

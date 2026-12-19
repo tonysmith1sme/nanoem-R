@@ -98,6 +98,28 @@ enum PrivateStateFlags {
 static const nanoem_u32_t kPrivateStateInitialValue = kPrivateStatePhysicsSimulation | kPrivateStateEnableGroundShadow;
 
 struct PrivateModelUtils : private NonCopyable {
+    static void
+    bindVertexMaterials(const nanoem_model_t *modelPtr)
+    {
+        nanoem_rsize_t numMaterials, numVertices, numIndices, offset = 0;
+        nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(modelPtr, &numMaterials);
+        nanoem_model_vertex_t *const *vertices = nanoemModelGetAllVertexObjects(modelPtr, &numVertices);
+        const nanoem_u32_t *indices = nanoemModelGetAllVertexIndices(modelPtr, &numIndices);
+        for (nanoem_rsize_t i = 0; i < numMaterials && offset < numIndices; i++) {
+            const nanoem_model_material_t *materialPtr = materials[i];
+            const nanoem_rsize_t count =
+                glm::min(nanoemModelMaterialGetNumVertexIndices(materialPtr), numIndices - offset);
+            for (nanoem_rsize_t j = 0; j < count; j++) {
+                const nanoem_u32_t index = indices[offset++];
+                if (index < numVertices) {
+                    model::Vertex *vertex = model::Vertex::cast(vertices[index]);
+                    if (vertex && vertex->material() != materialPtr) {
+                        vertex->setMaterial(materialPtr);
+                    }
+                }
+            }
+        }
+    }
     static inline Matrix4x4
     boneWorldMatrix(const nanoem_model_bone_t *bonePtr) NANOEM_DECL_NOEXCEPT
     {
@@ -1216,7 +1238,7 @@ Model::createAllImages()
 void
 Model::setupAllBindings()
 {
-    nanoem_rsize_t numObjects, numVertices, numVertexIndices;
+    nanoem_rsize_t numObjects, numVertices;
     model::RigidBody::Resolver resolver;
     String objectName;
     nanoem_unicode_string_factory_t *factory = m_project->unicodeStringFactory();
@@ -1229,22 +1251,13 @@ Model::setupAllBindings()
         vertex->bind(vertexPtr);
     }
     nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(m_opaque, &numObjects);
-    const nanoem_u32_t *indices = nanoemModelGetAllVertexIndices(m_opaque, &numVertexIndices);
-    nanoem_rsize_t indexOffset = 0, numIndices;
     for (nanoem_rsize_t i = 0; i < numObjects; i++) {
         nanoem_model_material_t *materialPtr = materials[i];
         model::Material *material = model::Material::create(m_project->sharedFallbackImage());
         material->bind(materialPtr);
         material->resetLanguage(materialPtr, factory, language);
-        numIndices = nanoemModelMaterialGetNumVertexIndices(materialPtr);
-        for (nanoem_rsize_t j = indexOffset, offsetTo = indexOffset + numIndices; j < offsetTo; j++) {
-            const nanoem_u32_t vertexIndex = indices[j];
-            if (model::Vertex *vertex = model::Vertex::cast(vertices[vertexIndex])) {
-                vertex->setMaterial(materialPtr);
-            }
-        }
-        indexOffset += numIndices;
     }
+    PrivateModelUtils::bindVertexMaterials(m_opaque);
     nanoem_model_bone_t *const *bones = nanoemModelGetAllBoneObjects(m_opaque, &numObjects);
     for (nanoem_rsize_t i = 0; i < numObjects; i++) {
         nanoem_model_bone_t *bonePtr = bones[i];
@@ -1907,6 +1920,16 @@ Model::rebuildAllVertexBuffers(bool enableSkinFactory)
 void
 Model::rebuildIndexBuffer()
 {
+    // A material edit can leave vertices unreferenced or move them to another material.
+    nanoem_rsize_t numVertices;
+    nanoem_model_vertex_t *const *vertices = nanoemModelGetAllVertexObjects(m_opaque, &numVertices);
+    for (nanoem_rsize_t i = 0; i < numVertices; i++) {
+        if (model::Vertex *vertex = model::Vertex::cast(vertices[i])) {
+            vertex->setMaterial(nullptr);
+        }
+    }
+    PrivateModelUtils::bindVertexMaterials(m_opaque);
+    markStagingVertexBufferDirty();
     sg::destroy_buffer(m_indexBuffer);
     m_indexBuffer = { SG_INVALID_ID };
     initializeStagingIndexBuffer();
@@ -5986,7 +6009,10 @@ Model::edgeSizeScaleFactor() const NANOEM_DECL_NOEXCEPT
 void
 Model::setEdgeSizeScaleFactor(nanoem_f32_t value)
 {
-    m_edgeSizeScaleFactor = value;
+    if (m_edgeSizeScaleFactor != value) {
+        m_edgeSizeScaleFactor = value;
+        markStagingVertexBufferDirty();
+    }
 }
 
 nanoem_f32_t
