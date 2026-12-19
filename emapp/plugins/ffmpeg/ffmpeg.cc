@@ -297,10 +297,10 @@ struct FFmpegEncoder {
                 (long long)m_videoCodecContext->bit_rate);
         }
         if (rc == 0 && m_videoStream) {
-            const AVPixelFormat sourcePixelFormat = AV_PIX_FMT_BGRA;
+            const AVPixelFormat sourcePixelFormat = m_inputRGBA ? AV_PIX_FMT_RGBA : AV_PIX_FMT_BGRA;
             m_scaleContext = sws_getContext(m_width, m_height, sourcePixelFormat, m_width, m_height,
                 m_videoCodecContext->pix_fmt, SWS_BILINEAR, nullptr, nullptr, nullptr);
-            LOG_INFO("sws_getContext(BGRA -> %s) = %p",
+            LOG_INFO("sws_getContext(%s -> %s) = %p", av_get_pix_fmt_name(sourcePixelFormat),
                 av_get_pix_fmt_name(m_videoCodecContext->pix_fmt), (void *)m_scaleContext);
             if (!m_scaleContext) {
                 return AVERROR(ENOMEM);
@@ -390,6 +390,12 @@ struct FFmpegEncoder {
         case NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_VIDEO_HEIGHT: {
             if (Inline::validateArgument<nanoem_u32_t>(value, size, status)) {
                 m_height = *static_cast<const nanoem_u32_t *>(value);
+            }
+            break;
+        }
+        case NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_VIDEO_INPUT_RGBA: {
+            if (Inline::validateArgument<nanoem_u32_t>(value, size, status)) {
+                m_inputRGBA = *static_cast<const nanoem_u32_t *>(value) != 0;
             }
             break;
         }
@@ -1249,6 +1255,7 @@ struct FFmpegEncoder {
     nanoem_u32_t m_width;
     nanoem_u32_t m_height;
     nanoem_u32_t m_yflip;
+    bool m_inputRGBA = false;
     nanoem_i64_t m_nextAudioPTS;
 };
 const char FFmpegEncoder::kAudioCodecComponentID[] = "ffmpeg.audio-codec";
