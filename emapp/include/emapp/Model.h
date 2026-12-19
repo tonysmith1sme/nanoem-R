@@ -208,6 +208,7 @@ public:
         PhysicsEngine::SimulationTimingType timing);
     void synchronizeAllRigidBodiesTransformFeedbackFromSimulation(PhysicsEngine::RigidBodyFollowBoneType followType);
     void synchronizeAllRigidBodiesTransformFeedbackToSimulation();
+    void updatePhysicsSimulationInEditMode();
     void rebuildAllVertexBuffers(bool enableSkinFactory);
     void rebuildIndexBuffer();
     void clearAllDrawVertexBuffers();
@@ -525,6 +526,7 @@ private:
     void clearAllLoadingImageItems();
     void setAllPhysicsObjectsEnabled(bool value);
     void predeformMorph(const nanoem_model_morph_t *morphPtr);
+    bool needsCPUVertexMorphs() const NANOEM_DECL_NOEXCEPT;
     void deformMorph(const nanoem_model_morph_t *morphPtr, bool checkDirty);
     void solveConstraint(
         const nanoem_model_constraint_t *constraintPtr, int numIterations, nanoem_unicode_string_factory_t *factory);

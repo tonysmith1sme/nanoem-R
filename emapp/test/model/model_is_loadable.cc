@@ -96,3 +96,37 @@ TEST_CASE("model_vertex_edge_refreshes_after_reassigning_faces", "[emapp][model]
     nanoemMutableModelDestroy(mm);
     CHECK(status == NANOEM_STATUS_SUCCESS);
 }
+
+TEST_CASE("model_physics_edit_only_updates_simulated_buffers", "[emapp][model][physics]")
+{
+    test::TestScope scope;
+    auto context = scope.createProject();
+    Model *model = context->createModel();
+    model->setVisible(true);
+    model->setPhysicsSimulationEnabled(true);
+    model->updateStagingVertexBuffer();
+    model->updatePhysicsSimulationInEditMode();
+    CHECK_FALSE(model->isStagingVertexBufferDirty());
+    model->markStagingVertexBufferDirty();
+    model->updatePhysicsSimulationInEditMode();
+    CHECK(model->isStagingVertexBufferDirty());
+    model->updateStagingVertexBuffer();
+
+    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+    auto *mm = nanoemMutableModelCreateAsReference(model->data(), &status);
+    auto *body = nanoemMutableModelRigidBodyCreate(model->data(), &status);
+    nanoemMutableModelInsertRigidBodyObject(mm, body, -1, &status);
+    nanoemMutableModelRigidBodyDestroy(body);
+    nanoemMutableModelDestroy(mm);
+    REQUIRE(status == NANOEM_STATUS_SUCCESS);
+    model->updatePhysicsSimulationInEditMode();
+    CHECK(model->isStagingVertexBufferDirty());
+    model->updateStagingVertexBuffer();
+    model->setPhysicsSimulationEnabled(false);
+    model->updatePhysicsSimulationInEditMode();
+    CHECK_FALSE(model->isStagingVertexBufferDirty());
+    model->setVisible(false);
+    model->setPhysicsSimulationEnabled(true);
+    model->updatePhysicsSimulationInEditMode();
+    CHECK_FALSE(model->isStagingVertexBufferDirty());
+}

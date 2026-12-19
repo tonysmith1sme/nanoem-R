@@ -1884,6 +1884,35 @@ Model::synchronizeAllRigidBodiesTransformFeedbackToSimulation()
 }
 
 void
+Model::updatePhysicsSimulationInEditMode()
+{
+    nanoem_rsize_t numRigidBodies, numSoftBodies;
+    nanoemModelGetAllRigidBodyObjects(m_opaque, &numRigidBodies);
+    nanoemModelGetAllSoftBodyObjects(m_opaque, &numSoftBodies);
+    if ((!numRigidBodies && !numSoftBodies) || !isPhysicsSimulationEnabled() || !isVisible()) {
+        return;
+    }
+    synchronizeAllRigidBodiesTransformFeedbackFromSimulation(PhysicsEngine::kRigidBodyFollowBoneSkip);
+    // CPU skinning consumes and clears vertex deltas. Compute skinning reads the
+    // PMX offsets and morph weights directly, even when only a bone moved.
+    if (needsCPUVertexMorphs()) {
+        resetAllVertices();
+        deformAllMorphs(false);
+    }
+    else {
+        // Impulse morphs feed the next step even if the pose did not change.
+        nanoem_rsize_t numMorphs;
+        const auto *morphs = nanoemModelGetAllMorphObjects(m_opaque, &numMorphs);
+        for (nanoem_rsize_t i = 0; i < numMorphs; ++i) {
+            if (nanoemModelMorphGetType(morphs[i]) == NANOEM_MODEL_MORPH_TYPE_IMPULUSE) {
+                deformMorph(morphs[i], false);
+            }
+        }
+    }
+    markStagingVertexBufferDirty();
+}
+
+void
 Model::rebuildAllVertexBuffers(bool enableSkinFactory)
 {
     if (m_skinDeformer) {
@@ -3759,6 +3788,13 @@ Model::predeformMorph(const nanoem_model_morph_t *morphPtr)
     }
 }
 
+bool
+Model::needsCPUVertexMorphs() const NANOEM_DECL_NOEXCEPT
+{
+    return !m_skinDeformer || m_project->isModelEditingEnabled() || isShowAllVertexNormals() ||
+        isShowAllVertexPoints() || isShowAllVertexFaces() || isShowAllVertexWeights() || isShowAllMaterialOverlays();
+}
+
 void
 Model::deformMorph(const nanoem_model_morph_t *morphPtr, bool checkDirty)
 {
@@ -3852,6 +3888,9 @@ Model::deformMorph(const nanoem_model_morph_t *morphPtr, bool checkDirty)
             break;
         }
         case NANOEM_MODEL_MORPH_TYPE_VERTEX: {
+            if (weight == 0.0f || !needsCPUVertexMorphs()) {
+                break;
+            }
             nanoem_rsize_t numChildren;
             const nanoem_model_morph_vertex_t *const *children =
                 nanoemModelMorphGetAllVertexMorphObjects(morphPtr, &numChildren);

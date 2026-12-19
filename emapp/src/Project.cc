@@ -2650,11 +2650,7 @@ Project::update()
         }
         m_physicsEngine->stepSimulation(physicsSimulationTimeStep());
         for (ModelList::const_iterator it = m_allModelPtrs.begin(), end = m_allModelPtrs.end(); it != end; ++it) {
-            Model *model = *it;
-            model->synchronizeAllRigidBodiesTransformFeedbackFromSimulation(PhysicsEngine::kRigidBodyFollowBoneSkip);
-            model->resetAllVertices();
-            model->deformAllMorphs(false);
-            model->markStagingVertexBufferDirty();
+            (*it)->updatePhysicsSimulationInEditMode();
         }
     }
     if (m_skinDeformerFactory) {
