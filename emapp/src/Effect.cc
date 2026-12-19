@@ -4459,7 +4459,7 @@ Effect::handleRenderColorTargetSemantic(
             container->share(sharedContainer);
         }
         else {
-            Vector2 scaleFactor(0);
+            Vector2 scaleFactor(1);
             const AnnotationMap &annotations = parameter.m_annotations;
             const Vector4 size(constrainMetalEffectRenderTargetSize(
                 self->determineImageSize(annotations, self->scaledViewportImageSize(Vector2(1)), scaleFactor)));
@@ -4497,7 +4497,7 @@ Effect::handleRenderDepthStencilTargetSemantic(
 {
     const ParameterType parameterType = parameter.m_type;
     if (parameterType == kParameterTypeTexture || parameterType == kParameterTypeTexture2D) {
-        Vector2 scaleFactor(0);
+        Vector2 scaleFactor(1);
         const AnnotationMap &annotations = parameter.m_annotations;
         const Vector4 size(constrainMetalEffectRenderTargetSize(
             self->determineImageSize(annotations, self->scaledViewportImageSize(Vector2(1)), scaleFactor)));
@@ -4585,7 +4585,7 @@ Effect::handleOffscreenRenderTargetSemantic(
             container->share(sharedContainer);
         }
         else {
-            Vector2 scaleFactor(0);
+            Vector2 scaleFactor(1);
             const AnnotationMap &annotations = parameter.m_annotations;
             const Vector4 size(constrainMetalEffectRenderTargetSize(
                 self->determineImageSize(annotations, self->scaledViewportImageSize(Vector2(1)), scaleFactor)));
@@ -5160,6 +5160,7 @@ Effect::determineImageSize(
     else {
         it = annotations.findAnnotation(kDimensionsKeyLiteral);
         if (it != annotations.end()) {
+            scaleFactor = Vector2(0);
             static const Vector3 kMaxDimension(UINT16_MAX, UINT16_MAX, UINT8_MAX), kMinDimension(1, 1, 0);
             const Vector4 dimension(it->second.m_vector);
             result = Vector4(glm::clamp(Vector3(dimension), kMinDimension, kMaxDimension), 0);
@@ -5169,6 +5170,10 @@ Effect::determineImageSize(
             AnnotationMap::const_iterator it1 = annotations.findAnnotation(kWidthKeyLiteral);
             AnnotationMap::const_iterator it2 = annotations.findAnnotation(kHeightKeyLiteral);
             AnnotationMap::const_iterator it3 = annotations.findAnnotation(kDepthKeyLiteral);
+            // Explicit dimensions stay fixed. Unsized render targets follow the viewport.
+            if (it1 != annotations.end()) {
+                scaleFactor = Vector2(0);
+            }
             if (it1 != annotations.end() && it2 != annotations.end() && it3 != annotations.end()) {
                 const int limit3D = limits.max_image_size_3d > 0 ? limits.max_image_size_3d : UINT16_MAX,
                           width = glm::clamp(it1->second.toInt(), 1, limit3D),
