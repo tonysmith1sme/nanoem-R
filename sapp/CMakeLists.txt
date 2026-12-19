@@ -58,11 +58,10 @@ elseif(NOT DEFINED ENV{CODEQL_ACTION_VERSION}) # workaround for build failure on
 endif()
 
 if(WIN32 AND TARGET plugin_ffmpeg)
-  set(_libraries "AVCODEC_LIBRARY_DLL;AVFORMAT_LIBRARY_DLL;AVUTIL_LIBRARY_DLL;SWRESAMPLE_LIBRARY_DLL;SWSCALE_LIBRARY_DLL")
-  foreach(_item ${_libraries})
-    get_filename_component(_filename ${${_item}} NAME)
-    add_custom_command(TARGET ${NANOEM_EXECUTABLE_NAME} POST_BUILD DEPENDS plugin_ffmpeg
-                       COMMAND ${CMAKE_COMMAND} -E copy "${${_item}}" "$<TARGET_FILE_DIR:${NANOEM_EXECUTABLE_NAME}>/plugins/${_filename}"
+  get_property(_libraries GLOBAL PROPERTY NANOEM_FFMPEG_RUNTIME_DLLS)
+  foreach(_item IN LISTS _libraries)
+    add_custom_command(TARGET ${NANOEM_EXECUTABLE_NAME} POST_BUILD
+                       COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_item}" "$<TARGET_FILE_DIR:${NANOEM_EXECUTABLE_NAME}>/plugins/"
                        VERBATIM)
   endforeach()
 endif()

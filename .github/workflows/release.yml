@@ -208,6 +208,8 @@ jobs:
           NANOEM_TARGET_COMPILER: vs2022
           NANOEM_TARGET_CONFIGURATIONS: "debug;release"
           NANOEM_TARGET_TOOLSET: v143
+      - name: Prepare FFmpeg shared SDK
+        run: ./scripts/fetch-ffmpeg-win64.ps1
       - name: build nanoem itself
         run: |
           mkdir -p ${{ env.NANOEM_BUILD_ARTIFACT_DIRECTORY }}
@@ -222,7 +224,8 @@ jobs:
             -DNANOEM_ENABLE_NMD=ON `
             -DNANOEM_ENABLE_TEST=ON `
             -DNANOEM_INSTALL_EFFECT_PLUGIN=ON `
-            -DNANOEM_INSTALL_FFMPEG_PLUGIN=OFF `
+            -DNANOEM_INSTALL_FFMPEG_PLUGIN=ON `
+            -DNANOEM_FFMPEG_ROOT="${{ github.workspace }}/build/ffmpeg-win64" `
             -DNANOEM_INSTALL_GIF_PLUGIN=OFF `
             -DNANOEM_INSTALL_LSMASH_PLUGIN=ON `
             -DNANOEM_TARGET_COMPILER=vs2022 `
