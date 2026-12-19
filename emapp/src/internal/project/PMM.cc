@@ -119,6 +119,8 @@ struct PMM::Context {
 
     URI relativeFileURI() const;
     URI resolveFileURI(const nanoem_unicode_string_t *path) const;
+    URI resolveFileURI(const String &filePath) const;
+    URI resolveEffectMetadataURI(const char *value, String &decoded) const;
     bool loadEffectMetadata(Error &error, EffectMap &effectMap);
     void loadAllAccessories(const nanoem_document_t *document, OrderedDrawableList &drawables,
         PMMAccessoryHandleMap &accessoryHandles, Progress &progress, StringSet &reservedNameSet,
@@ -375,10 +377,8 @@ PMM::Context::EffectMap::compileEffect(
 void
 PMM::Context::EffectMap::loadAllObjectFilePaths(const ini_t *ini, const Context *parent)
 {
-    nanoem_unicode_string_factory_t *factory = m_project->unicodeStringFactory();
     int objectSectionIndex = ini_find_section(ini, "Object", 0);
     if (objectSectionIndex >= 0) {
-        StringUtils::UnicodeStringScope us(factory);
         int numObjects = ini_property_count(ini, objectSectionIndex);
         for (int i = 0; i < numObjects; i++) {
             const char *name = ini_property_name(ini, objectSectionIndex, i);
@@ -388,15 +388,11 @@ PMM::Context::EffectMap::loadAllObjectFilePaths(const ini_t *ini, const Context 
                 effectPropertyKey.append(name, name + 1);
                 name++;
             }
-            StringUtils::getUtf8String(
-                filePath, StringUtils::length(filePath), NANOEM_CODEC_TYPE_SJIS, factory, utf8FilePath);
-            if (StringUtils::tryGetString(factory, utf8FilePath, us)) {
-                const URI &fileURI = parent->resolveFileURI(us.value());
-                if (!fileURI.isEmpty()) {
-                    const String &filePath = fileURI.absolutePath();
-                    m_filePath2EffectPropertyKeys.insert(tinystl::make_pair(filePath, effectPropertyKey));
-                    m_effectPropertyKey2FilePaths.insert(tinystl::make_pair(effectPropertyKey, filePath));
-                }
+            const URI &fileURI = parent->resolveEffectMetadataURI(filePath, utf8FilePath);
+            if (!fileURI.isEmpty()) {
+                const String &path = fileURI.absolutePath();
+                m_filePath2EffectPropertyKeys.insert(tinystl::make_pair(path, effectPropertyKey));
+                m_effectPropertyKey2FilePaths.insert(tinystl::make_pair(effectPropertyKey, path));
             }
         }
     }
@@ -423,7 +419,6 @@ void
 PMM::Context::EffectMap::loadOffscreenEffectProperties(
     const ini_t *ini, int sectionIndex, const String &offscreenOwnerName, const Context *parent)
 {
-    nanoem_unicode_string_factory_t *factory = m_project->unicodeStringFactory();
     int numEffects = ini_property_count(ini, sectionIndex);
     for (int i = 0; i < numEffects; i++) {
         const char *name = ini_property_name(ini, sectionIndex, i);
@@ -433,13 +428,9 @@ PMM::Context::EffectMap::loadOffscreenEffectProperties(
             key.append(name, name + 1);
             name++;
         }
-        StringUtils::UnicodeStringScope us(factory);
-        StringUtils::getUtf8String(value, StringUtils::length(value), NANOEM_CODEC_TYPE_SJIS, factory, utf8Value);
-        if (StringUtils::tryGetString(factory, utf8Value, us)) {
-            const URI &fileURI = parent->resolveFileURI(us.value());
-            m_offscreenEffectProperties[offscreenOwnerName].insert(
-                tinystl::make_pair(key, fileURI.isEmpty() ? utf8Value : fileURI.absolutePath()));
-        }
+        const URI &fileURI = parent->resolveEffectMetadataURI(value, utf8Value);
+        m_offscreenEffectProperties[offscreenOwnerName].insert(
+            tinystl::make_pair(key, fileURI.isEmpty() ? utf8Value : fileURI.absolutePath()));
     }
 }
 
@@ -874,9 +865,45 @@ PMM::Context::relativeFileURI() const
 URI
 PMM::Context::resolveFileURI(const nanoem_unicode_string_t *path) const
 {
-    URI fileURI;
     String filePath;
     StringUtils::getUtf8String(path, m_project->unicodeStringFactory(), filePath);
+    return resolveFileURI(filePath);
+}
+
+URI
+PMM::Context::resolveEffectMetadataURI(const char *value, String &decoded) const
+{
+    StringUtils::getUtf8String(
+        value, StringUtils::length(value), NANOEM_CODEC_TYPE_SJIS, m_project->unicodeStringFactory(), decoded);
+    const URI original = resolveFileURI(decoded);
+#if BX_PLATFORM_WINDOWS
+    // A single EMM can mix Shift-JIS and GBK paths. Only override the Japanese
+    // interpretation when another encoding resolves to an existing file.
+    if (!StringUtils::equals(decoded.c_str(), value) && !FileUtils::exists(original)) {
+        const UINT codePages[] = { CP_UTF8, 936 };
+        for (UINT codePage : codePages) {
+            const int length = MultiByteToWideChar(codePage, MB_ERR_INVALID_CHARS, value, -1, nullptr, 0);
+            if (length > 1) {
+                MutableWideString wide;
+                wide.resize(length);
+                MultiByteToWideChar(codePage, MB_ERR_INVALID_CHARS, value, -1, wide.data(), length);
+                MutableString utf8;
+                StringUtils::getMultiBytesString(wide.data(), utf8);
+                const URI candidate = resolveFileURI(String(utf8.data()));
+                if (FileUtils::exists(candidate)) {
+                    return candidate;
+                }
+            }
+        }
+    }
+#endif
+    return original;
+}
+
+URI
+PMM::Context::resolveFileURI(const String &filePath) const
+{
+    URI fileURI;
     if (!filePath.empty()) {
         String canonicalizedPath;
         FileUtils::canonicalizePathSeparator(filePath, canonicalizedPath);

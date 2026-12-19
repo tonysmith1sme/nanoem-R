@@ -510,7 +510,7 @@ ini_t* ini_load( char const* data, void* memctx )
         while( *ptr )
             {
             /* trim leading whitespace */
-            while( *ptr && *ptr <=' ' )
+            while( *ptr && (unsigned char)*ptr <= ' ' )
                 ++ptr;
             
             /* done? */
@@ -547,15 +547,14 @@ ini_t* ini_load( char const* data, void* memctx )
                     {
                     l = (int)( ptr - start);
                     ++ptr;
-                    while( *ptr && *ptr <= ' ' && *ptr != '\n' ) 
+                    while( *ptr && (unsigned char)*ptr <= ' ' && *ptr != '\n' )
                         ptr++;
                     start2 = ptr;
                     while( *ptr && *ptr != '\n' )
                         ++ptr;
-                    while( *(--ptr) <= ' ' ) 
-                        (void)ptr;
-                    ptr++;
-                    ini_property_add( ini, s, start, l, start2, (int)( ptr - start2) );
+                    while( ptr > start2 && (unsigned char)ptr[-1] <= ' ' )
+                        --ptr;
+                    ini_property_add( ini, s, start, l, ptr == start2 ? "" : start2, (int)( ptr - start2) );
                     }
                 }
             }
