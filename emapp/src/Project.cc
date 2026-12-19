@@ -2694,7 +2694,8 @@ Project::resetAllPasses()
             m_viewportRenderSize = imageSize;
             internalResetAllRenderTargets(imageSize);
             m_viewportPrimaryPass.update(imageSize);
-            m_viewportSecondaryPass.update(imageSize);
+            // Screen textures only receive a copy of the resolved scene.
+            m_viewportSecondaryPass.update(imageSize, 1);
             m_viewportResolvedPass.update(imageSize, 1);
             if (imageSize != outputSize) {
                 m_viewportOutputPass.update(outputSize, 1);
@@ -7653,7 +7654,7 @@ Project::blitRenderPass(
                 destRenderPass.id != m_viewportSecondaryPass.m_handle.id) {
                 blitter->blit(drawQueue, tinystl::make_pair(m_viewportSecondaryPass.m_handle, kViewportSecondaryName),
                     tinystl::make_pair(sourceColorImage, kViewportPrimaryName), kRectCoordination,
-                    findRenderPassPixelFormat(m_viewportSecondaryPass.m_handle, sampleCount()));
+                    findRenderPassPixelFormat(m_viewportSecondaryPass.m_handle, 1));
                 sourceColorImage = m_viewportSecondaryPass.m_colorImage;
             }
             RenderPassBundleMap::const_iterator it = m_renderPassBundleMap.find(destRenderPass.id);
