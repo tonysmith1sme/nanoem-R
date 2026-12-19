@@ -24,7 +24,7 @@ else()
   set(NANOEM_WIN32_VERSION_PATCH "0")
   set(NANOEM_WIN32_VERSION_STRING "${NANOEM_BUNDLE_VERSION}")
 endif()
-set(NANOEM_WIN32_COPYRIGHT_STRING "Copyright 2015-${NANOEM_COPYRIGHT_YEAR} hkrn All Rights Reserved.")
+set(NANOEM_WIN32_COPYRIGHT_STRING "Copyright 2015-${NANOEM_COPYRIGHT_YEAR} hkrn All Rights Reserved. Copyright 2026-2027 tonysmith1sme All Rights Reserved.")
 configure_file(${CMAKE_CURRENT_SOURCE_DIR}/version.rc.in ${CMAKE_CURRENT_BINARY_DIR}/version.rc @ONLY)
 
 # configure

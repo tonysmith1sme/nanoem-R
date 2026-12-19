@@ -831,10 +831,12 @@ private:
 AboutDialog::AboutDialog(BaseApplicationService *applicationPtr)
     : NoActionDialog(applicationPtr)
 {
-    StringUtils::format(m_title, "About nanoem %s", nanoemGetVersionString());
+    StringUtils::format(m_title, "About nanoem-R %s", nanoemGetVersionString());
     String prefixText;
-    StringUtils::format(
-        prefixText, "Copyright (c) 2015-%s hkrn All rights reserved\n\n", nanoemGetCopyrightYearString());
+    StringUtils::format(prefixText,
+        "Copyright (c) 2015-%s hkrn All rights reserved\n"
+        "Copyright (c) 2026-2027 tonysmith1sme All rights reserved\n\n",
+        nanoemGetCopyrightYearString());
     m_text.assign(prefixText.c_str(), prefixText.c_str() + prefixText.size());
     m_text.push_back(0);
     const nanoem_u8_t *data = nullptr;
