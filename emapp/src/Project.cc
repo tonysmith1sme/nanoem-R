@@ -7586,7 +7586,11 @@ Project::loadAttachedDrawableEffect(IDrawable *drawable, bool enableSourceCache,
     // A sibling .fxn may contain shaders for another renderer. Choose one
     // product before loading anything, including when reusing a loaded effect.
     const bool enableEffectPlugin = isEffectPluginEnabled();
-    const URI sourceURI = enableEffectPlugin ? Effect::resolveSourceURI(m_fileManager, fileURI) : URI();
+    if (!enableEffectPlugin) {
+        // PMM defers all attachment resolution until it has parsed the .emm.
+        return false;
+    }
+    const URI sourceURI = Effect::resolveSourceURI(m_fileManager, fileURI);
     const URI resolvedURI = sourceURI.isEmpty() ? Effect::resolveURI(fileURI, Effect::kBinaryFileExtension) : sourceURI;
     Effect *effect = findEffect(resolvedURI);
     if (!effect) {

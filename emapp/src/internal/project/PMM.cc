@@ -81,6 +81,8 @@ struct PMM::Context {
         String resolveFilePath(const String &filePath) const;
         String findByName(const String &name, const String &offscreenOwnerName) const;
         TreeMap dump() const;
+        bool compileSource(const URI &fileURI, ByteArray &bytes, Progress &progress, Error &error);
+        void reportCompilationFailures() const;
 
     private:
         Effect *compileEffect(const String &filePath, effect::AttachmentType type, Progress &progress, Error &error);
@@ -98,6 +100,8 @@ struct PMM::Context {
         Project *m_project;
         StringMap m_effectPropertyKey2FilePaths;
         StringMap m_filePath2EffectPropertyKeys;
+        StringSet m_failedSources;
+        String m_compilationFailures;
         TreeMap m_offscreenEffectProperties;
     };
     typedef tinystl::vector<OrderedDrawable, TinySTLAllocator> OrderedDrawableList;
@@ -348,6 +352,45 @@ PMM::Context::EffectMap::dump() const
     return m_offscreenEffectProperties;
 }
 
+bool
+PMM::Context::EffectMap::compileSource(const URI &fileURI, ByteArray &bytes, Progress &progress, Error &error)
+{
+    // A single effect can be assigned to many objects and offscreen targets.
+    // Leave failed bindings alone and report each compiler error once per PMM.
+    if (m_failedSources.find(fileURI.absolutePath()) != m_failedSources.end()) {
+        return false;
+    }
+    Error compileError;
+    if (Effect::compileFromSource(
+            fileURI, m_project->fileManager(), m_project->isMipmapEnabled(), bytes, progress, compileError)) {
+        return true;
+    }
+    if (compileError.isCancelled()) {
+        error = compileError;
+    }
+    else {
+        m_failedSources.insert(fileURI.absolutePath());
+        if (m_compilationFailures.size() < Error::kMaxReasonLength) {
+            m_compilationFailures.append("\n");
+            m_compilationFailures.append(fileURI.absolutePathConstString());
+            m_compilationFailures.append("\n");
+            m_compilationFailures.append(compileError.reasonConstString());
+        }
+    }
+    return false;
+}
+
+void
+PMM::Context::EffectMap::reportCompilationFailures() const
+{
+    if (!m_failedSources.empty()) {
+        char message[Error::kMaxReasonLength];
+        StringUtils::format(message, sizeof(message), "PMM opened with %u effect(s) skipped.\n%s",
+            Inline::saturateInt32U(m_failedSources.size()), m_compilationFailures.c_str());
+        Error(message, nullptr, Error::kDomainTypePlugin).notify(m_project->eventPublisher());
+    }
+}
+
 Effect *
 PMM::Context::EffectMap::compileEffect(
     const String &filePath, effect::AttachmentType type, Progress &progress, Error &error)
@@ -360,8 +403,7 @@ PMM::Context::EffectMap::compileEffect(
         effect = m_project->findEffect(effectResolvedURI);
         if (!effect) {
             ByteArray bytes;
-            if (Effect::compileFromSource(
-                    effectResolvedURI, fileManager, m_project->isMipmapEnabled(), bytes, progress, error)) {
+            if (compileSource(effectResolvedURI, bytes, progress, error)) {
                 Effect *innerEffect = m_project->createEffect();
                 innerEffect->setName(effectResolvedURI.lastPathComponent());
                 bool succeeded = false;
@@ -439,7 +481,7 @@ PMM::Context::EffectMap::loadOffscreenEffectProperties(
         const char *name = ini_property_name(ini, sectionIndex, i);
         const char *value = ini_property_value(ini, sectionIndex, i);
         String utf8Value, key;
-        while (!bx::isSpace(*name)) {
+        while (*name && !bx::isSpace(*name)) {
             key.append(name, name + 1);
             name++;
         }
@@ -467,9 +509,14 @@ PMM::Context::EffectMap::attachOffscreenRenderTargetEffect(Effect *effect, const
     }
     if (drawable) {
         Effect *innerEffect = compileEffect(filePath, effect::kAttachmentTypeOffscreenPassive, progress, innerError);
-        m_project->setOffscreenPassiveRenderTargetEffect(offscreenOwnerName, drawable, innerEffect);
+        if (innerEffect || filePath.empty() || StringUtils::equalsIgnoreCase(filePath.c_str(), "none")) {
+            m_project->setOffscreenPassiveRenderTargetEffect(offscreenOwnerName, drawable, innerEffect);
+        }
     }
-    if (effect && innerError.hasReason()) {
+    if (innerError.isCancelled()) {
+        error = innerError;
+    }
+    else if (effect && innerError.hasReason()) {
         effect->setEnabled(false);
         error = innerError;
     }
@@ -733,6 +780,9 @@ PMM::Context::load(const nanoem_u8_t *data, size_t size, Error &error, Project::
             }
         }
         progress.complete();
+        if (status == NANOEM_STATUS_SUCCESS && !error.isCancelled() && !error.hasReason()) {
+            effectMap.reportCompilationFailures();
+        }
     }
     nanoemDocumentDestroy(document);
     nanoemBufferDestroy(buffer);
@@ -926,8 +976,7 @@ PMM::Context::loadDefaultEffect(Progress &progress, Error &error, EffectMap &eff
                   &resolvedURI = Effect::resolveSourceURI(fileManager, fileURI);
         if (!resolvedURI.isEmpty()) {
             ByteArray bytes;
-            if (Effect::compileFromSource(
-                    resolvedURI, fileManager, m_project->isMipmapEnabled(), bytes, progress, error)) {
+            if (effectMap.compileSource(resolvedURI, bytes, progress, error)) {
                 Effect *effect = m_project->createEffect();
                 bool attached = false;
                 effect->setName(resolvedURI.lastPathComponent());
