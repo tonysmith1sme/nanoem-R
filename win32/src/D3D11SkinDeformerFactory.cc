@@ -175,6 +175,9 @@ D3D11SkinDeformerFactory::Deformer::~Deformer()
     COMInline::safeRelease(m_vertexBufferView);
     COMInline::safeRelease(m_sdefBuffer);
     COMInline::safeRelease(m_sdefBufferView);
+    COMInline::safeRelease(m_morphWeightBufferView);
+    COMInline::safeRelease(m_morphWeightBuffer);
+    COMInline::safeRelease(m_constantBuffer);
 }
 
 sg_buffer
@@ -204,6 +207,8 @@ void
 D3D11SkinDeformerFactory::Deformer::rebuildAllBones()
 {
     m_bones.clear();
+    COMInline::safeRelease(m_matrixBufferView);
+    COMInline::safeRelease(m_matrixBuffer);
 }
 
 void
@@ -223,6 +228,10 @@ D3D11SkinDeformerFactory::Deformer::execute(int bufferIndex)
     nanoemModelGetAllVertexObjects(m_model->data(), &numVertices);
     updateMatrixBuffer(error);
     updateMorphWeightBuffer(error);
+    if (!m_matrixBufferView || !m_morphWeightBufferView) {
+        SG_POP_GROUP();
+        return;
+    }
     {
         struct {
             uint32_t m_numVertices;
@@ -254,7 +263,7 @@ D3D11SkinDeformerFactory::Deformer::execute(int bufferIndex)
     context->CSSetShaderResources(3, 1, &m_sdefBufferView);
     context->CSSetShaderResources(4, 1, &m_morphWeightBufferView);
     context->CSSetUnorderedAccessViews(0, 1, &m_outputBuffersView[bufferIndex], nullptr);
-    UINT numThreads = UINT(numVertices / 256) + 1;
+    UINT numThreads = UINT((numVertices + 255) / 256);
     context->Dispatch(numThreads, 1, 1);
     ID3D11UnorderedAccessView *nullUAV = nullptr;
     context->CSSetUnorderedAccessViews(0, 1, &nullUAV, nullptr);
@@ -362,8 +371,10 @@ D3D11SkinDeformerFactory::Deformer::updateMatrixBuffer(Error &error)
         }
         createMatrixBuffer(numBones, error);
     }
-    BatchUpdateMatrixBufferRunner runner(m_parent->m_context, m_matrixBuffer, m_bones.data());
-    runner.execute(m_bones.size());
+    if (m_matrixBuffer) {
+        BatchUpdateMatrixBufferRunner runner(m_parent->m_context, m_matrixBuffer, m_bones.data());
+        runner.execute(m_bones.size());
+    }
 }
 
 void
@@ -371,15 +382,20 @@ D3D11SkinDeformerFactory::Deformer::updateMorphWeightBuffer(Error &error)
 {
     nanoem_rsize_t numMorphs;
     auto morphs = nanoemModelGetAllMorphObjects(m_model->data(), &numMorphs);
-    if (m_morphs.empty()) {
+    /* Empty morph lists still have a single zero-weight slot. */
+    if (!m_morphWeightBuffer || m_morphs.size() != numMorphs) {
+        COMInline::safeRelease(m_morphWeightBufferView);
+        COMInline::safeRelease(m_morphWeightBuffer);
         m_morphs.resize(numMorphs);
         for (nanoem_rsize_t i = 0; i < numMorphs; i++) {
             m_morphs[i] = model::Morph::cast(morphs[i]);
         }
         createMorphWeightBuffer(numMorphs, error);
     }
-    BatchUpdateMorphWeightBufferRunner runner(m_parent->m_context, m_morphWeightBuffer, m_morphs.data());
-    runner.execute(numMorphs);
+    if (m_morphWeightBuffer) {
+        BatchUpdateMorphWeightBufferRunner runner(m_parent->m_context, m_morphWeightBuffer, m_morphs.data());
+        runner.execute(numMorphs);
+    }
 }
 
 void
