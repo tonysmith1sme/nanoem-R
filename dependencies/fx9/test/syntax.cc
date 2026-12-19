@@ -111,6 +111,53 @@ TEST_CASE("ray-mmd HLSL preserves configured occlusion and caps only large shado
     CHECK(hlsl.find("#if SUN_SHADOW_QUALITY > 3\n#undef SUN_SHADOW_QUALITY") != std::string::npos);
 }
 
+TEST_CASE("ray-mmd Metal preserves lighting and lower shadow settings in included profiles", "[fx9][ray-mmd]")
+{
+    const int quality = GENERATE(0, 2, 5);
+    const std::string config = "#define SUN_SHADOW_QUALITY " + std::to_string(quality) + R"(
+#define SSDO_QUALITY 5
+#define IBL_QUALITY 2
+#define OUTLINE_QUALITY 3
+#define MULTI_LIGHT_ENABLE 1
+#define SSR_QUALITY 2
+#define SSSS_QUALITY 1
+#define HDR_BLOOM_MODE 4
+)";
+    const char *source = R"(
+#include "ray.conf"
+#if SUN_SHADOW_QUALITY != EXPECTED_SHADOW || SSDO_QUALITY != 5 || OUTLINE_QUALITY != 3
+#error unexpected shadow or outline settings
+#endif
+#if IBL_QUALITY != 2 || MULTI_LIGHT_ENABLE != 1 || SSR_QUALITY != 2 || SSSS_QUALITY != 1 || HDR_BLOOM_MODE != 4
+#error unexpected lighting settings
+#endif
+float4 vs(float4 p : POSITION) : POSITION { return p; }
+float4 ps() : COLOR0 { return 1; }
+technique Main {
+    pass SSDO {
+        VertexShader = compile vs_3_0 vs();
+        PixelShader = compile ps_3_0 ps();
+    }
+}
+)";
+    Compiler::initialize();
+    Compiler::EffectProduct product;
+    bool compiled;
+    {
+        Compiler compiler(ECoreProfile, EShMsgDefault);
+        compiler.setTargetLanguage(Compiler::kLanguageTypeMSL);
+        compiler.setDefineMacro("EXPECTED_SHADOW", std::to_string(quality > 3 ? 3 : quality));
+        compiler.addIncludeSource("ray-mmd-1.5.2/ray.conf", config);
+        compiled = compiler.compile(source, "ray-mmd-1.5.2/ray.fx", product);
+    }
+    Compiler::terminate();
+    INFO(product.sink.info);
+    INFO(product.sink.builder);
+    REQUIRE(compiled);
+    REQUIRE(product.hasAllPassCompiled());
+    REQUIRE_FALSE(product.message.empty());
+}
+
 TEST_CASE("syntax")
 {
     static const std::vector<std::string> kEffectNames = {

@@ -381,17 +381,7 @@ runLegacyEffectRules(const std::string &source)
 /* -------------------------------------------------------------------------- */
 
 std::string
-replaceRayMMDIntegerDefine(
-    const std::string &source, const char *name, int value, const std::regex_constants::syntax_option_type flags)
-{
-    std::ostringstream pattern, replacement;
-    pattern << "(^|\\n)([ \\t]*#define[ \\t]+" << name << "[ \\t]+)[0-9]+([ \\t]*(?://[^\\n]*)?)";
-    replacement << "$1$2" << value << "$3";
-    return std::regex_replace(source, std::regex(pattern.str(), flags), replacement.str());
-}
-
-std::string
-applyRayMMDMetalHeavySamplingRules(const std::string &path, const std::string &source)
+applyRayMMDLoopHints(const std::string &path, const std::string &source)
 {
     if (!isRayMMDShaderSourcePath(path)) {
         return source;
@@ -404,39 +394,15 @@ applyRayMMDMetalHeavySamplingRules(const std::string &path, const std::string &s
     patched = std::regex_replace(patched,
         std::regex(R"(#\s*define\s+SSDO_UNROLL\s*(?:\r?\n))", std::regex_constants::icase),
         "#define SSDO_UNROLL [loop]\n");
-    patched = std::regex_replace(patched,
-        std::regex(R"(#\s*define\s+SSR_SAMPLER_COUNT\s+64\b)", std::regex_constants::icase),
-        "#define SSR_SAMPLER_COUNT 48");
-    patched = std::regex_replace(patched,
-        std::regex(R"(#\s*define\s+SSR_SAMPLER_COUNT\s+128\b)", std::regex_constants::icase),
-        "#define SSR_SAMPLER_COUNT 64");
     return patched;
 }
 
 std::string
 injectRayMMDConfigurationOverride(const std::string &source)
 {
-    /* Quality caps for Metal/HLSL backends after ray.conf is included.
-       Kept as preprocessor so one source tree still works on DX9 MME. */
+    /* Keep the existing D3D11 compatibility profile local to the main effect.
+       The Metal profile lives in ray.conf so relative includes agree with ray.fx. */
     static const char *kRayMMDBackendConfigurationOverride =
-        "\n#if NANOEM_OUTPUT_SHADER_LANGUAGE_MSL\n"
-        "#undef SUN_SHADOW_QUALITY\n"
-        "#define SUN_SHADOW_QUALITY 3\n"
-        "#undef IBL_QUALITY\n"
-        "#define IBL_QUALITY 1\n"
-        "#undef MULTI_LIGHT_ENABLE\n"
-        "#define MULTI_LIGHT_ENABLE 0\n"
-        "#undef SSDO_QUALITY\n"
-        "#define SSDO_QUALITY 0\n"
-        "#undef SSR_QUALITY\n"
-        "#define SSR_QUALITY 0\n"
-        "#undef SSSS_QUALITY\n"
-        "#define SSSS_QUALITY 0\n"
-        "#undef HDR_BLOOM_MODE\n"
-        "#define HDR_BLOOM_MODE 0\n"
-        "#undef OUTLINE_QUALITY\n"
-        "#define OUTLINE_QUALITY 1\n"
-        "#endif\n"
         "\n#if NANOEM_OUTPUT_SHADER_LANGUAGE_HLSL\n"
         "#if SUN_SHADOW_QUALITY > 3\n"
         "#undef SUN_SHADOW_QUALITY\n"
@@ -510,9 +476,17 @@ applyRayMMDCompatibilityRules(const std::string &path, const std::string &source
     }
     std::string patched(source);
     if (endsWithIgnoreCase(path, "ray.conf")) {
-        const std::regex_constants::syntax_option_type flags =
-            std::regex_constants::ECMAScript | std::regex_constants::icase;
-        patched = replaceRayMMDIntegerDefine(patched, "OUTLINE_QUALITY", 1, flags);
+        // Four 8192-square shadow cascades alone can exhaust unified memory.
+        // Cap only oversized cascades and honor the authored Metal lighting passes.
+        patched.append("\n#if NANOEM_OUTPUT_SHADER_LANGUAGE_MSL\n"
+                       "#if SUN_SHADOW_QUALITY > 3\n"
+                       "#undef SUN_SHADOW_QUALITY\n"
+                       "#define SUN_SHADOW_QUALITY 3\n"
+                       "#endif\n"
+                       "#elif defined(OUTLINE_QUALITY)\n"
+                       "#undef OUTLINE_QUALITY\n"
+                       "#define OUTLINE_QUALITY 1\n"
+                       "#endif\n");
     }
     if (endsWithIgnoreCase(path, "PostProcessDiffusion.fxsub")) {
         patched = std::string("#if !defined(SSDO_QUALITY) || SSDO_QUALITY == 0\n"
@@ -593,7 +567,7 @@ applyRayMMDCompatibilityRules(const std::string &path, const std::string &source
     patched = std::regex_replace(patched,
         std::regex(R"(SHKernel\s*\[\s*([^\]]+)\s*\]\s*\[\s*([^\]]+)\s*\])", std::regex_constants::icase),
         "SHKernel[(($1) * 9) + ($2)]");
-    patched = applyRayMMDMetalHeavySamplingRules(path, patched);
+    patched = applyRayMMDLoopHints(path, patched);
     return patched;
 }
 
