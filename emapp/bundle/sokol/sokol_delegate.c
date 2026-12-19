@@ -42,6 +42,7 @@ static sgx_logger_t g_sgx_logger = sgx_logger_default;
 #include "sokol/sokol_gfx.h"
 
 #if defined(SOKOL_D3D11)
+static void sgx_release_readback(sg_pass pass);
 static sg_image sgx_make_shared_texture(const sg_image_desc *desc);
 #endif
 
@@ -179,6 +180,9 @@ sgx_destroy_pipeline(sg_pipeline pip)
 SGX_API_DECL void APIENTRY
 sgx_destroy_pass(sg_pass pass)
 {
+#if defined(SOKOL_D3D11)
+    sgx_release_readback(pass);
+#endif
     sg_destroy_pass(pass);
 }
 

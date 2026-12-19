@@ -79,8 +79,22 @@ appendSuffix(const char *text, size_t length, const wchar_t *suffix, int *size)
     return name;
 }
 
+// A pass has immutable attachments, so its staging texture stays compatible until destruction.
+static sg_pass g_readback_pass;
+static ID3D11Texture2D *g_readback_texture;
+
 static void
-sgx_read_image_core(const _sg_image_t *image, void *data, size_t size)
+sgx_release_readback(sg_pass pass)
+{
+    if (g_readback_texture && g_readback_pass.id == pass.id) {
+        g_readback_texture->lpVtbl->Release(g_readback_texture);
+        g_readback_texture = NULL;
+        g_readback_pass.id = SG_INVALID_ID;
+    }
+}
+
+static void
+sgx_read_image_core(const _sg_image_t *image, sg_pass pass, void *data, size_t size)
 {
     if (!image || !data || !size || !image->d3d11.tex2d) {
         return;
@@ -98,8 +112,20 @@ sgx_read_image_core(const _sg_image_t *image, void *data, size_t size)
     desc.SampleDesc.Count = 1;
     desc.SampleDesc.Quality = 0;
     ID3D11Texture2D *stg_tex = NULL;
-    if (FAILED(_sg.d3d11.dev->lpVtbl->CreateTexture2D(_sg.d3d11.dev, &desc, 0, &stg_tex))) {
-        return;
+    if (pass.id != SG_INVALID_ID && pass.id == g_readback_pass.id) {
+        stg_tex = g_readback_texture;
+    }
+    else {
+        if (pass.id != SG_INVALID_ID) {
+            sgx_release_readback(g_readback_pass);
+        }
+        if (FAILED(_sg.d3d11.dev->lpVtbl->CreateTexture2D(_sg.d3d11.dev, &desc, 0, &stg_tex))) {
+            return;
+        }
+        if (pass.id != SG_INVALID_ID) {
+            g_readback_pass = pass;
+            g_readback_texture = stg_tex;
+        }
     }
     // The source may have more mip levels than the staging texture.
     ID3D11Resource *dst_res = (ID3D11Resource *) stg_tex;
@@ -118,7 +144,9 @@ sgx_read_image_core(const _sg_image_t *image, void *data, size_t size)
         }
         _sg.d3d11.ctx->lpVtbl->Unmap(_sg.d3d11.ctx, dst_res, 0);
     }
-    stg_tex->lpVtbl->Release(stg_tex);
+    if (pass.id == SG_INVALID_ID) {
+        stg_tex->lpVtbl->Release(stg_tex);
+    }
 }
 
 SGX_API_DECL void APIENTRY
@@ -131,6 +159,7 @@ sgx_setup(const sg_desc *desc)
 SGX_API_DECL void APIENTRY
 sgx_shutdown(void)
 {
+    sgx_release_readback(g_readback_pass);
     memset(g_textures, 0, sizeof(g_textures));
     if (g_sha256) {
         BCryptCloseAlgorithmProvider(g_sha256, 0);
@@ -385,7 +414,8 @@ sgx_read_image(sg_image image, sg_buffer buffer, void *data, size_t size)
     _SOKOL_UNUSED(buffer);
     const _sg_image_t *ptr = _sg_lookup_image(&_sg.pools, image.id);
     if (ptr) {
-        sgx_read_image_core(ptr, data, size);
+        const sg_pass invalid = { SG_INVALID_ID };
+        sgx_read_image_core(ptr, invalid, data, size);
     }
 }
 
@@ -396,7 +426,7 @@ sgx_read_pass(sg_pass pass, sg_buffer buffer, void *data, size_t size)
     const _sg_pass_t *ptr = _sg_lookup_pass(&_sg.pools, pass.id);
     if (ptr) {
         const _sg_image_t *image = _sg_lookup_image(&_sg.pools, ptr->cmn.color_atts[0].image_id.id);
-        sgx_read_image_core(image, data, size);
+        sgx_read_image_core(image, pass, data, size);
     }
 }
 
