@@ -67,6 +67,7 @@ struct PMM::Context {
         int m_drawIndex;
         int m_transformIndex;
     };
+    typedef tinystl::unordered_map<String, unsigned, TinySTLAllocator> PathCodePageMap;
     class EffectMap {
     public:
         typedef tinystl::unordered_map<String, StringMap, TinySTLAllocator> TreeMap;
@@ -102,6 +103,8 @@ struct PMM::Context {
         tinystl::unordered_map<String, IDrawable *, TinySTLAllocator> m_drawablesByKey;
         Project::IDiagnostics *m_diagnostics = nullptr;
         StringSet m_failedSources;
+        StringSet m_missingSources;
+        PathCodePageMap m_pathCodePages;
         String m_compilationFailures;
         TreeMap m_offscreenEffectProperties;
     };
@@ -124,7 +127,7 @@ struct PMM::Context {
     URI relativeFileURI() const;
     URI resolveFileURI(const nanoem_unicode_string_t *path, const char *original = nullptr) const;
     URI resolveFileURI(const String &filePath) const;
-    URI resolveEffectMetadataURI(const char *value, String &decoded) const;
+    URI resolveEffectMetadataURI(const char *value, String &decoded, PathCodePageMap *hints = nullptr) const;
     bool loadEffectMetadata(Error &error, EffectMap &effectMap);
     void loadAllAccessories(const nanoem_document_t *document, OrderedDrawableList &drawables,
         PMMAccessoryHandleMap &accessoryHandles, Progress &progress, StringSet &reservedNameSet,
@@ -419,7 +422,8 @@ PMM::Context::EffectMap::compileEffect(
     // Several drawables and render targets may reference the same source.
     if (sourceURI.isEmpty() && !filePath.empty() &&
         !StringUtils::equalsIgnoreCase(filePath.c_str(), "none") &&
-        !StringUtils::equalsIgnoreCase(filePath.c_str(), "hide") && !FileUtils::exists(filePath.c_str())) {
+        !StringUtils::equalsIgnoreCase(filePath.c_str(), "hide") && !FileUtils::exists(filePath.c_str()) &&
+        m_missingSources.insert(filePath).second) {
         const URI missing = URI::createFromFilePath(filePath);
         m_project->reportEffectError(missing, "Effect file not found");
         if (m_diagnostics) {
@@ -470,7 +474,7 @@ PMM::Context::EffectMap::loadAllObjectFilePaths(const ini_t *ini, const Context 
                 effectPropertyKey.append(name, name + 1);
                 name++;
             }
-            const URI &fileURI = parent->resolveEffectMetadataURI(filePath, utf8FilePath);
+            const URI &fileURI = parent->resolveEffectMetadataURI(filePath, utf8FilePath, &m_pathCodePages);
             if (!fileURI.isEmpty()) {
                 const String &path = fileURI.absolutePath();
                 m_filePath2EffectPropertyKeys[path].push_back(effectPropertyKey);
@@ -510,7 +514,7 @@ PMM::Context::EffectMap::loadOffscreenEffectProperties(
             key.append(name, name + 1);
             name++;
         }
-        const URI &fileURI = parent->resolveEffectMetadataURI(value, utf8Value);
+        const URI &fileURI = parent->resolveEffectMetadataURI(value, utf8Value, &m_pathCodePages);
         m_offscreenEffectProperties[offscreenOwnerName].insert(
             tinystl::make_pair(key, fileURI.isEmpty() ? utf8Value : fileURI.absolutePath()));
     }
@@ -987,15 +991,39 @@ PMM::Context::resolveFileURI(const nanoem_unicode_string_t *path, const char *or
 }
 
 URI
-PMM::Context::resolveEffectMetadataURI(const char *value, String &decoded) const
+PMM::Context::resolveEffectMetadataURI(const char *value, String &decoded, PathCodePageMap *hints) const
 {
     StringUtils::getUtf8String(
         value, StringUtils::length(value), NANOEM_CODEC_TYPE_SJIS, m_project->unicodeStringFactory(), decoded);
     const URI original = resolveFileURI(decoded);
 #if BX_PLATFORM_WINDOWS
-    // A single EMM can mix Shift-JIS and GBK paths. Only override the Japanese
-    // interpretation when another encoding resolves to an existing file.
-    if (!StringUtils::equals(decoded.c_str(), value) && !FileUtils::exists(original)) {
+    // Existing files take precedence over all encoding guesses. Cache only
+    // non-ASCII paths within this EMM, which can mix several encodings.
+    if (!StringUtils::equals(decoded.c_str(), value)) {
+        if (FileUtils::exists(original)) {
+            if (hints) {
+                (*hints)[value] = 932;
+            }
+            return original;
+        }
+        unsigned preferred = 0;
+        if (hints) {
+            size_t longest = 0;
+            for (const auto &entry : *hints) {
+                const char *other = entry.first.c_str();
+                size_t n = 0, nonASCII = 0;
+                while (value[n] && value[n] == other[n]) {
+                    nonASCII += static_cast<unsigned char>(value[n++]) >= 0x80;
+                }
+                // A shared drive or an ASCII root alone says nothing about
+                // the code page of the missing directory or filename.
+                if (nonASCII >= 2 && n > longest) {
+                    longest = n;
+                    preferred = entry.second;
+                }
+            }
+        }
+        String fallback;
         const UINT codePages[] = { CP_UTF8, 936 };
         for (UINT codePage : codePages) {
             const int length = MultiByteToWideChar(codePage, MB_ERR_INVALID_CHARS, value, -1, nullptr, 0);
@@ -1005,13 +1033,27 @@ PMM::Context::resolveEffectMetadataURI(const char *value, String &decoded) const
                 MultiByteToWideChar(codePage, MB_ERR_INVALID_CHARS, value, -1, wide.data(), length);
                 MutableString utf8;
                 StringUtils::getMultiBytesString(wide.data(), utf8);
-                const URI candidate = resolveFileURI(String(utf8.data()));
+                const String path(utf8.data());
+                const URI candidate = resolveFileURI(path);
                 if (FileUtils::exists(candidate)) {
+                    decoded = path;
+                    if (hints) {
+                        (*hints)[value] = codePage;
+                    }
                     return candidate;
+                }
+                if (hints && (codePage == preferred || (!preferred && codePage == CP_UTF8))) {
+                    fallback = path;
                 }
             }
         }
+        if (!fallback.empty()) {
+            decoded = fallback;
+            return resolveFileURI(decoded);
+        }
     }
+#else
+    BX_UNUSED_1(hints);
 #endif
     return original;
 }

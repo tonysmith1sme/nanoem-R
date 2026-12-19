@@ -509,12 +509,16 @@ TEST_CASE("project_load_pmm_resolves_mixed_encodings_per_emm_material_path", "[e
     TestScope scope;
     Error error;
     const URI uri = URI::createFromFilePath(NANOEM_TEST_OUTPUT_PATH "/mixed-encodings.pmm");
-    const char *models[] = { "eye-gbk.pmx", "eye-sjis.pmx", "eye-utf8.pmx" };
+    const char *models[] = { "eye-gbk.pmx", "eye-sjis.pmx", "eye-utf8.pmx", "duplicate.pmx" };
     const char *sources[] = { "\xe6\x9e\x9c\xe5\x86\xbb\xe7\x9c\xbcMME.fx", "\xe7\x9e\xb3.fx",
-        "\xe7\x9c\xbc\xe7\x99\xbd.fx" };
+        "\xe7\x9c\xbc\xe7\x99\xbd.fx", "duplicate.fx" };
     const char emm[] = "[Object]\nPmd1=\xce\xd2\xcf\xeb\xca\xbd" "1.pmx\nPmd2=eye-sjis.pmx\nPmd3=eye-utf8.pmx\n"
+                       "Pmd4=duplicate.pmx\n"
                        "[Effect]\nPmd1[0]=\xb9\xfb\xb6\xb3\xd1\xdbMME.fx\nPmd2[0]=\x93\xb5.fx\n"
-                       "Pmd3[0]=\xe7\x9c\xbc\xe7\x99\xbd.fx\n";
+                       "Pmd3[0]=\xe7\x9c\xbc\xe7\x99\xbd.fx\n"
+                       "Pmd1=\xce\xd2\xcf\xeb\xca\xbd-missing.fx\nPmd2=\x93\xb5-missing.fx\n"
+                       "Pmd3=\xe7\x9c\xbc\xe7\x99\xbd-missing.fx\n"
+                       "Pmd4=\xce\xd2\xcf\xeb\xca\xbd-missing.fx\nPmd4[0]=duplicate.fx\n";
     const char fx[] = "float4 vs(float4 p:POSITION):POSITION{return p;}\n"
                       "float4 ps():COLOR0{return 1;}\n"
                       "technique T{pass P{VertexShader=compile vs_3_0 vs();PixelShader=compile ps_3_0 ps();}}";
@@ -568,7 +572,33 @@ TEST_CASE("project_load_pmm_resolves_mixed_encodings_per_emm_material_path", "[e
         Project *project = context->m_project;
         project->setFileURI(uri);
         internal::project::PMM pmm(project);
-        REQUIRE(pmm.load(bytes.data(), bytes.size(), error, nullptr));
+        struct Diagnostics : Project::IDiagnostics {
+            void addNotFoundFileURI(const URI &file) NANOEM_DECL_OVERRIDE
+            {
+                m_paths.push_back(file.lastPathComponent());
+            }
+            void addDigestMismatchFileURI(const URI &) NANOEM_DECL_OVERRIDE
+            {
+            }
+            StringList m_paths;
+        } diagnostics;
+        REQUIRE(pmm.load(bytes.data(), bytes.size(), error, &diagnostics));
+        REQUIRE(diagnostics.m_paths.size() == 3);
+        REQUIRE(project->effectErrors().size() == 3);
+        const char *missing[] = { u8"\u6211\u60f3\u5f0f-missing.fx", u8"\u77b3-missing.fx", u8"\u773c\u767d-missing.fx" };
+        for (const char *path : missing) {
+            INFO(path);
+            int count = 0;
+            for (const String &message : project->effectErrors()) {
+                count += strstr(message.c_str(), path) != nullptr;
+            }
+            CHECK(count == 1);
+            count = 0;
+            for (const String &entry : diagnostics.m_paths) {
+                count += entry == String(path);
+            }
+            CHECK(count == 1);
+        }
         REQUIRE(project->allModels()->size() == BX_COUNTOF(models));
         for (size_t i = 0; i < BX_COUNTOF(models); i++) {
             INFO(models[i]);
