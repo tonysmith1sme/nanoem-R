@@ -91,6 +91,8 @@ struct BatchUpdateMorphWeightBufferRunner {
         D3D11_MAPPED_SUBRESOURCE sd = {};
         if (m_context->Map(m_buffer, 0, D3D11_MAP_WRITE_DISCARD, 0, &sd) == S_OK) {
             auto weights = reinterpret_cast<nanoem_f32_t *>(sd.pData);
+            /* Vertex deltas store one-based morph indices. Zero denotes padding. */
+            weights[0] = 0.0f;
 #if defined(NANOEM_ENABLE_TBB)
             tbb::parallel_for(tbb::blocked_range<nanoem_rsize_t>(0, numMorphs),
                 [this, weights](const tbb::blocked_range<nanoem_rsize_t> &range) {
@@ -102,7 +104,7 @@ struct BatchUpdateMorphWeightBufferRunner {
 #else
             for (nanoem_rsize_t i = 0; i < numMorphs; i++) {
                 const model::Morph *morph = m_morphs[i];
-                weights[i] = morph->weight();
+                weights[i + 1] = morph->weight();
             }
 #endif /* NANOEM_ENABLE_TBB */
             m_context->Unmap(m_buffer, 0);
