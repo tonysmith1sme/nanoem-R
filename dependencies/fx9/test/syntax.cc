@@ -108,7 +108,23 @@ TEST_CASE("ray-mmd HLSL preserves configured occlusion and caps only large shado
     REQUIRE(start != std::string::npos);
     const auto hlsl = source.substr(start);
     CHECK(hlsl.find("#undef SSDO_QUALITY") == std::string::npos);
+    CHECK(hlsl.find("#undef MULTI_LIGHT_ENABLE") == std::string::npos);
+    CHECK(hlsl.find("#undef IBL_QUALITY") == std::string::npos);
+    CHECK(hlsl.find("#undef SSR_QUALITY") == std::string::npos);
+    CHECK(hlsl.find("#undef SSSS_QUALITY") == std::string::npos);
+    CHECK(hlsl.find("#undef HDR_BLOOM_MODE") == std::string::npos);
     CHECK(hlsl.find("#if SUN_SHADOW_QUALITY > 3\n#undef SUN_SHADOW_QUALITY") != std::string::npos);
+}
+
+TEST_CASE("ray-mmd blends emission with decoded transparency", "[fx9][ray-mmd]")
+{
+    const std::string source = "DecodeGbuffer(MRT5, MRT6, MRT7, MRT8, material);\n"
+                               "lighting += lerp(emissive0, emissive1, MRT8.a);";
+    const std::string path = "ray-mmd-1.5.2/Shader/ShadingMaterials.fxsub";
+    const std::string output = translation::prepareEffectSource(path, source);
+    CHECK(output.find("lerp(emissive0, emissive1, saturate(material.alpha))") != std::string::npos);
+    CHECK(translation::prepareEffectSource(path, output) == output);
+    CHECK(translation::prepareEffectSource("other/ShadingMaterials.fxsub", source) == source);
 }
 
 TEST_CASE("ray-mmd Metal preserves lighting and lower shadow settings in included profiles", "[fx9][ray-mmd]")
