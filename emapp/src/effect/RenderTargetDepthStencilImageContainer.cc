@@ -95,11 +95,13 @@ RenderTargetDepthStencilImageContainer::resizeWithScale(const Vector2UI16 &size,
         const nanoem_f32_t ratio = maxImageSize > 0 && currentMaxSize > maxImageSize ?
             nanoem_f32_t(maxImageSize) / currentMaxSize :
             1.0f;
-        m_depthStencilImageDescription.width = Inline::saturateInt32(
-            glm::max(Inline::roundInt32(newSize.x * ratio), nanoem_u32_t(1)));
-        m_depthStencilImageDescription.height = Inline::saturateInt32(
-            glm::max(Inline::roundInt32(newSize.y * ratio), nanoem_u32_t(1)));
-        m_dirty = true;
+        newSize.x = Inline::saturateInt32(glm::max(Inline::roundInt32(newSize.x * ratio), nanoem_u32_t(1)));
+        newSize.y = Inline::saturateInt32(glm::max(Inline::roundInt32(newSize.y * ratio), nanoem_u32_t(1)));
+        if (newSize.x != m_depthStencilImageDescription.width || newSize.y != m_depthStencilImageDescription.height) {
+            m_depthStencilImageDescription.width = newSize.x;
+            m_depthStencilImageDescription.height = newSize.y;
+            m_dirty = true;
+        }
     }
 }
 

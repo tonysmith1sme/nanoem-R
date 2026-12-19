@@ -100,8 +100,10 @@ RenderTargetColorImageContainer::resizeWithScale(const Vector2UI16 &size, int ma
             1.0f;
         newSize.x = Inline::saturateInt32(glm::max(Inline::roundInt32(newSize.x * ratio), nanoem_u32_t(1)));
         newSize.y = Inline::saturateInt32(glm::max(Inline::roundInt32(newSize.y * ratio), nanoem_u32_t(1)));
-        resizeColorImageDescription(newSize.x, newSize.y);
-        m_dirty = true;
+        if (newSize.x != m_colorImageDescription.width || newSize.y != m_colorImageDescription.height) {
+            resizeColorImageDescription(newSize.x, newSize.y);
+            m_dirty = true;
+        }
     }
 }
 

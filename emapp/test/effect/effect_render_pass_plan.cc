@@ -6,6 +6,7 @@
 
 #include "emapp/Effect.h"
 #include "emapp/effect/RenderTargetColorImageContainer.h"
+#include "emapp/effect/RenderTargetDepthStencilImageContainer.h"
 #include "emapp/effect/RenderTargetNormalizer.h"
 #include "emapp/effect/TextureUtils.h"
 #include "emapp/internal/RenderPassOrder.h"
@@ -120,6 +121,49 @@ TEST_CASE("effect_immutable_mipmaps_include_odd_edges_and_filter_in_linear_space
     desc.data.subimage[0][0].size = 4;
     effect::TextureUtils::generateMipmaps(desc, storage);
     CHECK(desc.num_mipmaps == 1);
+}
+
+TEST_CASE("effect_scaled_targets_are_reused_only_for_unchanged_sizes_and_samples", "[emapp][effect]")
+{
+    test::TestScope scope;
+    auto context = scope.createProject();
+    Effect *owner = context->m_project->createEffect();
+    effect::RenderTargetColorImageContainer color("Screen");
+    effect::RenderTargetDepthStencilImageContainer depth("Depth");
+    color.setAntialiasEnabled(false);
+    color.create(owner, Vector2UI16(32, 16), Vector2(0.5f), 1, 1, SG_PIXELFORMAT_RGBA8);
+    depth.configure(Vector2UI16(32, 16), Vector2(0.5f), 1, 1, SG_PIXELFORMAT_DEPTH_STENCIL);
+    const sg_image firstColor = color.colorImageHandle();
+    const sg_image firstDepth = depth.findImage(owner, color.colorImageDescription());
+    REQUIRE(sg::is_valid(firstColor));
+    REQUIRE(sg::is_valid(firstDepth));
+    const auto reset = [&](Vector2UI16 size, int samples) {
+        color.resizeWithScale(size, 0);
+        color.setSampleCount(samples);
+        color.invalidate(owner);
+        depth.resizeWithScale(size, 0);
+        depth.setSampleCount(color.colorImageDescription().sample_count);
+        depth.invalidate(owner);
+    };
+    reset(Vector2UI16(64, 32), 4);
+    CHECK(color.colorImageHandle().id == firstColor.id);
+    CHECK(depth.findImage(owner, color.colorImageDescription()).id == firstDepth.id);
+    reset(Vector2UI16(96, 48), 4);
+    const sg_image nextColor = color.colorImageHandle();
+    const sg_image nextDepth = depth.findImage(owner, color.colorImageDescription());
+    CHECK(nextColor.id != firstColor.id);
+    CHECK(nextDepth.id != firstDepth.id);
+    CHECK(color.colorImageDescription().width == 48);
+    CHECK(depth.depthStencilImageDescription().height == 24);
+    color.setAntialiasEnabled(true);
+    reset(Vector2UI16(96, 48), 4);
+    CHECK(color.colorImageHandle().id != nextColor.id);
+    CHECK(depth.findImage(owner, color.colorImageDescription()).id != nextDepth.id);
+    CHECK(color.colorImageDescription().sample_count == 4);
+    CHECK(depth.depthStencilImageDescription().sample_count == 4);
+    color.destroy(owner);
+    depth.destroy(owner);
+    context->m_project->destroyEffect(owner);
 }
 
 TEST_CASE("effect_shared_color_targets_keep_their_sampling_policy_on_resize", "[emapp][effect]")
