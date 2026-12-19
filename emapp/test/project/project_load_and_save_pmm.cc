@@ -14,9 +14,12 @@
 #include "emapp/ILight.h"
 #include "emapp/Model.h"
 #include "emapp/PhysicsEngine.h"
+#include "emapp/StringUtils.h"
 #include "emapp/internal/project/PMM.h"
 #include "emapp/model/Material.h"
 #include "nanoem/ext/mutable.h"
+
+#include "bx/timer.h"
 
 using namespace nanoem;
 using namespace test;
@@ -314,6 +317,64 @@ TEST_CASE("project_load_pmm_preserves_portrait_aspect_during_first_layout", "[em
     CHECK(project->viewportImageSize() == portrait);
 }
 
+TEST_CASE("project_load_pmm_reconnects_moved_asset_directories_and_emm_bindings", "[emapp][project][effect]")
+{
+    TestScope scope;
+    Error error;
+    ByteArray bytes;
+    const URI uri = URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/moved-assets.pmm");
+    String emmPath(uri.absolutePathByDeletingPathExtension());
+    emmPath.append(".emm");
+    const URI metadata = URI::createFromFilePath(emmPath);
+    {
+        ProjectPtr context = scope.createProject();
+        Project *project = context->m_project;
+        project->setFileURI(uri);
+        Model *model = context->createModel("effects/main.pmx");
+        model->setFileURI(URI::createFromFilePath("D:/missing-project/UserFile/MME/effects/main.pmx"));
+        project->addModel(model);
+        for (const char *path : { "D:/missing-library/effects/main.x",
+                 "D:/missing-library/wrong-directory/main.x", "D:/missing-library/other/test.x",
+                 "D:/missing-library/../effects/main.x", "D:/missing-library/./effects/main.x" }) {
+            auto *accessory = context->createAccessory();
+            accessory->setFileURI(URI::createFromFilePath(path));
+            project->addAccessory(accessory);
+        }
+        internal::project::PMM pmm(project);
+        REQUIRE(pmm.save(bytes, error));
+        const char emm[] = "[Object]\nPmd1=D:\\missing-project\\UserFile\\MME\\effects\\main.pmx\n"
+                           "Acs2=D:\\missing-library\\effects\\main.x\n"
+                           "[Effect]\nPmd1=D:\\missing-library\\effects\\empty-shadow.fx\n"
+                           "Acs2=D:\\missing-library\\effects\\parameters\\material\\color.fx\n";
+        FileWriterScope writer;
+        REQUIRE(writer.open(metadata, error));
+        FileUtils::write(writer.writer(), emm, sizeof(emm) - 1, error);
+        writer.commit(error);
+        REQUIRE_FALSE(error.hasReason());
+    }
+    ProjectPtr context = scope.createProject();
+    auto *project = context->m_project;
+    project->setFileURI(uri);
+    internal::project::PMM pmm(project);
+    const bool loaded = pmm.load(bytes.data(), bytes.size(), error, nullptr);
+    scope.deleteFile(metadata.absolutePathConstString());
+    INFO(error.reasonConstString());
+    REQUIRE(loaded);
+    REQUIRE(project->allModels()->size() == 1);
+    REQUIRE(project->allAccessories()->size() == 1);
+    const auto *model = project->allModels()->front();
+    const auto *accessory = project->allAccessories()->front();
+    CHECK(model->fileURI().absolutePath() == String(NANOEM_TEST_FIXTURE_PATH "/effects/main.pmx"));
+    CHECK(accessory->fileURI().absolutePath() == String(NANOEM_TEST_FIXTURE_PATH "/effects/main.x"));
+    const auto *modelEffect = project->upcastEffect(model->activeEffect());
+    const auto *accessoryEffect = project->upcastEffect(accessory->activeEffect());
+    REQUIRE(modelEffect);
+    REQUIRE(accessoryEffect);
+    CHECK(modelEffect->fileURI().lastPathComponent() == String("empty-shadow.fx"));
+    CHECK(accessoryEffect->fileURI().lastPathComponent() == String("color.fx"));
+    CHECK(project->effectErrors().empty());
+}
+
 TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[emapp][project][effect]")
 {
     TestScope scope;
@@ -504,6 +565,89 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
 }
 
 #if BX_PLATFORM_WINDOWS
+TEST_CASE("project_load_pmm_prefers_original_paths_then_longest_decoded_suffix", "[emapp][project][effect]")
+{
+    TestScope scope;
+    Error error;
+    String root;
+    StringUtils::format(root, NANOEM_TEST_OUTPUT_PATH "/moved-%lld", static_cast<long long>(bx::getHPCounter()));
+    StringList files, directories;
+    auto mkdir = [&](const char *suffix) {
+        String path(root);
+        path.append(suffix);
+        MutableWideString wide;
+        StringUtils::getWideCharString(path.c_str(), wide);
+        REQUIRE(CreateDirectoryW(wide.data(), nullptr));
+        directories.push_back(path);
+    };
+    mkdir("");
+    mkdir("/effects");
+    mkdir(u8"/\u6ee4\u955c");
+    mkdir(u8"/\u6ee4\u955c/effects");
+    auto write = [&](const char *suffix, const void *data, size_t size) {
+        String path(root);
+        path.append(suffix);
+        FileWriterScope writer;
+        REQUIRE(writer.open(URI::createFromFilePath(path), error));
+        FileUtils::write(writer.writer(), data, size, error);
+        writer.commit(error);
+        REQUIRE_FALSE(error.hasReason());
+        files.push_back(path);
+    };
+    String projectPath(root);
+    projectPath.append("/test.pmm");
+    const URI uri = URI::createFromFilePath(projectPath);
+    ByteArray bytes;
+    {
+        auto context = scope.createProject();
+        auto *project = context->m_project;
+        project->setFileURI(uri);
+        FileReaderScope reader(project->translator());
+        REQUIRE(reader.open(URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/effects/main.x"), error));
+        ByteArray data;
+        FileUtils::read(reader, data, error);
+        write("/effects/main.x", data.data(), data.size());
+        write(u8"/\u6ee4\u955c/effects/main.x", data.data(), data.size());
+        for (const char *path : { NANOEM_TEST_FIXTURE_PATH "/effects/main.x", "D:/missing/ABCX/effects/main.x" }) {
+            auto *object = context->createAccessory();
+            object->setFileURI(URI::createFromFilePath(path));
+            project->addAccessory(object);
+        }
+        internal::project::PMM pmm(project);
+        REQUIRE(pmm.save(bytes, error));
+        // Shift-JIS and GBK both leave a valid suffix, but only GBK preserves the parent directory.
+        const char old[] = "ABCX\\effects\\main.x";
+        const char gbk[] = "\xc2\xcb\xbe\xb5\\effects\\main.x";
+        bool replaced = false;
+        for (size_t i = 0; i + sizeof(old) <= bytes.size(); ++i) {
+            if (memcmp(bytes.data() + i, old, sizeof(old)) == 0) {
+                memcpy(bytes.data() + i, gbk, sizeof(gbk));
+                replaced = true;
+                break;
+            }
+        }
+        REQUIRE(replaced);
+    }
+    auto context = scope.createProject();
+    auto *project = context->m_project;
+    project->setFileURI(uri);
+    internal::project::PMM pmm(project);
+    const bool loaded = pmm.load(bytes.data(), bytes.size(), error, nullptr);
+    for (const String &file : files) {
+        scope.deleteFile(file.c_str());
+    }
+    while (!directories.empty()) {
+        MutableWideString wide;
+        StringUtils::getWideCharString(directories.back().c_str(), wide);
+        CHECK(RemoveDirectoryW(wide.data()));
+        directories.pop_back();
+    }
+    REQUIRE(loaded);
+    REQUIRE(project->allAccessories()->size() == 2);
+    CHECK(project->findAccessoryByURI(URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/effects/main.x")));
+    CHECK(project->findAccessoryByURI(URI::createFromFilePath(files[1])));
+}
+
 TEST_CASE("project_load_pmm_resolves_mixed_encodings_per_emm_material_path", "[emapp][project][effect]")
 {
     TestScope scope;

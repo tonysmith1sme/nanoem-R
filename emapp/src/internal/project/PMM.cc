@@ -54,6 +54,52 @@ concatFileURI(const URI &fileURI, const char *appendPath)
     return URI::createFromFilePath(canonicalizedPath);
 }
 
+// Try complete directory suffixes below the PMM, longest first. A bare
+// filename (e.g. main.fx) is not enough to identify a moved asset.
+static URI
+findRelocatedAsset(const URI &project, const String &source, size_t &matched)
+{
+    const char *root = source.c_str();
+    if (source.size() < 4 || !bx::isAlpha(root[0]) || root[1] != ':' ||
+        project.absolutePathByDeletingLastPathComponent().empty()) {
+        return URI();
+    }
+    String path;
+    FileUtils::canonicalizePathSeparator(source, path);
+    const char *p = path.c_str();
+    if (path.size() < 4 || p[2] != '/' || strchr(p + 3, ':') || strstr(p, "//")) {
+        return URI();
+    }
+    size_t directories = 0;
+    p += 3;
+    for (const char *component = p;; ++directories) {
+        const char *slash = strchr(component, '/');
+        const size_t length = slash ? size_t(slash - component) : strlen(component);
+        if (!length || (length == 1 && component[0] == '.') ||
+            (length == 2 && component[0] == '.' && component[1] == '.')) {
+            return URI();
+        }
+        if (!slash) {
+            break;
+        }
+        component = slash + 1;
+    }
+    while (directories > matched) {
+        const URI candidate = concatFileURI(project, p);
+        if (FileUtils::exists(candidate)) {
+            matched = directories;
+            return candidate;
+        }
+        const char *slash = strchr(p, '/');
+        if (!slash) {
+            break;
+        }
+        p = slash + 1;
+        --directories;
+    }
+    return URI();
+}
+
 } /* anonymous namespace */
 
 struct PMM::Context {
@@ -105,6 +151,7 @@ struct PMM::Context {
         StringSet m_failedSources;
         StringSet m_missingSources;
         PathCodePageMap m_pathCodePages;
+        StringMap m_resolvedEffectPaths;
         String m_compilationFailures;
         TreeMap m_offscreenEffectProperties;
     };
@@ -126,8 +173,8 @@ struct PMM::Context {
 
     URI relativeFileURI() const;
     URI resolveFileURI(const nanoem_unicode_string_t *path, const char *original = nullptr) const;
-    URI resolveFileURI(const String &filePath) const;
-    URI resolveEffectMetadataURI(const char *value, String &decoded, PathCodePageMap *hints = nullptr) const;
+    URI resolveExistingFileURI(const String &filePath) const;
+    URI resolveEncodedFileURI(const char *value, String &decoded, PathCodePageMap *hints = nullptr) const;
     bool loadEffectMetadata(Error &error, EffectMap &effectMap);
     void loadAllAccessories(const nanoem_document_t *document, OrderedDrawableList &drawables,
         PMMAccessoryHandleMap &accessoryHandles, Progress &progress, StringSet &reservedNameSet,
@@ -474,7 +521,7 @@ PMM::Context::EffectMap::loadAllObjectFilePaths(const ini_t *ini, const Context 
                 effectPropertyKey.append(name, name + 1);
                 name++;
             }
-            const URI &fileURI = parent->resolveEffectMetadataURI(filePath, utf8FilePath, &m_pathCodePages);
+            const URI &fileURI = parent->resolveEncodedFileURI(filePath, utf8FilePath, &m_pathCodePages);
             if (!fileURI.isEmpty()) {
                 const String &path = fileURI.absolutePath();
                 m_filePath2EffectPropertyKeys[path].push_back(effectPropertyKey);
@@ -514,9 +561,25 @@ PMM::Context::EffectMap::loadOffscreenEffectProperties(
             key.append(name, name + 1);
             name++;
         }
-        const URI &fileURI = parent->resolveEffectMetadataURI(value, utf8Value, &m_pathCodePages);
-        m_offscreenEffectProperties[offscreenOwnerName].insert(
-            tinystl::make_pair(key, fileURI.isEmpty() ? utf8Value : fileURI.absolutePath()));
+        // Flags and owner keys are literals, even if there is a file with the same name.
+        if (!*value || StringUtils::equals(key.c_str(), "Owner") || StringUtils::indexOf(key.c_str(), '.') ||
+            StringUtils::equalsIgnoreCase(value, "none") || StringUtils::equalsIgnoreCase(value, "hide")) {
+            utf8Value = value;
+        }
+        else {
+            const auto it = m_resolvedEffectPaths.find(value);
+            if (it != m_resolvedEffectPaths.end()) {
+                utf8Value = it->second;
+            }
+            else {
+                const URI fileURI = parent->resolveEncodedFileURI(value, utf8Value, &m_pathCodePages);
+                if (!fileURI.isEmpty()) {
+                    utf8Value = fileURI.absolutePath();
+                    m_resolvedEffectPaths.insert(tinystl::make_pair(String(value), utf8Value));
+                }
+            }
+        }
+        m_offscreenEffectProperties[offscreenOwnerName].insert(tinystl::make_pair(key, utf8Value));
     }
 }
 
@@ -935,6 +998,7 @@ void
 PMM::Context::setFileURI(const URI &value)
 {
     m_fileURI = value;
+    m_relativeFileURI = URI();
     const char *basePtr = value.absolutePathConstString();
     const bx::StringView &view = bx::strFind(basePtr, kUserFileNeedleType1);
     if (!view.isEmpty()) {
@@ -951,62 +1015,78 @@ PMM::Context::relativeFileURI() const
 URI
 PMM::Context::resolveFileURI(const nanoem_unicode_string_t *path, const char *original) const
 {
-    BX_UNUSED_1(original);
     String filePath;
-    StringUtils::getUtf8String(path, m_project->unicodeStringFactory(), filePath);
-    const URI resolved = resolveFileURI(filePath);
-#if BX_PLATFORM_WINDOWS
-    // Invalid Shift-JIS sequences cannot be recovered by re-encoding the decoded string.
-    if (original && *original && !FileUtils::exists(resolved)) {
-        String decoded;
-        const URI candidate = resolveEffectMetadataURI(original, decoded);
-        if (FileUtils::exists(candidate)) {
+    // PMM and EMM store the same bytes. Invalid Shift-JIS sequences cannot
+    // be recovered by re-encoding a string returned by the document reader.
+    if (original && *original) {
+        const URI candidate = resolveEncodedFileURI(original, filePath);
+        if (!candidate.isEmpty()) {
             return candidate;
         }
     }
-    // PMM paths are decoded as Shift-JIS by the document reader. Recover
-    // round-trippable bytes for files saved by Chinese MMD installations.
-    if (path && !filePath.empty() && !FileUtils::exists(resolved)) {
+    else {
         auto *factory = m_project->unicodeStringFactory();
-        nanoem_rsize_t length = 0;
-        nanoem_status_t status = NANOEM_STATUS_SUCCESS;
-        nanoem_u8_t *bytes = nanoemUnicodeStringFactoryGetByteArrayEncoding(
-            factory, path, &length, NANOEM_CODEC_TYPE_SJIS, &status);
-        if (bytes && status == NANOEM_STATUS_SUCCESS && length > 0) {
-            const String raw(reinterpret_cast<const char *>(bytes), length);
-            nanoemUnicodeStringFactoryDestroyByteArray(factory, bytes);
-            String decoded;
-            const URI candidate = resolveEffectMetadataURI(raw.c_str(), decoded);
-            if (FileUtils::exists(candidate)) {
-                return candidate;
+        StringUtils::getUtf8String(path, factory, filePath);
+        const URI resolved = resolveExistingFileURI(filePath);
+        if (!resolved.isEmpty()) {
+            return resolved;
+        }
+#if BX_PLATFORM_WINDOWS
+        // Older documents and media paths may only expose the decoded string.
+        if (path && !filePath.empty()) {
+            nanoem_rsize_t length = 0;
+            nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+            nanoem_u8_t *bytes = nanoemUnicodeStringFactoryGetByteArrayEncoding(
+                factory, path, &length, NANOEM_CODEC_TYPE_SJIS, &status);
+            String raw;
+            if (bytes) {
+                if (status == NANOEM_STATUS_SUCCESS && length > 0) {
+                    raw = String(reinterpret_cast<const char *>(bytes), length);
+                }
+                nanoemUnicodeStringFactoryDestroyByteArray(factory, bytes);
+            }
+            if (!raw.empty() && !(raw == filePath)) {
+                String decoded;
+                const URI candidate = resolveEncodedFileURI(raw.c_str(), decoded);
+                if (!candidate.isEmpty()) {
+                    return candidate;
+                }
             }
         }
-        else if (bytes) {
-            nanoemUnicodeStringFactoryDestroyByteArray(factory, bytes);
+#endif
+        size_t matched = 0;
+        const URI relocated = findRelocatedAsset(m_fileURI, filePath, matched);
+        if (!relocated.isEmpty()) {
+            return relocated;
         }
     }
-#endif
     // Keep the original reference for diagnostics when no relocation succeeded.
-    return resolved.isEmpty() && !filePath.empty() ? URI::createFromFilePath(filePath) : resolved;
+    return filePath.empty() ? URI() : URI::createFromFilePath(filePath);
 }
 
 URI
-PMM::Context::resolveEffectMetadataURI(const char *value, String &decoded, PathCodePageMap *hints) const
+PMM::Context::resolveEncodedFileURI(const char *value, String &decoded, PathCodePageMap *hints) const
 {
     StringUtils::getUtf8String(
         value, StringUtils::length(value), NANOEM_CODEC_TYPE_SJIS, m_project->unicodeStringFactory(), decoded);
-    const URI original = resolveFileURI(decoded);
+    const URI original = resolveExistingFileURI(decoded);
+    if (!original.isEmpty()) {
+#if BX_PLATFORM_WINDOWS
+        if (hints && !StringUtils::equals(decoded.c_str(), value)) {
+            (*hints)[value] = 932;
+        }
+#endif
+        return original;
+    }
+    size_t matched = 0;
+    URI relocated = findRelocatedAsset(m_fileURI, decoded, matched);
 #if BX_PLATFORM_WINDOWS
     // Existing files take precedence over all encoding guesses. Cache only
     // non-ASCII paths within this EMM, which can mix several encodings.
     if (!StringUtils::equals(decoded.c_str(), value)) {
-        if (FileUtils::exists(original)) {
-            if (hints) {
-                (*hints)[value] = 932;
-            }
-            return original;
-        }
         unsigned preferred = 0;
+        unsigned relocatedCodePage = 932;
+        String relocatedPath(decoded);
         if (hints) {
             size_t longest = 0;
             for (const auto &entry : *hints) {
@@ -1034,62 +1114,74 @@ PMM::Context::resolveEffectMetadataURI(const char *value, String &decoded, PathC
                 MutableString utf8;
                 StringUtils::getMultiBytesString(wide.data(), utf8);
                 const String path(utf8.data());
-                const URI candidate = resolveFileURI(path);
-                if (FileUtils::exists(candidate)) {
+                const URI candidate = resolveExistingFileURI(path);
+                if (!candidate.isEmpty()) {
                     decoded = path;
                     if (hints) {
                         (*hints)[value] = codePage;
                     }
                     return candidate;
                 }
+                // A misdecoded parent can leave a shorter, also existing
+                // suffix. Prefer the encoding that preserves more directories.
+                const URI moved = findRelocatedAsset(m_fileURI, path, matched);
+                if (!moved.isEmpty()) {
+                    relocated = moved;
+                    relocatedPath = path;
+                    relocatedCodePage = codePage;
+                }
                 if (hints && (codePage == preferred || (!preferred && codePage == CP_UTF8))) {
                     fallback = path;
                 }
             }
         }
+        if (!relocated.isEmpty()) {
+            decoded = relocatedPath;
+            if (hints) {
+                (*hints)[value] = relocatedCodePage;
+            }
+            return relocated;
+        }
         if (!fallback.empty()) {
             decoded = fallback;
-            return resolveFileURI(decoded);
+            return URI();
         }
     }
 #else
     BX_UNUSED_1(hints);
 #endif
-    return original;
+    return relocated;
 }
 
 URI
-PMM::Context::resolveFileURI(const String &filePath) const
+PMM::Context::resolveExistingFileURI(const String &filePath) const
 {
-    URI fileURI;
-    if (!filePath.empty()) {
-        String canonicalizedPath;
-        FileUtils::canonicalizePathSeparator(filePath, canonicalizedPath);
-        if (FileUtils::exists(canonicalizedPath.c_str())) {
-            fileURI = URI::createFromFilePath(canonicalizedPath);
-        }
-        else {
-            String absoluteCanonicalizedPath(
-                URI::stringByDeletingLastPathComponent(m_project->fileURI().absolutePath()));
-            absoluteCanonicalizedPath.append("/");
-            absoluteCanonicalizedPath.append(canonicalizedPath.c_str());
-            if (FileUtils::exists(absoluteCanonicalizedPath.c_str())) {
-                fileURI = URI::createFromFilePath(absoluteCanonicalizedPath);
-            }
-            else if (StringUtils::equals(
-                         canonicalizedPath.c_str(), kUserFileNeedleType2, sizeof(kUserFileNeedleType2) - 1)) {
-                fileURI =
-                    concatFileURI(relativeFileURI(), canonicalizedPath.c_str() + sizeof(kUserFileNeedleType2) - 1);
-            }
-            else {
-                const bx::StringView &view = bx::strFind(canonicalizedPath.c_str(), kUserFileNeedleType1);
-                if (!view.isEmpty()) {
-                    fileURI = concatFileURI(relativeFileURI(), view.getTerm());
-                }
-            }
+    if (filePath.empty()) {
+        return URI();
+    }
+    String path;
+    FileUtils::canonicalizePathSeparator(filePath, path);
+    if (FileUtils::exists(path.c_str())) {
+        return URI::createFromFilePath(path);
+    }
+    const char *p = path.c_str();
+    if (path.size() < 2 || p[1] != ':') {
+        const URI relative = concatFileURI(m_fileURI, p);
+        if (FileUtils::exists(relative)) {
+            return relative;
         }
     }
-    return fileURI;
+    URI userFile;
+    if (StringUtils::equals(p, kUserFileNeedleType2, sizeof(kUserFileNeedleType2) - 1)) {
+        userFile = concatFileURI(relativeFileURI(), p + sizeof(kUserFileNeedleType2) - 1);
+    }
+    else {
+        const bx::StringView &view = bx::strFind(p, kUserFileNeedleType1);
+        if (!view.isEmpty()) {
+            userFile = concatFileURI(relativeFileURI(), view.getTerm());
+        }
+    }
+    return FileUtils::exists(userFile) ? userFile : URI();
 }
 
 bool
