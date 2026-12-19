@@ -49,6 +49,8 @@ RenderTargetMipmapGenerator::RenderTargetMipmapGenerator(Effect *effect, const c
     for (int i = 0, numMipmaps = desc.num_mipmaps; i + 1 < numMipmaps; i++) {
         sg_image_desc mipmapImageDesc(desc);
         mipmapImageDesc.num_mipmaps = 1;
+        // These intermediate passes only filter resolved texels.
+        mipmapImageDesc.sample_count = 1;
         mipmapImageDesc.width >>= i;
         mipmapImageDesc.height >>= i;
         mipmapImageDesc.width = glm::max(mipmapImageDesc.width, 1);
@@ -90,6 +92,8 @@ RenderTargetMipmapGenerator::blitSourceImage(
     static const Vector4 kRectCoordinate(0, 0, 1, 1);
     char label[Inline::kMarkerStringLength] = {};
     sg::PassBlock::IDrawQueue *drawQueue = m_project->sharedSerialDrawQueue();
+    PixelFormat sourceFormat(format);
+    sourceFormat.setNumSamples(1);
     // Downsample the previous single-level copy. Sampling the original at reduced
     // resolution can select a mip level that has not been written yet.
     for (int i = 0, numMipmaps = Inline::saturateInt32(m_sourcePasses.size()); i < numMipmaps; i++) {
@@ -99,7 +103,7 @@ RenderTargetMipmapGenerator::blitSourceImage(
         const char *destNamePtr = label;
         const sg::NamedPass dest(tinystl::make_pair(m_sourcePasses[i], destNamePtr));
         m_project->setRenderPassName(dest.first, destNamePtr);
-        m_blitter->blit(drawQueue, dest, source, kRectCoordinate, format);
+        m_blitter->blit(drawQueue, dest, source, kRectCoordinate, sourceFormat);
     }
     SG_POP_GROUP();
 }
