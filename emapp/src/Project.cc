@@ -1444,16 +1444,26 @@ Project::loadEffectFromSource(
 {
     nanoem_parameter_assert(!baseURI.isEmpty(), "must NOT be empty");
     nanoem_parameter_assert(effect, "must not be nullptr");
+    const URI &resolvedURI = Effect::resolveSourceURI(m_fileManager, baseURI);
+    if (loadResolvedEffectFromSource(resolvedURI, effect, enableCache, progress, error)) {
+        sourceURI = resolvedURI;
+        return true;
+    }
+    return false;
+}
+
+bool
+Project::loadResolvedEffectFromSource(
+    const URI &resolvedURI, Effect *effect, bool enableCache, Progress &progress, Error &error)
+{
     bool succeeded = false;
     ByteArray output;
-    const URI &resolvedURI = Effect::resolveSourceURI(m_fileManager, baseURI);
     if (!resolvedURI.isEmpty()) {
         bool hitCache = enableCache && findSourceEffectCache(resolvedURI, output, error);
         if (hitCache ||
             Effect::compileFromSource(resolvedURI, m_fileManager, isMipmapEnabled(), output, progress, error)) {
             effect->setName(resolvedURI.lastPathComponent());
             if (effect->load(output, progress, error)) {
-                sourceURI = resolvedURI;
                 effect->setFileURI(resolvedURI);
                 succeeded = effect->upload(effect::kAttachmentTypeNone, progress, error);
             }
@@ -7573,37 +7583,25 @@ bool
 Project::loadAttachedDrawableEffect(IDrawable *drawable, bool enableSourceCache, Progress &progress, Error &error)
 {
     const URI &fileURI = drawable->fileURI();
-    Effect *effect = findEffect(fileURI);
-    bool enableEffectPlugin = isEffectPluginEnabled(), succeeded = false;
-    if (effect) {
-        internalSetDrawableActiveEffect(drawable, effect, nullptr, Project::IncludeEffectSourceMap(),
-            enableEffectPlugin, enableSourceCache, progress, error);
-        succeeded = !error.isCancelled();
-    }
-    else {
+    // A sibling .fxn may contain shaders for another renderer. Choose one
+    // product before loading anything, including when reusing a loaded effect.
+    const bool enableEffectPlugin = isEffectPluginEnabled();
+    const URI sourceURI = enableEffectPlugin ? Effect::resolveSourceURI(m_fileManager, fileURI) : URI();
+    const URI resolvedURI = sourceURI.isEmpty() ? Effect::resolveURI(fileURI, Effect::kBinaryFileExtension) : sourceURI;
+    Effect *effect = findEffect(resolvedURI);
+    if (!effect) {
         effect = createEffect();
-        URI sourceURI;
-        if (enableEffectPlugin) {
-            succeeded = loadEffectFromSource(fileURI, effect, enableSourceCache, sourceURI, progress, error) &&
-                !error.isCancelled();
-        }
-        if (succeeded) {
-            const URI &binaryURI = Effect::resolveURI(fileURI, Effect::kBinaryFileExtension);
-            if (loadEffectFromBinary(binaryURI, effect, progress, error)) {
-                sourceURI = binaryURI;
-                succeeded = !error.isCancelled();
-            }
-        }
-        if (succeeded) {
-            effect->setFileURI(sourceURI);
-            internalSetDrawableActiveEffect(drawable, effect, nullptr, Project::IncludeEffectSourceMap(),
-                enableEffectPlugin, enableSourceCache, progress, error);
-        }
-        else {
+        const bool loaded = sourceURI.isEmpty()
+            ? loadEffectFromBinary(resolvedURI, effect, progress, error)
+            : loadResolvedEffectFromSource(resolvedURI, effect, enableSourceCache, progress, error);
+        if (!loaded || error.isCancelled() || error.hasReason()) {
             destroyDetachedEffect(effect);
+            return false;
         }
     }
-    return succeeded;
+    internalSetDrawableActiveEffect(drawable, effect, nullptr, Project::IncludeEffectSourceMap(),
+        enableEffectPlugin, enableSourceCache, progress, error);
+    return !error.isCancelled() && !error.hasReason();
 }
 
 void

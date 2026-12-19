@@ -901,6 +901,8 @@ private:
     void preparePlaying();
     void prepareStopping(bool forceSeek);
     bool loadAttachedDrawableEffect(IDrawable *drawable, bool enableSourceCache, Progress &progress, Error &error);
+    bool loadResolvedEffectFromSource(
+        const URI &resolvedURI, Effect *effect, bool enableCache, Progress &progress, Error &error);
     URI resolveSourceEffectCachePath(const URI &fileURI);
     bool findSourceEffectCache(const URI &fileURI, ByteArray &cache, Error &error);
     void setSourceEffectCache(const URI &fileURI, const ByteArray &cache, Error &error);

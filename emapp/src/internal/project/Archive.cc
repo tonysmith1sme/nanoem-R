@@ -402,7 +402,9 @@ Archive::loadAllEffects(Native &native, Error &error)
         for (Project::DrawableList::const_iterator it = drawableOrderList->begin(), end = drawableOrderList->end();
              it != end && continuable; ++it) {
             IDrawable *drawable = *it;
-            continuable &= loadEffectFromBinary(drawable->fileURI(), drawable, error);
+            if (!m_project->upcastEffect(drawable->activeEffect())) {
+                continuable &= loadEffectFromBinary(drawable->fileURI(), drawable, error);
+            }
         }
     }
     if (continuable) {
@@ -527,8 +529,9 @@ Archive::loadEffectFromSource(
                 }
                 if (!continuable) {
                     m_project->destroyEffect(effect);
-                    break;
                 }
+                // Use the first matching source extension, as on the filesystem.
+                break;
             }
             else {
                 error = proxy.error();
@@ -560,7 +563,8 @@ Archive::loadEffectFromBinary(const URI &fileURI, IDrawable *drawable, Error &er
         else if (effect->load(input, *m_progress, error)) {
             effect->setFileURI(URI::createFromFilePath(fileURI.absolutePath(), effectEntryPath));
             if (effect->upload(effect::kAttachmentTypeNone, m_archiver, *m_progress, error)) {
-                m_project->attachActiveEffect(drawable, effect, Project::IncludeEffectSourceMap(), *m_progress, error);
+                m_project->attachActiveEffect(
+                    drawable, effect, m_archiver, Project::IncludeEffectSourceMap(), *m_progress, error);
                 continuable = !error.hasReason();
             }
         }
