@@ -83,6 +83,7 @@ D3D11VideoRecorder::~D3D11VideoRecorder()
     sg::destroy_pass(m_videoFramePass);
     destroyBlitter(m_blitterMSAA);
     destroyBlitter(m_blitter);
+    COMInline::safeRelease(m_texture);
     COMInline::safeRelease(m_device);
 }
 
@@ -98,9 +99,14 @@ D3D11VideoRecorder::start(Error &error)
     MutableWideString ws;
     StringUtils::getWideCharString(m_fileURI.absolutePathConstString(), ws);
     IMFAttributes *attributes = nullptr;
-    MFCreateAttributes(&attributes, 1);
-    attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE);
-    COMInline::wrapCall(MFCreateSinkWriterFromURL(ws.data(), nullptr, attributes, &m_writer), error);
+    COMInline::wrapCall(MFCreateAttributes(&attributes, 1), error);
+    if (!error.hasReason()) {
+        COMInline::wrapCall(attributes->SetUINT32(MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, TRUE), error);
+    }
+    if (!error.hasReason()) {
+        COMInline::wrapCall(MFCreateSinkWriterFromURL(ws.data(), nullptr, attributes, &m_writer), error);
+    }
+    COMInline::safeRelease(attributes);
     if (!error.hasReason()) {
         m_fps = m_project->preferredMotionFPS();
         setOutputAudioStream(error);
