@@ -234,6 +234,50 @@ technique Main {
     }
 }
 
+TEST_CASE("fx9 preserves both lanes of directional blur masks", "[fx9][constructor]")
+{
+    const char *source = R"(
+float2 uv;
+int tap;
+float4 vs(float4 p : POSITION) : POSITION { return p; }
+float4 ps(uniform bool horizontal) : COLOR0 {
+    float2 offset = uv * tap * bool2(horizontal, !horizontal);
+    return float4(uv - offset, bool2(!horizontal, horizontal) * tap);
+}
+technique T {
+    pass X { VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps(true); }
+    pass Y { VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps(false); }
+}
+)";
+    Compiler::initialize();
+    Compiler::EffectProduct product;
+    bool compiled = false;
+    {
+        Compiler compiler(ECoreProfile, EShMsgDefault);
+        compiler.setTargetLanguage(Compiler::kLanguageTypeHLSL);
+        compiled = compiler.compile(source, "directional-blur.fx", product);
+    }
+    Compiler::terminate();
+    INFO(product.sink.info);
+    REQUIRE(compiled);
+    REQUIRE(product.numCompiledPasses == 2);
+    auto release = [](Fx9__Effect__Effect *effect) { fx9__effect__effect__free_unpacked(effect, nullptr); };
+    std::unique_ptr<Fx9__Effect__Effect, decltype(release)> effect(
+        fx9__effect__effect__unpack(nullptr, product.message.size(), product.message.data()), release);
+    REQUIRE(effect);
+    REQUIRE(effect->n_techniques == 1);
+    REQUIRE(effect->techniques[0]->n_passes == 2);
+    for (size_t i = 0; i < 2; ++i) {
+        const auto *shader = effect->techniques[0]->passes[i]->pixel_shader;
+        REQUIRE(shader);
+        REQUIRE(shader->hlsl);
+        const std::string code(shader->hlsl);
+        INFO(code);
+        CHECK(code.find("bool2(") != std::string::npos);
+        CHECK(code.find(i == 0 ? "= true;" : "= false;") != std::string::npos);
+    }
+}
+
 TEST_CASE("fx9 reports short vector constructors before the SPIR-V builder", "[fx9][constructor]")
 {
     using Language = Compiler::LanguageType;

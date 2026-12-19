@@ -1663,6 +1663,22 @@ ParserContext::acceptBinaryOperation(atom_t left, atom_t op, atom_t right)
                  *rightNode = resolveIntermNode(right)->getAsTyped();
     if (leftNode && opNode && rightNode) {
         const TOperator op = opNode->getOp();
+        // HLSL allows a boolean vector to mask a numeric offset. Convert each
+        // lane to 0 or 1 before broadcasting a scalar to the vector's width.
+        if (op == EOpAdd || op == EOpSub || op == EOpMul || op == EOpDiv || op == EOpMod) {
+            const bool leftIsMask = leftNode->getBasicType() == EbtBool;
+            TIntermTyped *&mask = leftIsMask ? leftNode : rightNode;
+            const TType &numeric = (leftIsMask ? rightNode : leftNode)->getType();
+            if (mask->getBasicType() == EbtBool && mask->isVector() && !mask->isArray() &&
+                (numeric.isScalar() || numeric.isVector()) && !numeric.isArray() &&
+                (numeric.isFloatingDomain() || numeric.isIntegerDomain())) {
+                const TType type(numeric.getBasicType(), EvqTemporary, mask->getVectorSize());
+                mask = handleSingleConstructorCall(type, mask, mask);
+                if (!mask) {
+                    return 0;
+                }
+            }
+        }
         fixupSwizzleVectorOperation(leftNode, rightNode);
         fixupCastFloatOrBooleanOperation(op, leftNode, rightNode);
         /* alternate implementation of mod */
@@ -1703,7 +1719,7 @@ ParserContext::acceptBinaryOperation(atom_t left, atom_t op, atom_t right)
         }
         else if (rightNode) {
             exprNode = m_intermediate.addBinaryMath(op, leftNode, rightNode, rightNode->getLoc());
-            if (op == EOpDiv && !isNonZeroConstant(rightNode) && rightNode->isFloatingDomain() &&
+            if (exprNode && op == EOpDiv && !isNonZeroConstant(rightNode) && rightNode->isFloatingDomain() &&
                 (exprNode->isScalar() || exprNode->isVector())) {
                 exprNode = castNaNToZero(exprNode, exprNode->getType(), rightNode->getLoc());
             }
