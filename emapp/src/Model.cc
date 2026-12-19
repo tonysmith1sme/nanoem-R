@@ -1727,40 +1727,31 @@ void
 Model::synchronizeMotion(const Motion *motion, nanoem_frame_index_t frameIndex, nanoem_f32_t amount,
     PhysicsEngine::SimulationTimingType timing)
 {
-    const nanoem_motion_model_keyframe_t *keyframe = nullptr;
-    const nanoem_motion_model_keyframe_t *stateKeyframe = nullptr;
-    bool visible = true;
 #if NANOEM_ENABLE_LOGGING
     EMLOG_DEBUG("synchronizeMotion: model={} frameIndex={} amount={} timing={} hasMotion={}",
         canonicalNameConstString(), frameIndex, amount,
         timing == PhysicsEngine::kSimulationTimingBefore ? "before" : "after", motion != nullptr);
 #endif /* NANOEM_ENABLE_LOGGING */
     if (motion && timing == PhysicsEngine::kSimulationTimingBefore) {
-        stateKeyframe = resolveStateKeyframe(motion, frameIndex, keyframe);
-        if (stateKeyframe) {
-            synchronizeModelKeyframeState(stateKeyframe);
-            visible = isVisible();
-        }
-        else {
-            visible = isVisible();
-        }
-    }
-    if (motion && visible) {
-        if (timing == PhysicsEngine::kSimulationTimingBefore) {
+        const nanoem_motion_model_keyframe_t *keyframe = nullptr;
+        const nanoem_motion_model_keyframe_t *stateKeyframe = resolveStateKeyframe(motion, frameIndex, keyframe);
+        synchronizeModelKeyframeState(stateKeyframe);
 #if NANOEM_ENABLE_LOGGING
-            EMLOG_DEBUG("synchronizeMotion(before): frameIndex={} hasStateKeyframe={} hasKeyframe={}", frameIndex,
-                stateKeyframe != nullptr, keyframe != nullptr);
+        EMLOG_DEBUG("synchronizeMotion(before): frameIndex={} hasStateKeyframe={} hasKeyframe={}", frameIndex,
+            stateKeyframe != nullptr, keyframe != nullptr);
 #endif /* NANOEM_ENABLE_LOGGING */
-            performPrePhysicsMotion(motion, frameIndex, amount);
-            solveAllConstraints();
-            performPostConstraintTransform(PhysicsEngine::kSimulationTimingBefore);
+        // MME CONTROLOBJECT can read morphs and bones from a hidden controller model.
+        performPrePhysicsMotion(motion, frameIndex, amount);
+        solveAllConstraints();
+        performPostConstraintTransform(PhysicsEngine::kSimulationTimingBefore);
+        if (isVisible()) {
             synchronizeAllRigidBodyKinematics(motion, frameIndex);
             synchronizeAllRigidBodiesTransformFeedbackToSimulation();
         }
-        else if (timing == PhysicsEngine::kSimulationTimingAfter) {
-            synchronizeBoneMotion(motion, frameIndex, amount, timing);
-            performPostConstraintTransform(PhysicsEngine::kSimulationTimingAfter);
-        }
+    }
+    else if (motion && timing == PhysicsEngine::kSimulationTimingAfter) {
+        synchronizeBoneMotion(motion, frameIndex, amount, timing);
+        performPostConstraintTransform(PhysicsEngine::kSimulationTimingAfter);
     }
 }
 

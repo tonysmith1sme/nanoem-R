@@ -13,6 +13,43 @@
 using namespace nanoem;
 using namespace test;
 
+TEST_CASE("motion_hidden_controller_keeps_animated_morph_weights", "[emapp][motion][effect]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    Model *controller = context->createModel();
+    project->addModel(controller);
+    project->setActiveModel(controller);
+    nanoem_rsize_t count = 0;
+    auto morphs = nanoemModelGetAllMorphObjects(controller->data(), &count);
+    REQUIRE(count > 0);
+    model::Morph *morph = model::Morph::cast(morphs[0]);
+    REQUIRE(morph);
+    CommandRegistrator registrator(project);
+    controller->setVisible(false);
+    registrator.registerAddModelKeyframesCommandByCurrentLocalFrameIndex(controller);
+    morph->setWeight(0.08f);
+    registrator.registerAddMorphKeyframesCommandByAllMorphs(controller);
+    project->seek(10, true);
+    project->update();
+    morph->setWeight(0.28f);
+    registrator.registerAddMorphKeyframesCommandByAllMorphs(controller);
+    morph->setWeight(0);
+    project->seek(0, true);
+    project->update();
+    CHECK_FALSE(controller->isVisible());
+    CHECK(morph->weight() == Approx(0.08f));
+    project->seek(5, true);
+    project->update();
+    CHECK_FALSE(controller->isVisible());
+    CHECK(morph->weight() == Approx(0.18f));
+    project->seek(10, true);
+    project->update();
+    CHECK_FALSE(controller->isVisible());
+    CHECK(morph->weight() == Approx(0.28f));
+}
+
 TEST_CASE("motion_add_morph_keyframe", "[emapp][motion]")
 {
     TestScope scope;
