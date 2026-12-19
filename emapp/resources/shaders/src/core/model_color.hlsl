@@ -73,8 +73,8 @@ nanoemPSMain(ps_input_t input) : SV_TARGET0
     else if (hasToonTexture()) {
         float y = 0.5 - dot(input.normal, lightPosition) * 0.5;
         float4 toonColor = u_toonTexture.Sample(u_toonTextureSampler, float2(0, y));
-        toonColor.rgb *= (toonColor.rgb * u_toonTextureBlendFactor.rgb) * u_toonTextureBlendFactor.a;
-        toonColor.a *= toonColor.a;
+        // Apply the sampled toon color and opacity once, as in the shadow-map path.
+        toonColor.rgb *= u_toonTextureBlendFactor.rgb * u_toonTextureBlendFactor.a;
         materialColor *= toonColor;
     }
     clip(materialColor.a - kAlphaTestThreshold);
