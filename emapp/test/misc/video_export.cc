@@ -239,6 +239,7 @@ TEST_CASE("video_export_prefers_bundled_ffmpeg_and_writes_h264", "[emapp][video]
     INFO(text);
     REQUIRE(text.find("FFmpeg") != std::string::npos);
     REQUIRE(text.find("H.264") != std::string::npos);
+    project->setSSAAEnabled(true);
     dialog->onAccepted(project);
     scope.application()->clearAllModalDialog();
     const URI movie = URI::createFromFilePath(NANOEM_TEST_OUTPUT_PATH "/video-encoder-export.mp4");
@@ -247,6 +248,7 @@ TEST_CASE("video_export_prefers_bundled_ffmpeg_and_writes_h264", "[emapp][video]
     video.setStartFrameIndex(10);
     video.setEndFrameIndex(15);
     video.save(project);
+    CHECK_FALSE(project->isSSAAEnabled());
     Error error;
     REQUIRE(video.start(error));
     bool finished = false;
@@ -266,6 +268,7 @@ TEST_CASE("video_export_prefers_bundled_ffmpeg_and_writes_h264", "[emapp][video]
     }
     scope.deleteFile(movie.absolutePathConstString());
     finishVideoExport(video, project);
+    CHECK(project->isSSAAEnabled());
 }
 #endif
 namespace {

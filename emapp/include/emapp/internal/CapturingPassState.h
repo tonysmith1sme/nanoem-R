@@ -64,6 +64,7 @@ public:
     void setPixelFormat(sg_pixel_format value);
     void setStartFrameIndex(nanoem_frame_index_t value);
     void setSampleLevel(nanoem_u32_t value);
+    void setExportSSAAEnabled(bool value) { m_exportSSAA = value; }
     void setViewportAspectRatioEnabled(bool value);
     void setPreventFrameMisalighmentEnabled(bool value);
     URI fileURI() const;
@@ -135,6 +136,8 @@ private:
     bool m_viewportAspectRatioEnabled;
     bool m_displaySyncDisabled;
     bool m_preventFrameMisalighmentEnabled;
+    bool m_exportSSAA = true;
+    bool m_lastSSAA = false;
 };
 
 class CapturingPassAsImageState NANOEM_DECL_SEALED : public CapturingPassState {

@@ -320,7 +320,7 @@ static const ExportSize kExportableSizeList[] = { { "Application Default (960x64
 
 class CapturingPassState::BaseModalDialog : public IModalDialog {
 public:
-    BaseModalDialog();
+    explicit BaseModalDialog(bool video = false);
     ~BaseModalDialog();
 
     Vector4 desiredWindowSize(const Vector2UI16 &deviceScaleWindowSize,
@@ -349,10 +349,11 @@ private:
     int m_resolutionSizeComboIndex;
 };
 
-CapturingPassState::BaseModalDialog::BaseModalDialog()
+CapturingPassState::BaseModalDialog::BaseModalDialog(bool video)
     : m_viewportAspectRatioEnabled(true)
     , m_preventFrameMisalighmentEnabled(true)
-    , m_sampleType(ApplicationMenuBuilder::kMenuItemTypeProjectEnableMSAAx16)
+    , m_sampleType(video ? ApplicationMenuBuilder::kMenuItemTypeProjectDisableMSAA
+                         : ApplicationMenuBuilder::kMenuItemTypeProjectEnableMSAAx16)
     , m_resolutionSizeComboIndex(-1)
 {
 }
@@ -637,10 +638,11 @@ private:
     String m_videoFormat;
     bool m_reloadLayout;
     bool m_enableVideoRecorder;
+    bool m_exportSSAA = false;
 };
 
 CapturingPassAsVideoState::ModalDialog::ModalDialog(CapturingPassAsVideoState *parent)
-    : BaseModalDialog()
+    : BaseModalDialog(true)
     , m_parent(parent)
     , m_pluginUI(this, nullptr, nullptr, parent->stateController()->currentProject()->windowDevicePixelRatio())
     , m_exportFrameIndexRange(0, 0)
@@ -755,6 +757,9 @@ CapturingPassAsVideoState::ModalDialog::draw(const Project *project)
     }
     ImGui::PopItemWidth();
     ImGui::Columns(1);
+    if (project->isSSAAEnabled()) {
+        ImGui::Checkbox("1.5x SSAA", &m_exportSSAA);
+    }
     ImGui::Checkbox(
         translator->translate("nanoem.window.dialog.export.viewport-aspect-ratio"), &m_viewportAspectRatioEnabled);
     ImGui::Checkbox(translator->translate("nanoem.window.dialog.export.prevent-frame-misalighment"),
@@ -869,6 +874,7 @@ CapturingPassAsVideoState::ModalDialog::onAccepted(Project *project)
         m_parent->setViewportAspectRatioEnabled(m_viewportAspectRatioEnabled);
         m_parent->setPreventFrameMisalighmentEnabled(m_preventFrameMisalighmentEnabled);
         m_parent->setSampleLevel(sampleLevel());
+        m_parent->setExportSSAAEnabled(m_exportSSAA);
         if (m_plugin) {
             m_parent->setEncoderPlugin(m_plugin);
             PluginFactory::EncoderPluginProxy proxy(m_plugin);
@@ -1003,6 +1009,10 @@ CapturingPassState::save(Project *project)
         project->activeCamera()->setFollowingType(ICamera::kFollowingTypeNone);
         fprintf(stderr, "[capture] save: disabled camera following (was %d)\n", m_lastCameraFollowingType);
     }
+    m_lastSSAA = project->isSSAAEnabled();
+    if (!m_exportSSAA) {
+        project->setSSAAEnabled(false);
+    }
     project->setSampleLevel(m_sampleLevel);
     project->setPhysicsSimulationMode(
         project->physicsEngine()->simulationMode() != PhysicsEngine::kSimulationModeDisable
@@ -1029,6 +1039,7 @@ CapturingPassState::restore(Project *project)
         project->setViewportDevicePixelRatio(m_lastViewportDevicePixelRatio);
         project->setPreferredMotionFPS(m_lastPreferredMotionFPS, m_displaySyncDisabled);
         project->setSampleLevel(m_lastSampleLevel);
+        project->setSSAAEnabled(m_lastSSAA);
         project->resizeUniformedViewportImage(m_lastLogicalScaleUniformedViewportImageSize);
         project->restart(project->currentLocalFrameIndex());
     }
