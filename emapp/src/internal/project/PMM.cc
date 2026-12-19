@@ -71,7 +71,7 @@ struct PMM::Context {
     public:
         typedef tinystl::unordered_map<String, StringMap, TinySTLAllocator> TreeMap;
 
-        EffectMap(Project *project);
+        EffectMap(Project *project, Project::IDiagnostics *diagnostics);
         ~EffectMap() NANOEM_DECL_NOEXCEPT;
 
         void load(const ByteArray &bytes, const Context *parent);
@@ -97,6 +97,7 @@ struct PMM::Context {
         Project *m_project;
         StringMap m_effectPropertyKey2FilePaths;
         StringMap m_filePath2EffectPropertyKeys;
+        Project::IDiagnostics *m_diagnostics = nullptr;
         StringSet m_failedSources;
         String m_compilationFailures;
         TreeMap m_offscreenEffectProperties;
@@ -213,8 +214,9 @@ PMM::Context::OrderedDrawable::sortByTransform(const void *left, const void *rig
     return lo->m_transformIndex - ro->m_transformIndex;
 }
 
-PMM::Context::EffectMap::EffectMap(Project *project)
+PMM::Context::EffectMap::EffectMap(Project *project, Project::IDiagnostics *diagnostics)
     : m_project(project)
+    , m_diagnostics(diagnostics)
 {
 }
 
@@ -344,6 +346,11 @@ PMM::Context::EffectMap::compileEffect(
 {
     const URI sourceURI(Effect::resolveSourceURI(m_project->fileManager(), URI::createFromFilePath(filePath)));
     // Several drawables and render targets may reference the same source.
+    if (sourceURI.isEmpty() && m_diagnostics && !filePath.empty() &&
+        !StringUtils::equalsIgnoreCase(filePath.c_str(), "none") &&
+        !StringUtils::equalsIgnoreCase(filePath.c_str(), "hide") && !FileUtils::exists(filePath.c_str())) {
+        m_diagnostics->addNotFoundFileURI(URI::createFromFilePath(filePath));
+    }
     if (sourceURI.isEmpty() || m_failedSources.find(sourceURI.absolutePath()) != m_failedSources.end()) {
         return nullptr;
     }
@@ -599,7 +606,7 @@ PMM::Context::load(const nanoem_u8_t *data, size_t size, Error &error, Project::
         static const nanoem_u32_t kAdditionalProgressLoadingItems = 4;
         Progress progress(
             m_project, Inline::saturateInt32U(numAccessories + numModels + kAdditionalProgressLoadingItems));
-        Context::EffectMap effectMap(m_project);
+        Context::EffectMap effectMap(m_project, diagnostics);
         isEffectPluginEnabled |= loadEffectMetadata(error, effectMap);
         loadAllAccessories(document, drawables, accessoryHandles, progress, reservedNameSet, error, diagnostics);
         loadAllModels(document, drawables, modelHandles, progress, reservedNameSet, error, diagnostics);
@@ -867,7 +874,9 @@ PMM::Context::resolveFileURI(const nanoem_unicode_string_t *path) const
 {
     String filePath;
     StringUtils::getUtf8String(path, m_project->unicodeStringFactory(), filePath);
-    return resolveFileURI(filePath);
+    const URI resolved = resolveFileURI(filePath);
+    // Keep the original reference for diagnostics when no relocation succeeded.
+    return resolved.isEmpty() && !filePath.empty() ? URI::createFromFilePath(filePath) : resolved;
 }
 
 URI

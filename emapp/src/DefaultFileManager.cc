@@ -7,6 +7,7 @@
 #include "emapp/DefaultFileManager.h"
 
 #include "emapp/Accessory.h"
+#include "emapp/IImageView.h"
 #include "emapp/ApplicationPreference.h"
 #include "emapp/Archiver.h"
 #include "emapp/BaseApplicationService.h"
@@ -659,7 +660,9 @@ DefaultFileManager::loadProject(const URI &fileURI, Project *project, Error &err
                     void
                     addNotFoundFileURI(const URI &fileURI) NANOEM_DECL_OVERRIDE
                     {
-                        m_fileURIsNotFound.push_back(fileURI);
+                        if (!fileURI.isEmpty() && m_missingPaths.insert(fileURI.absolutePath()).second) {
+                            m_fileURIsNotFound.push_back(fileURI);
+                        }
                     }
                     void
                     addDigestMismatchFileURI(const URI &fileURI) NANOEM_DECL_OVERRIDE
@@ -700,6 +703,7 @@ DefaultFileManager::loadProject(const URI &fileURI, Project *project, Error &err
                             service->addModalDialog(dialog);
                         }
                     }
+                    StringSet m_missingPaths;
                     URIList m_fileURIsNotFound;
                     URIList m_fileURIsMismatch;
                 };
@@ -709,6 +713,26 @@ DefaultFileManager::loadProject(const URI &fileURI, Project *project, Error &err
                     (StringUtils::equals(extension.c_str(), Project::kPolygonMovieMakerFileExtension) &&
                         project->loadFromBinary(bytes, Project::kBinaryFormatPMM, error, &diagnostics))) {
                     succeeded = !error.isCancelled();
+                    if (succeeded) {
+                        const auto reportMissingTextures = [&diagnostics](const auto *drawable) {
+                            IDrawable::ImageViewMap images;
+                            drawable->getAllImageViews(images);
+                            for (const auto &item : images) {
+                                if (item.second && !item.second->isFileExist() && !item.first.empty()) {
+                                    const URI uri(drawable->resolveImageURI(item.first));
+                                    if (!uri.isEmpty() && !FileUtils::exists(uri)) {
+                                        diagnostics.addNotFoundFileURI(uri);
+                                    }
+                                }
+                            }
+                        };
+                        for (const Model *model : *project->allModels()) {
+                            reportMissingTextures(model);
+                        }
+                        for (const Accessory *accessory : *project->allAccessories()) {
+                            reportMissingTextures(accessory);
+                        }
+                    }
                     diagnostics.addModalDialog(m_applicationPtr);
                 }
             }

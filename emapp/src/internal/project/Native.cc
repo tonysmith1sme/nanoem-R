@@ -228,8 +228,8 @@ struct Native::Context {
         const URI &fileURI, const char *ownerName, IDrawable *target, Error &error);
     void loadOffscreenRenderTargetEffectAttachment(
         const Nanoem__Project__OffscreenRenderTargetEffect__Attachment *attachment, const char *ownerName,
-        FileType fileType, Error &error);
-    void loadAllOffscreenRenderTargetEffects(const Nanoem__Project__Project *p, FileType fileType, Error &error);
+        FileType fileType, Error &error, Project::IDiagnostics *diagnostics);
+    void loadAllOffscreenRenderTargetEffects(const Nanoem__Project__Project *p, FileType fileType, Error &error, Project::IDiagnostics *diagnostics);
     void load(const Nanoem__Project__Project *p, FileType fileType, Error &error, Project::IDiagnostics *diagnostics);
 
     String canonicalizeFilePath(const URI &fileURI);
@@ -986,6 +986,12 @@ Native::Context::loadAllModelMaterialEffects(
         if (fileURI.isEmpty()) {
             continue;
         }
+        if (!FileUtils::exists(fileURI)) {
+            if (diagnostics) {
+                diagnostics->addNotFoundFileURI(fileURI);
+            }
+            continue;
+        }
         if (!testFileContentDigest(fileURI, attachment->file_checksum, error)) {
             if (diagnostics) {
                 diagnostics->addDigestMismatchFileURI(fileURI);
@@ -1288,7 +1294,7 @@ Native::Context::loadOffscreenRenderTargetEffectAttachmentFromFile(
 void
 Native::Context::loadOffscreenRenderTargetEffectAttachment(
     const Nanoem__Project__OffscreenRenderTargetEffect__Attachment *attachment, const char *ownerName,
-    FileType fileType, Error &error)
+    FileType fileType, Error &error, Project::IDiagnostics *diagnostics)
 {
     bool isAbsolutePath = true;
     if (IDrawable *target = findDrawable(attachment->handle)) {
@@ -1317,6 +1323,12 @@ Native::Context::loadOffscreenRenderTargetEffectAttachment(
         const Nanoem__Project__URI *uri = attachment->file_uri;
         if (uri && (uri->absolute_path || uri->relative_path)) {
             const URI fileURI(toURI(uri, m_project->fileURI(), isAbsolutePath));
+            if (!fileURI.isEmpty() && !FileUtils::exists(fileURI)) {
+                if (diagnostics) {
+                    diagnostics->addNotFoundFileURI(fileURI);
+                }
+                return;
+            }
             if (loadOffscreenRenderTargetEffectAttachmentFromFile(fileURI, ownerName, target, error)) {
                 target->setOffscreenPassiveRenderTargetEffectEnabled(ownerName, effect.m_enabled);
             }
@@ -1331,14 +1343,14 @@ Native::Context::loadOffscreenRenderTargetEffectAttachment(
 }
 
 void
-Native::Context::loadAllOffscreenRenderTargetEffects(const Nanoem__Project__Project *p, FileType fileType, Error &error)
+Native::Context::loadAllOffscreenRenderTargetEffects(const Nanoem__Project__Project *p, FileType fileType, Error &error, Project::IDiagnostics *diagnostics)
 {
     for (nanoem_rsize_t i = 0, numEffects = p->n_offscreen_render_target_effects; i < numEffects; i++) {
         const Nanoem__Project__OffscreenRenderTargetEffect *effect = p->offscreen_render_target_effects[i];
         if (const char *ownerName = effect->name) {
             for (nanoem_rsize_t j = 0, numAttachments = effect->n_attachments; j < numAttachments; j++) {
                 const Nanoem__Project__OffscreenRenderTargetEffect__Attachment *attachment = effect->attachments[j];
-                loadOffscreenRenderTargetEffectAttachment(attachment, ownerName, fileType, error);
+                loadOffscreenRenderTargetEffectAttachment(attachment, ownerName, fileType, error, diagnostics);
             }
         }
     }
@@ -1384,7 +1396,7 @@ Native::Context::load(
         /* restart project for applying offscreen render target parameters after restart */
         m_project->restart();
     }
-    loadAllOffscreenRenderTargetEffects(p, fileType, error);
+    loadAllOffscreenRenderTargetEffects(p, fileType, error, diagnostics);
     m_project->setActiveModel(activeModelPtr);
     m_project->setDrawableOrderList(drawableOrderList);
     if (m_project->allModels()->empty()) {
