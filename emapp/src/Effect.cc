@@ -2278,6 +2278,13 @@ Effect::upload(effect::AttachmentType type, const Archiver *archiver, Progress &
 {
     SG_PUSH_GROUPF("Effect::upload(name=%s)", nameConstString());
     m_errorMessages.clear();
+    // Parameter order is unspecified. Resolve the script order before allocating any targets.
+    for (const auto &item : m_parameters) {
+        const TypedSemanticParameter &parameter = item.second;
+        if (StringUtils::equals(StringUtils::toUpperCase(parameter.m_semantic).c_str(), "STANDARDSGLOBAL")) {
+            handleStandardsGlobalSemantic(this, parameter, progress);
+        }
+    }
     for (ParameterMap::const_iterator it = m_parameters.begin(), end = m_parameters.end(); it != end; ++it) {
         const String &name = it->first;
         const TypedSemanticParameter &parameter = it->second;
@@ -2287,7 +2294,9 @@ Effect::upload(effect::AttachmentType type, const Archiver *archiver, Progress &
             it2 = m_semanticParameterHandlers.find(StringUtils::toUpperCase(parameter.m_semantic));
         }
         if (it2 != m_semanticParameterHandlers.end()) {
-            it2->second(this, parameter, progress);
+            if (it2->second != &handleStandardsGlobalSemantic) {
+                it2->second(this, parameter, progress);
+            }
         }
         else {
             switch (parameter.m_type) {
@@ -2442,7 +2451,8 @@ Effect::resizeAllRenderTargetImages(
          it != end; ++it) {
         RenderTargetDepthStencilImageContainer *container = it->second;
         container->resizeWithScale(size, maxImageSize);
-        container->setSampleCount(sampleCount);
+        container->setSampleCount(m_scriptOrder == kScriptOrderTypePostProcess && m_project->isEffectResolveChainEnabled()
+                ? 1 : sampleCount);
         container->invalidate(this);
     }
     for (OffscreenRenderTargetImageContainerMap::iterator it = m_offscreenRenderTargetImages.begin(),
@@ -4474,6 +4484,12 @@ Effect::handleRenderColorTargetSemantic(
             if (it2 != annotations.end()) {
                 enableAA = it2->second.toBool();
             }
+            // The scene is already resolved before postprocessing. Private fullscreen targets
+            // need one sample per pixel. Shared and offscreen targets can still receive geometry.
+            if (!parameter.m_shared && self->scriptOrder() == kScriptOrderTypePostProcess &&
+                project->isEffectResolveChainEnabled()) {
+                enableAA = false;
+            }
             enableAA = enableAA && (!sg::is_backend_metal(sg::query_backend()) || sg::query_pixelformat(format).msaa);
             container->setAntialiasEnabled(enableAA);
             self->setNormalizedColorImageContainer(parameter.m_name, numMipLevels, container);
@@ -4503,10 +4519,11 @@ Effect::handleRenderDepthStencilTargetSemantic(
             self->determineImageSize(annotations, self->scaledViewportImageSize(Vector2(1)), scaleFactor)));
         const sg_pixel_format format =
             self->determineDepthStencilPixelFormat(annotations, SG_PIXELFORMAT_DEPTH_STENCIL);
-        // Depth attachments are allocated separately for each color mip level.
+        // Named depth follows the bound color target, including its sample count.
         const int numMipLevels = 1;
         const String &name = parameter.m_name;
-        bool enableAA = RenderTargetColorImageContainer::kAntialiasEnabled;
+        bool enableAA = RenderTargetColorImageContainer::kAntialiasEnabled &&
+            !(self->scriptOrder() == kScriptOrderTypePostProcess && self->m_project->isEffectResolveChainEnabled());
         RenderTargetDepthStencilImageContainer *container = nanoem_new(RenderTargetDepthStencilImageContainer(name));
         ImageDescriptionMap::const_iterator it = self->m_imageDescriptions.find(parameter.m_name);
         if (it != self->m_imageDescriptions.end()) {
