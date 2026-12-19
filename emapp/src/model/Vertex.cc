@@ -22,6 +22,15 @@ enum PrivateStateFlags {
 };
 static const nanoem_u32_t kPrivateStateInitialValue = 0;
 
+static inline bx::simd128_t
+makeVertexInfo(const nanoem_model_vertex_t *vertexPtr, const nanoem_model_material_t *materialPtr)
+{
+    // Both CPU and GPU skinning expand the outline before the material's edge pass runs.
+    const nanoem_f32_t scale = materialPtr ? glm::max(nanoemModelMaterialGetEdgeSize(materialPtr), 0.0f) : 1.0f;
+    return bx::simd_ld(nanoemModelVertexGetEdgeSize(vertexPtr) * scale,
+        nanoem_f32_t(nanoemModelVertexGetType(vertexPtr)), nanoem_f32_t(Vertex::index(vertexPtr)), /* needTransform */ 1);
+}
+
 } /* namespace anonymous */
 
 static BX_FORCE_INLINE void
@@ -42,6 +51,7 @@ void
 Vertex::bind(nanoem_model_vertex_t *vertexPtr)
 {
     nanoem_parameter_assert(vertexPtr, "must not be nullptr");
+    m_opaque = vertexPtr;
     initialize(vertexPtr);
     nanoem_status_t status = NANOEM_STATUS_SUCCESS;
     nanoem_user_data_t *userData = nanoemUserDataCreate(&status);
@@ -58,8 +68,7 @@ Vertex::initialize(const nanoem_model_vertex_t *vertexPtr)
     m_simd.m_normal = bx::simd_mul(bx::simd_ld(nanoemModelVertexGetNormal(vertexPtr)), direction);
     const nanoem_f32_t *texcoord = nanoemModelVertexGetTexCoord(vertexPtr);
     m_simd.m_texcoord = bx::simd_ld(Inline::fract(texcoord[0]), Inline::fract(texcoord[1]), texcoord[2], texcoord[3]);
-    m_simd.m_info = bx::simd_ld(nanoemModelVertexGetEdgeSize(vertexPtr),
-        nanoem_f32_t(nanoemModelVertexGetType(vertexPtr)), nanoem_f32_t(index(vertexPtr)), /* needTransform */ 1);
+    m_simd.m_info = makeVertexInfo(vertexPtr, m_materialPtr);
     m_simd.m_indices = bx::simd_ld(nanoem_f32_t(model::Bone::index(nanoemModelVertexGetBoneObject(vertexPtr, 0))),
         nanoem_f32_t(model::Bone::index(nanoemModelVertexGetBoneObject(vertexPtr, 1))),
         nanoem_f32_t(model::Bone::index(nanoemModelVertexGetBoneObject(vertexPtr, 2))),
@@ -81,7 +90,6 @@ Vertex::initialize(const nanoem_model_vertex_t *vertexPtr)
 void
 Vertex::setupBoneBinding(nanoem_model_vertex_t *vertexPtr, Model *model)
 {
-    m_opaque = vertexPtr;
     switch (nanoemModelVertexGetType(vertexPtr)) {
     case NANOEM_MODEL_VERTEX_TYPE_BDEF1: {
         assignBone(model, vertexPtr, 0, m_bones);
@@ -157,6 +165,9 @@ void
 Vertex::setMaterial(const nanoem_model_material_t *value)
 {
     m_materialPtr = value;
+    if (m_opaque) {
+        m_simd.m_info = makeVertexInfo(m_opaque, value);
+    }
 }
 
 const nanoem_model_soft_body_t *
