@@ -11,6 +11,7 @@
 #include "emapp/ILight.h"
 #include "emapp/Model.h"
 #include "emapp/Progress.h"
+#include "emapp/effect/Technique.h"
 #include "emapp/internal/ModelEffectSetting.h"
 
 #include "glm/gtc/matrix_inverse.hpp"
@@ -22,6 +23,35 @@ using namespace test;
 namespace {
 
 static const Matrix4x4 kWorldMatrix = Matrix4x4(0.5);
+
+TEST_CASE("effect_model_texture_inherits_alpha_blending", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    Model *model = context->createModel();
+    project->addModel(model);
+    Effect *fx = context->createSourceEffect(model, "effects/parameters/material/alpha_layer.fx", true);
+    REQUIRE(fx);
+    Progress progress(project, 0);
+    Error error;
+    fx->upload(effect::kAttachmentTypeNone, progress, error);
+    nanoem_rsize_t count;
+    nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+    REQUIRE(count > 0);
+    auto *technique = static_cast<effect::Technique *>(
+        fx->findTechnique(Effect::kPassTypeObject, materials[0], 0, count, model));
+    REQUIRE(technique);
+    effect::PipelineDescriptor pd;
+    technique->overrideObjectPipelineDescription(model, pd);
+    const sg_blend_state &blend = pd.m_body.colors[0].blend;
+    CHECK(blend.enabled);
+    CHECK(blend.src_factor_rgb == SG_BLENDFACTOR_SRC_ALPHA);
+    CHECK(blend.dst_factor_rgb == SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
+    effect::RenderState::convertPipeline(dx9rt::kRenderStateAlphaBlendEnable, 0, pd);
+    technique->overrideObjectPipelineDescription(model, pd);
+    CHECK_FALSE(blend.enabled);
+}
 
 static void
 effectAccessoryEffectPass(const char *path, ProjectPtr &o, Effect::NamedByteArrayMap &uniformBuffer)
