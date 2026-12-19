@@ -763,9 +763,12 @@ CapturingPassAsVideoState::ModalDialog::draw(const Project *project)
         drawSeparator();
         ImGui::Checkbox(
             translator->translate("nanoem.window.dialog.export.video.capture-video.native"), &m_enableVideoRecorder);
+        if (m_enableVideoRecorder && !m_parent->m_videoRecorder) {
+            m_parent->m_videoRecorder = applicationPtr->createVideoRecorder();
+            m_enableVideoRecorder = m_parent->m_videoRecorder != nullptr;
+        }
         if (m_enableVideoRecorder) {
-            IVideoRecorder *videoRecorder = m_parent->m_videoRecorder = applicationPtr->createVideoRecorder();
-            videoRecorder->setFileURI(m_parent->fileURI());
+            IVideoRecorder *videoRecorder = m_parent->m_videoRecorder;
             StringPairList items;
             if (project->audioPlayer()->isLoaded()) {
                 videoRecorder->getAllAvailableAudioCodecs(items);
@@ -788,7 +791,11 @@ CapturingPassAsVideoState::ModalDialog::draw(const Project *project)
                 translator->translate("nanoem.window.dialog.export.video.profile"), items, m_videoFormat);
         }
     }
+    else {
+        m_enableVideoRecorder = false;
+    }
     if (!m_enableVideoRecorder) {
+        m_parent->releaseVideoRecorder();
         ImGui::TextUnformatted(translator->translate("nanoem.window.dialog.export.video.plugin"));
         const char *preview = m_plugin ? m_pluginName.c_str()
                                        : translator->translate("nanoem.window.dialog.export.video.no-plugin");
@@ -843,8 +850,7 @@ CapturingPassAsVideoState::ModalDialog::onAccepted(Project *project)
     else {
         rangeTo = glm::min(rangeTo, project->duration());
     }
-    if (m_enableVideoRecorder) {
-        StringPairList items;
+    if (m_enableVideoRecorder && m_parent->m_videoRecorder) {
         IVideoRecorder *videoRecorder = m_parent->m_videoRecorder;
         videoRecorder->setAudioCodec(m_audioCodec);
         videoRecorder->setVideoCodec(m_videoCodec);
@@ -858,10 +864,6 @@ CapturingPassAsVideoState::ModalDialog::onAccepted(Project *project)
         videoRecorder->getAllAvailableExtensions(availableExtensions);
     }
     else {
-        const IFileManager::EncoderPluginList plugins(
-            m_parent->stateController()->fileManager()->allVideoEncoderPluginList());
-        m_parent->stateController()->application()->destroyVideoRecorder(m_parent->m_videoRecorder);
-        m_parent->m_videoRecorder = nullptr;
         m_parent->setViewportAspectRatioEnabled(m_viewportAspectRatioEnabled);
         m_parent->setPreventFrameMisalighmentEnabled(m_preventFrameMisalighmentEnabled);
         m_parent->setStartFrameIndex(rangeFrom);
@@ -881,6 +883,7 @@ CapturingPassAsVideoState::ModalDialog::onAccepted(Project *project)
 IModalDialog *
 CapturingPassAsVideoState::ModalDialog::onCancelled(Project *project)
 {
+    m_parent->releaseVideoRecorder();
     project->eventPublisher()->publishCompleteExportingVideoConfigurationEvent(StringList());
     m_parent->stateController()->application()->clearAllModalDialog();
     return nullptr;
@@ -889,11 +892,8 @@ CapturingPassAsVideoState::ModalDialog::onCancelled(Project *project)
 bool
 CapturingPassAsVideoState::ModalDialog::isButtonEnabled(nanoem_u32_t value) const NANOEM_DECL_NOEXCEPT
 {
-    bool result = true;
-    if (EnumUtils::isEnabled(value, IModalDialog::kButtonTypeOk) && !m_enableVideoRecorder) {
-        result &= m_plugin != nullptr;
-    }
-    return result;
+    return !EnumUtils::isEnabled(value, IModalDialog::kButtonTypeOk) ||
+        (m_enableVideoRecorder ? m_parent->m_videoRecorder != nullptr : m_plugin != nullptr);
 }
 
 void
@@ -1389,6 +1389,7 @@ CapturingPassAsVideoState::CapturingPassAsVideoState(StateController *stateContr
 CapturingPassAsVideoState::~CapturingPassAsVideoState() NANOEM_DECL_NOEXCEPT
 {
     setEncoderPlugin(nullptr);
+    releaseVideoRecorder();
 }
 
 bool
@@ -1758,9 +1759,19 @@ CapturingPassAsVideoState::stopEncoding(Error &error)
 }
 
 void
+CapturingPassAsVideoState::releaseVideoRecorder()
+{
+    if (m_videoRecorder) {
+        stateController()->application()->destroyVideoRecorder(m_videoRecorder);
+        m_videoRecorder = nullptr;
+    }
+}
+
+void
 CapturingPassAsVideoState::destroy()
 {
     CapturingPassState::destroy();
+    releaseVideoRecorder();
     if (m_destroyingVideoRecorder) {
         BaseApplicationService *application = stateController()->application();
         application->destroyVideoRecorder(m_destroyingVideoRecorder);

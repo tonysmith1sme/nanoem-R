@@ -196,6 +196,7 @@ private:
     void seekAndProgress(Project *project, nanoem_frame_index_t frameIndex, nanoem_frame_index_t durationFrameIndices);
     void finishEncoding();
     void stopEncoding(Error &error);
+    void releaseVideoRecorder();
     void destroy() NANOEM_DECL_OVERRIDE;
 
     plugin::EncoderPlugin *m_encoderPluginPtr;
