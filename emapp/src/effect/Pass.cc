@@ -94,6 +94,12 @@ Pass::registerPipelineSet(const sg_pipeline_desc &desc)
         else {
             *label = 0;
         }
+        if (newDesc.depth.bias != 0 && newDesc.depth.pixel_format == SG_PIXELFORMAT_DEPTH_STENCIL &&
+            sg::query_backend() == SG_BACKEND_D3D11) {
+            // D3D9 uses normalized depth. D3D11 takes integer D24 steps, while slope bias stays dimensionless.
+            const nanoem_f32_t bias = newDesc.depth.bias;
+            newDesc.depth.bias = glm::round(glm::clamp(bias, -1.0f, 1.0f) * 16777215.0f);
+        }
         pipeline = sg::make_pipeline(&newDesc);
         if (sg::query_pipeline_state(pipeline) == SG_RESOURCESTATE_VALID) {
             m_techniquePtr->effect()->project()->setRenderPipelineName(pipeline, label);
