@@ -835,8 +835,7 @@ TEST_CASE("effect_parameters_controlobjects_ikbokeh_controller_probe", "[emapp][
     {
         ProjectPtr o = scope.createProject();
         Model *controller = o.get()->m_project->createModel();
-        String path(NANOEM_TEST_FIXTURE_PATH);
-        path.append("/../../../../MME/ikBokeh_v020a_SJ/ikBokehController.pmx");
+        String path(NANOEM_TEST_MME_PATH "/ikBokeh_v020a_SJ/ikBokehController.pmx");
         FileReaderScope reader(o.get()->m_project->translator());
         Error error;
         const URI &fileURI = URI::createFromFilePath(path);

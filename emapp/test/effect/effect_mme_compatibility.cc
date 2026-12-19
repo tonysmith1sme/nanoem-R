@@ -23,8 +23,7 @@ namespace {
 static String
 resolveMMEPath(const char *relativePath)
 {
-    String path(NANOEM_TEST_FIXTURE_PATH);
-    path.append("/../../../../MME/");
+    String path(NANOEM_TEST_MME_PATH "/");
     path.append(relativePath);
     return path;
 }
@@ -89,6 +88,8 @@ TEST_CASE("effect_mme_hlsl_compiles_selected_samples", "[emapp][effect][probe]")
         "ray-mmd-1.5.2/ray.fx",
         "ray-mmd-1.5.2/Extension/FXAA/FXAA.fx",
         "ray-mmd-1.5.2/Materials/Toon/Toon.fx",
+        "ray-mmd-1.5.2/Materials/Toon/Toon_Eye.fx",
+        "ray-mmd-1.5.2/Lighting/SpotLight/Default/spot_fog_with_shadow_very_high.fx",
         "ray-mmd-1.5.2/Materials/Transparent/material_glass.fx",
     };
     for (const char *relativePath : kSamplePaths) {

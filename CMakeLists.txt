@@ -319,6 +319,7 @@ function(nanoem_build_test)
                              ${EMAPP_TEST_SOURCES})
   target_compile_definitions(nanoem_test PRIVATE ${_compile_definitions}
                              NANOEM_TEST_FIXTURE_PATH="${TEST_FIXTURES_DESTINATION}"
+                             NANOEM_TEST_MME_PATH="${CMAKE_CURRENT_SOURCE_DIR}/MME"
                              NANOEM_TEST_OUTPUT_PATH="${TEST_OUTPUT_DESTINATION}"
                              $<$<BOOL:${WIN32}>:_CRT_SECURE_NO_WARNINGS=1>)
   # git clone https://github.com/walbourn/directxtexmedia emapp/test/directxtexmedia
