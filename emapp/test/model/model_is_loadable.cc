@@ -130,3 +130,50 @@ TEST_CASE("model_physics_edit_only_updates_simulated_buffers", "[emapp][model][p
     model->updatePhysicsSimulationInEditMode();
     CHECK_FALSE(model->isStagingVertexBufferDirty());
 }
+
+TEST_CASE("model_vertex_preserves_tiled_uv_and_accumulates_each_morph_channel", "[emapp][model][morph]")
+{
+    test::TestScope scope;
+    auto context = scope.createProject();
+    Model *model = context->createModel();
+    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+    auto *mv = nanoemMutableModelVertexCreate(model->data(), &status);
+    auto *mm = nanoemMutableModelMorphCreate(model->data(), &status);
+    auto *position = nanoemMutableModelMorphVertexCreate(mm, &status);
+    auto *uv = nanoemMutableModelMorphUVCreate(mm, &status);
+    REQUIRE(status == NANOEM_STATUS_SUCCESS);
+    const nanoem_f32_t base[] = { -0.25f, 1.0f, 0, 0 }, extra[] = { 2, 3, 4, 5 };
+    const nanoem_f32_t offset[] = { 4, 5, 6, 0 }, delta[] = { 0.25f, -0.5f, 2, 4 };
+    nanoemMutableModelVertexSetTexCoord(mv, base);
+    nanoemMutableModelVertexSetAdditionalUV(mv, extra, 3);
+    nanoemMutableModelMorphVertexSetPosition(position, offset);
+    nanoemMutableModelMorphUVSetPosition(uv, delta);
+    model::Vertex *vertex = model::Vertex::create();
+    vertex->bind(nanoemMutableModelVertexGetOriginObject(mv));
+    CHECK(bx::simd_x(vertex->m_simd.m_texcoord) == Approx(-0.25f));
+    CHECK(bx::simd_y(vertex->m_simd.m_texcoord) == Approx(1.0f));
+    vertex->deform(nanoemMutableModelMorphVertexGetOriginObject(position), 0.5f);
+    vertex->deform(nanoemMutableModelMorphUVGetOriginObject(uv), 0, 0.25f);
+    vertex->deform(nanoemMutableModelMorphUVGetOriginObject(uv), 4, 0.5f);
+    vertex->deform(nanoemMutableModelMorphUVGetOriginObject(uv), 0, 0.75f);
+    Model::VertexUnit unit;
+    for (int i = 0; i < 2; ++i) {
+        unit.prepareSkinning(nullptr, vertex);
+        CHECK(bx::simd_x(unit.m_texcoord) == Approx(0.0f));
+        CHECK(bx::simd_y(unit.m_texcoord) == Approx(0.5f));
+        CHECK(bx::simd_x(unit.m_uva[0]) == Approx(0.0f));
+        CHECK(bx::simd_x(unit.m_uva[3]) == Approx(2.125f));
+        CHECK(bx::simd_w(unit.m_uva[3]) == Approx(7.0f));
+        CHECK(bx::simd_x(vertex->m_simd.m_delta) == Approx(2.0f));
+    }
+    vertex->initialize(vertex->data());
+    unit.prepareSkinning(nullptr, vertex);
+    CHECK(bx::simd_x(unit.m_texcoord) == Approx(-0.25f));
+    CHECK(bx::simd_y(unit.m_texcoord) == Approx(1.0f));
+    CHECK(bx::simd_w(unit.m_uva[3]) == Approx(5.0f));
+    CHECK(bx::simd_x(vertex->m_simd.m_delta) == Approx(0.0f));
+    nanoemMutableModelMorphUVDestroy(uv);
+    nanoemMutableModelMorphVertexDestroy(position);
+    nanoemMutableModelMorphDestroy(mm);
+    nanoemMutableModelVertexDestroy(mv);
+}

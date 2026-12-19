@@ -309,11 +309,7 @@ Model::VertexUnit::prepareSkinning(
     else {
         m_indices = vertex->m_simd.m_indices;
     }
-    m_texcoord = bx::simd_add(m_texcoord, vertex->m_simd.m_deltaUVA[0]);
-    m_uva[0] = bx::simd_add(vertex->m_simd.m_originUVA[0], vertex->m_simd.m_deltaUVA[1]);
-    m_uva[1] = bx::simd_add(vertex->m_simd.m_originUVA[1], vertex->m_simd.m_deltaUVA[2]);
-    m_uva[2] = bx::simd_add(vertex->m_simd.m_originUVA[2], vertex->m_simd.m_deltaUVA[3]);
-    m_uva[3] = bx::simd_add(vertex->m_simd.m_originUVA[3], vertex->m_simd.m_deltaUVA[4]);
+    m_texcoord = bx::simd_add(vertex->m_simd.m_texcoord, vertex->m_simd.m_deltaUVA[0]);
     m_weights = vertex->m_simd.m_weights;
     m_info = vertex->m_simd.m_info;
     setUVA(vertex);

@@ -66,8 +66,8 @@ Vertex::initialize(const nanoem_model_vertex_t *vertexPtr)
     const bx::simd128_t direction = bx::simd_ld(glm::value_ptr(Vector4(Constants::kTranslateDirection, 1)));
     m_simd.m_origin = bx::simd_mul(bx::simd_ld(nanoemModelVertexGetOrigin(vertexPtr)), direction);
     m_simd.m_normal = bx::simd_mul(bx::simd_ld(nanoemModelVertexGetNormal(vertexPtr)), direction);
-    const nanoem_f32_t *texcoord = nanoemModelVertexGetTexCoord(vertexPtr);
-    m_simd.m_texcoord = bx::simd_ld(Inline::fract(texcoord[0]), Inline::fract(texcoord[1]), texcoord[2], texcoord[3]);
+    /* Texture addressing happens after interpolation. Wrapping vertices here breaks seams and tiled UVs. */
+    m_simd.m_texcoord = bx::simd_ld(nanoemModelVertexGetTexCoord(vertexPtr));
     m_simd.m_info = makeVertexInfo(vertexPtr, m_materialPtr);
     m_simd.m_indices = bx::simd_ld(nanoem_f32_t(model::Bone::index(nanoemModelVertexGetBoneObject(vertexPtr, 0))),
         nanoem_f32_t(model::Bone::index(nanoemModelVertexGetBoneObject(vertexPtr, 1))),
@@ -80,11 +80,7 @@ Vertex::initialize(const nanoem_model_vertex_t *vertexPtr)
     m_simd.m_originUVA[1] = bx::simd_ld(nanoemModelVertexGetAdditionalUV(vertexPtr, 1));
     m_simd.m_originUVA[2] = bx::simd_ld(nanoemModelVertexGetAdditionalUV(vertexPtr, 2));
     m_simd.m_originUVA[3] = bx::simd_ld(nanoemModelVertexGetAdditionalUV(vertexPtr, 3));
-    m_simd.m_deltaUVA[0] = bx::simd_zero();
-    m_simd.m_deltaUVA[1] = bx::simd_zero();
-    m_simd.m_deltaUVA[2] = bx::simd_zero();
-    m_simd.m_deltaUVA[3] = bx::simd_zero();
-    m_simd.m_deltaUVA[4] = bx::simd_zero();
+    reset();
 }
 
 void
@@ -224,7 +220,7 @@ void
 Vertex::deform(const nanoem_model_morph_uv_t *morph, int index, nanoem_f32_t weight) NANOEM_DECL_NOEXCEPT
 {
     m_simd.m_deltaUVA[index] = bx::simd_add(
-        m_simd.m_delta, bx::simd_mul(bx::simd_ld(nanoemModelMorphUVGetPosition(morph)), bx::simd_splat(weight)));
+        m_simd.m_deltaUVA[index], bx::simd_mul(bx::simd_ld(nanoemModelMorphUVGetPosition(morph)), bx::simd_splat(weight)));
 }
 
 void
