@@ -18,11 +18,52 @@ typedef struct {
 static sgx_texture_entry g_textures[256];
 static BCRYPT_ALG_HANDLE g_sha256;
 
+/* MME permits a shared color target to be sampled before its optional producer
+ * draws. D3D11 does not initialize new allocations, including recycled VRAM. */
+static void
+sgx_clear_new_color_target(sg_image handle)
+{
+    const _sg_image_t *image = handle.id ? _sg_lookup_image(&_sg.pools, handle.id) : NULL;
+    if (!image || image->slot.state != SG_RESOURCESTATE_VALID || !image->d3d11.tex2d ||
+        image->cmn.type != SG_IMAGETYPE_2D) {
+        return;
+    }
+    const FLOAT transparent[4] = { 0, 0, 0, 0 };
+    const bool msaa = image->d3d11.texmsaa != NULL;
+    ID3D11Resource *target = (ID3D11Resource *) (msaa ? image->d3d11.texmsaa : image->d3d11.tex2d);
+    D3D11_RENDER_TARGET_VIEW_DESC view = { 0 };
+    view.Format = image->d3d11.format;
+    view.ViewDimension = msaa ? D3D11_RTV_DIMENSION_TEXTURE2DMS : D3D11_RTV_DIMENSION_TEXTURE2D;
+    const int levels = msaa ? 1 : image->cmn.num_mipmaps;
+    for (int level = 0; level < levels; ++level) {
+        ID3D11RenderTargetView *rtv = NULL;
+        view.Texture2D.MipSlice = (UINT) level;
+        if (FAILED(_sg_d3d11_CreateRenderTargetView(_sg.d3d11.dev, target, &view, &rtv))) {
+            _SG_ERROR(D3D11_CREATE_RTV_FAILED);
+            return;
+        }
+        _sg_d3d11_ClearRenderTargetView(_sg.d3d11.ctx, rtv, transparent);
+        _sg_d3d11_Release(rtv);
+    }
+    if (msaa) {
+        /* Only the resolve texture is visible to samplers. It has no RTV bind flag. */
+        _sg_d3d11_ResolveSubresource(
+            _sg.d3d11.ctx, (ID3D11Resource *) image->d3d11.tex2d, 0, target, 0, image->d3d11.format);
+    }
+}
+
 static sg_image
 sgx_make_shared_texture(const sg_image_desc *desc)
 {
     const sg_range *data = &desc->data.subimage[0][0];
-    if (desc->render_target || desc->usage > SG_USAGE_IMMUTABLE || desc->type > SG_IMAGETYPE_2D ||
+    if (desc->render_target) {
+        sg_image result = sg_make_image(desc);
+        if (!desc->d3d11_texture && !desc->d3d11_shader_resource_view) {
+            sgx_clear_new_color_target(result);
+        }
+        return result;
+    }
+    if (desc->usage > SG_USAGE_IMMUTABLE || desc->type > SG_IMAGETYPE_2D ||
         desc->num_mipmaps > SG_MAX_MIPMAPS || desc->num_slices > 1 || desc->sample_count > 1 ||
         desc->d3d11_texture || desc->d3d11_shader_resource_view || !data->ptr ||
         data->size < 1024 * 1024 || data->size > UINT32_MAX || !g_sha256) {
