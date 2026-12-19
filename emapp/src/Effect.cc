@@ -6172,7 +6172,9 @@ Effect::internalDrawRenderPass(const IDrawable *drawable, effect::Pass *pass, in
         if (state.m_hasScissorTestEnabled && !state.m_scissorTestEnabled) {
             pb.applyScissorRect(0, 0, plan.m_width, plan.m_height);
         }
-        pb.applyPipelineBindings(pipeline, bindings);
+        // D3D9 evaluates geometry at integer pixel centers. Draw=Buffer already
+        // compensates in its quad UVs and must retain the normal D3D11 viewport.
+        pb.applyPipelineBindings(pipeline, bindings, !scene && sg::query_backend() == SG_BACKEND_D3D11);
         pass->applyUniformBlocks(pb);
         pb.draw(offset, numIndices);
     }

@@ -231,6 +231,23 @@ sgx_apply_viewport(int x, int y, int width, int height, bool origin_top_left)
 }
 
 SGX_API_DECL void APIENTRY
+sgx_apply_d3d9_pixel_center(bool enabled)
+{
+#if defined(SOKOL_D3D11)
+    /* The bundled sg_apply_viewportf truncates its arguments to integers.
+     * Use this pass's actual attachment size, including scaled offscreen maps. */
+    if (_sg.d3d11.in_pass) {
+        const FLOAT origin = enabled ? 0.5f : 0.0f;
+        const D3D11_VIEWPORT viewport = { origin, origin, (FLOAT) _sg.d3d11.cur_width,
+            (FLOAT) _sg.d3d11.cur_height, 0.0f, 1.0f };
+        _sg_d3d11_RSSetViewports(_sg.d3d11.ctx, 1, &viewport);
+    }
+#else
+    (void) enabled;
+#endif
+}
+
+SGX_API_DECL void APIENTRY
 sgx_apply_scissor_rect(int x, int y, int width, int height, bool origin_top_left)
 {
     sg_apply_scissor_rect(x, y, width, height, origin_top_left);

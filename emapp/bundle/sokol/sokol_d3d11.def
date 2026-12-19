@@ -9,6 +9,7 @@ EXPORTS
     sgx_alloc_shader
     sgx_append_buffer
     sgx_apply_bindings
+    sgx_apply_d3d9_pixel_center
     sgx_apply_pipeline
     sgx_apply_scissor_rect
     sgx_apply_uniforms

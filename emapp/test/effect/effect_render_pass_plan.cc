@@ -12,6 +12,50 @@
 
 using namespace nanoem;
 
+namespace {
+struct PixelCenterTrace {
+    static unsigned int states;
+    static void APIENTRY record(bool enabled) { states = states * 10 + (enabled ? 1 : 2); }
+    sg::PFN_sgx_apply_d3d9_pixel_center m_saved;
+    PixelCenterTrace()
+        : m_saved(sg::apply_d3d9_pixel_center)
+    {
+        states = 0;
+        sg::apply_d3d9_pixel_center = record;
+    }
+    ~PixelCenterTrace() { sg::apply_d3d9_pixel_center = m_saved; }
+};
+unsigned int PixelCenterTrace::states = 0;
+} /* namespace anonymous */
+
+TEST_CASE("effect_restore_pixel_center_for_quads_in_a_merged_pass", "[emapp][effect]")
+{
+    test::TestScope scope;
+    auto context = scope.createProject();
+    Project *project = context->m_project;
+    project->flushAllCommandBuffers();
+    sg_shader_desc sd = {};
+    sd.vs.source = sd.fs.source = "void main() {}";
+    const sg_shader shader = sg::make_shader(&sd);
+    sg_pipeline_desc pd = {};
+    pd.shader = shader;
+    pd.layout.attrs[0].format = SG_VERTEXFORMAT_FLOAT4;
+    const sg_pipeline pipeline = sg::make_pipeline(&pd);
+    REQUIRE(sg::query_pipeline_state(pipeline) == SG_RESOURCESTATE_VALID);
+    PixelCenterTrace trace;
+    const sg_bindings bindings = {};
+    const sg_pass_action action = {};
+    for (bool geometry : { false, true, true, false, false }) {
+        sg::PassBlock block(project->sharedSerialDrawQueue(), project->viewportPrimaryPass(), action);
+        block.applyPipelineBindings(pipeline, bindings, geometry);
+    }
+    CHECK(trace.states == 0);
+    project->flushAllCommandBuffers();
+    CHECK(trace.states == 12);
+    sg::destroy_pipeline(pipeline);
+    sg::destroy_shader(shader);
+}
+
 TEST_CASE("effect_texture_value_expands_packed_texels_to_float4_in_place", "[emapp][effect]")
 {
     ByteArray values;

@@ -325,6 +325,7 @@ struct Project::DrawQueue {
             struct {
                 sg_pipeline m_pipeline;
                 sg_bindings m_bindings;
+                bool m_d3d9PixelCenter;
             } m_pb;
             struct {
                 int m_x;
@@ -364,7 +365,8 @@ struct Project::DrawQueue {
     };
     typedef tinystl::vector<PassCommandBuffer, TinySTLAllocator> PassCommandBufferList;
 
-    static void applyPipelineBindings(CommandBuffer &buffer, sg_pipeline pipeline, const sg_bindings &bindings);
+    static void applyPipelineBindings(
+        CommandBuffer &buffer, sg_pipeline pipeline, const sg_bindings &bindings, bool d3d9PixelCenter);
     static void applyViewport(CommandBuffer &buffer, int x, int y, int width, int height);
     static void applyScissorRect(CommandBuffer &buffer, int x, int y, int width, int height);
     static void applyUniformBlock(CommandBuffer &buffer, const void *data, nanoem_rsize_t size);
@@ -387,12 +389,13 @@ struct Project::DrawQueue {
 
 void
 Project::DrawQueue::applyPipelineBindings(
-    DrawQueue::CommandBuffer &buffer, sg_pipeline pipeline, const sg_bindings &bindings)
+    DrawQueue::CommandBuffer &buffer, sg_pipeline pipeline, const sg_bindings &bindings, bool d3d9PixelCenter)
 {
     Command item;
     item.m_type = kCommandTypeApplyPipelineBinding;
     item.u.m_pb.m_bindings = bindings;
     item.u.m_pb.m_pipeline = pipeline;
+    item.u.m_pb.m_d3d9PixelCenter = d3d9PixelCenter;
     buffer.push_back(item);
 }
 
@@ -498,6 +501,7 @@ Project::DrawQueue::drawPass(const DrawQueue::PassCommandBuffer *pass, Project *
         EnumStringifyUtils::toString(pa.colors[0].action), EnumStringifyUtils::toString(pa.depth.action),
         EnumStringifyUtils::toString(pa.stencil.action), pass->m_batch ? "true" : "false");
     bool pipelineApplied = false;
+    bool d3d9PixelCenter = false;
     for (CommandBuffer::const_iterator it2 = pass->m_items->begin() + 1, end2 = pass->m_items->end(); it2 != end2;
          ++it2) {
         const Command &item = *it2;
@@ -517,6 +521,12 @@ Project::DrawQueue::drawPass(const DrawQueue::PassCommandBuffer *pass, Project *
             const sg_pipeline pipeline = item.u.m_pb.m_pipeline;
             pipelineApplied = sg::query_pipeline_state(pipeline) == SG_RESOURCESTATE_VALID;
             if (pipelineApplied) {
+                // Geometry and screen quads may share a merged render pass.
+                // BeginPass starts with a full, unshifted viewport.
+                if (d3d9PixelCenter != item.u.m_pb.m_d3d9PixelCenter && sg::apply_d3d9_pixel_center) {
+                    d3d9PixelCenter = item.u.m_pb.m_d3d9PixelCenter;
+                    sg::apply_d3d9_pixel_center(d3d9PixelCenter);
+                }
                 sg::apply_pipeline(pipeline);
                 sg::apply_bindings(&item.u.m_pb.m_bindings);
             }
@@ -529,6 +539,7 @@ Project::DrawQueue::drawPass(const DrawQueue::PassCommandBuffer *pass, Project *
                 item.u.m_rect.m_height);
             sg::apply_viewport(
                 item.u.m_rect.m_x, item.u.m_rect.m_y, item.u.m_rect.m_width, item.u.m_rect.m_height, true);
+            d3d9PixelCenter = false;
             break;
         }
         case kCommandTypeApplyScissorRect: {
@@ -683,9 +694,10 @@ struct Project::OrderedDrawQueue : sg::PassBlock::IDrawQueue {
     void endPass() NANOEM_DECL_OVERRIDE
     {
     }
-    void applyPipelineBindings(sg_pipeline pipeline, const sg_bindings &bindings) NANOEM_DECL_OVERRIDE
+    void applyPipelineBindings(
+        sg_pipeline pipeline, const sg_bindings &bindings, bool d3d9PixelCenter) NANOEM_DECL_OVERRIDE
     {
-        DrawQueue::applyPipelineBindings(current(), pipeline, bindings);
+        DrawQueue::applyPipelineBindings(current(), pipeline, bindings, d3d9PixelCenter);
     }
     void applyViewport(int x, int y, int width, int height) NANOEM_DECL_OVERRIDE
     {

@@ -1096,6 +1096,8 @@ typedef void(APIENTRY *PFN_sgx_apply_uniforms)(sg_shader_stage stage, int ub_ind
 extern PFN_sgx_apply_uniforms apply_uniforms;
 typedef void(APIENTRY *PFN_sgx_apply_viewport)(int x, int y, int width, int height, bool origin_top_left);
 extern PFN_sgx_apply_viewport apply_viewport;
+typedef void(APIENTRY *PFN_sgx_apply_d3d9_pixel_center)(bool enabled);
+extern PFN_sgx_apply_d3d9_pixel_center apply_d3d9_pixel_center;
 typedef void(APIENTRY *PFN_sgx_begin_default_pass)(const sg_pass_action *pass_action, int width, int height);
 extern PFN_sgx_begin_default_pass begin_default_pass;
 typedef void(APIENTRY *PFN_sgx_begin_pass)(sg_pass pass, const sg_pass_action *pass_action);
@@ -1230,7 +1232,7 @@ public:
         }
         virtual void beginPass(sg_pass pass, const sg_pass_action &action) = 0;
         virtual void endPass() = 0;
-        virtual void applyPipelineBindings(sg_pipeline pipeline, const sg_bindings &bindings) = 0;
+        virtual void applyPipelineBindings(sg_pipeline pipeline, const sg_bindings &bindings, bool d3d9PixelCenter) = 0;
         virtual void applyViewport(int x, int y, int width, int height) = 0;
         virtual void applyScissorRect(int x, int y, int width, int height) = 0;
         virtual void applyUniformBlock(const void *data, nanoem_rsize_t size) = 0;
@@ -1244,7 +1246,7 @@ public:
 
     void applyBindings(const sg_bindings &bindings);
     void applyPipeline(sg_pipeline pipeline);
-    void applyPipelineBindings(sg_pipeline pipeline, const sg_bindings &bindings);
+    void applyPipelineBindings(sg_pipeline pipeline, const sg_bindings &bindings, bool d3d9PixelCenter = false);
     void applyViewport(int x, int y, int width, int height);
     void applyScissorRect(int x, int y, int width, int height);
     void applyUniformBlock(const void *data, nanoem_rsize_t size);

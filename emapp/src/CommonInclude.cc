@@ -65,6 +65,7 @@ extern void APIENTRY sgx_apply_pipeline(sg_pipeline pip);
 extern void APIENTRY sgx_apply_scissor_rect(int x, int y, int width, int height, bool origin_top_left);
 extern void APIENTRY sgx_apply_uniforms(sg_shader_stage stage, int ub_index, const void *data, int num_bytes);
 extern void APIENTRY sgx_apply_viewport(int x, int y, int width, int height, bool origin_top_left);
+extern void APIENTRY sgx_apply_d3d9_pixel_center(bool enabled);
 extern void APIENTRY sgx_begin_default_pass(const sg_pass_action *pass_action, int width, int height);
 extern void APIENTRY sgx_begin_pass(sg_pass pass, const sg_pass_action *pass_action);
 extern void APIENTRY sgx_commit(void);
@@ -170,6 +171,7 @@ PFN_sgx_apply_pipeline apply_pipeline = nullptr;
 PFN_sgx_apply_scissor_rect apply_scissor_rect = nullptr;
 PFN_sgx_apply_uniforms apply_uniforms = nullptr;
 PFN_sgx_apply_viewport apply_viewport = nullptr;
+PFN_sgx_apply_d3d9_pixel_center apply_d3d9_pixel_center = nullptr;
 PFN_sgx_begin_default_pass begin_default_pass = nullptr;
 PFN_sgx_begin_pass begin_pass = nullptr;
 PFN_sgx_commit commit = nullptr;
@@ -271,6 +273,7 @@ openSharedLibrary(const char *dllPath)
     apply_scissor_rect = sgx_apply_scissor_rect;
     apply_uniforms = sgx_apply_uniforms;
     apply_viewport = sgx_apply_viewport;
+    apply_d3d9_pixel_center = sgx_apply_d3d9_pixel_center;
     begin_default_pass = sgx_begin_default_pass;
     begin_pass = sgx_begin_pass;
     commit = sgx_commit;
@@ -370,6 +373,8 @@ openSharedLibrary(const char *dllPath)
         apply_scissor_rect = reinterpret_cast<PFN_sgx_apply_scissor_rect>(bx::dlsym(handle, "sgx_apply_scissor_rect"));
         apply_uniforms = reinterpret_cast<PFN_sgx_apply_uniforms>(bx::dlsym(handle, "sgx_apply_uniforms"));
         apply_viewport = reinterpret_cast<PFN_sgx_apply_viewport>(bx::dlsym(handle, "sgx_apply_viewport"));
+        apply_d3d9_pixel_center = reinterpret_cast<PFN_sgx_apply_d3d9_pixel_center>(
+            bx::dlsym(handle, "sgx_apply_d3d9_pixel_center"));
         begin_default_pass = reinterpret_cast<PFN_sgx_begin_default_pass>(bx::dlsym(handle, "sgx_begin_default_pass"));
         begin_pass = reinterpret_cast<PFN_sgx_begin_pass>(bx::dlsym(handle, "sgx_begin_pass"));
         commit = reinterpret_cast<PFN_sgx_commit>(bx::dlsym(handle, "sgx_commit"));
@@ -574,13 +579,16 @@ PassBlock::applyPipeline(sg_pipeline pipeline)
 }
 
 void
-PassBlock::applyPipelineBindings(sg_pipeline pipeline, const sg_bindings &bindings)
+PassBlock::applyPipelineBindings(sg_pipeline pipeline, const sg_bindings &bindings, bool d3d9PixelCenter)
 {
     nanoem_parameter_assert(sg::is_valid(pipeline), "pipeline must be present");
     if (m_drawQueue) {
-        m_drawQueue->applyPipelineBindings(pipeline, bindings);
+        m_drawQueue->applyPipelineBindings(pipeline, bindings, d3d9PixelCenter);
     }
     else {
+        if (d3d9PixelCenter && sg::apply_d3d9_pixel_center) {
+            sg::apply_d3d9_pixel_center(true);
+        }
         sg::apply_pipeline(pipeline);
         sg::apply_bindings(&bindings);
     }
