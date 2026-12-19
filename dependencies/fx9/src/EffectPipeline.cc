@@ -447,7 +447,7 @@ public:
     {
         static const char *kGenTypeOneArgumentFunctions[] = { "abs", "acos", "asin", "atan", "ceil", "cos", "cosh",
             "ddx", "ddy", "degrees", "exp", "exp2", "floor", "frac", "log", "log10", "log2", "normalize", "radians",
-            "round", "rsqrt", "saturate", "sign", "sin", "sinh", "sqrt", "tan", "tanh", "trunc" };
+            "rcp", "round", "rsqrt", "saturate", "sign", "sin", "sinh", "sqrt", "tan", "tanh", "trunc" };
         static const char *kGenTypeTwoArgumentFunctions[] = { "atan2", "fmod", "max", "min", "mul", "pow", "reflect",
             "step" };
         static const char *kGenTypeThreeArgumentFunctions[] = { "faceforward", "fwidth", "lerp", "smoothstep" };

@@ -234,6 +234,31 @@ technique Main {
     }
 }
 
+TEST_CASE("fx9 resolves scalar and vector reciprocal intrinsics in lighting passes", "[fx9][intrinsic]")
+{
+    const char *source = R"(
+float3 delta;
+float4 vs(float4 p : POSITION) : POSITION { return p; }
+float4 ps() : COLOR0 {
+    float weight = rcp(1.0 + dot(delta, delta));
+    return float4(rcp(abs(delta) + 1.0), weight);
+}
+technique T { pass P { VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps(); } }
+)";
+    Compiler::initialize();
+    Compiler::EffectProduct product;
+    bool compiled = false;
+    {
+        Compiler compiler(ECoreProfile, EShMsgDefault);
+        compiler.setTargetLanguage(Compiler::kLanguageTypeHLSL);
+        compiled = compiler.compile(source, "attenuation.fx", product);
+    }
+    Compiler::terminate();
+    INFO(product.sink.info);
+    REQUIRE(compiled);
+    CHECK(product.numCompiledPasses == 1);
+}
+
 TEST_CASE("fx9 preserves both lanes of directional blur masks", "[fx9][constructor]")
 {
     const char *source = R"(
