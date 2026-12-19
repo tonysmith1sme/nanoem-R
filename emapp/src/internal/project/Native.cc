@@ -814,6 +814,7 @@ Native::Context::loadPhysicsSimulation(const Nanoem__Project__PhysicSimulation *
     if (value->has_is_ground_enabled) {
         engine->setGroundEnabled(value->is_ground_enabled != 0);
     }
+    engine->apply();
 }
 
 void

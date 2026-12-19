@@ -138,6 +138,7 @@ struct PMM::Context {
         const nanoem_document_model_t *mo, Model *model, StringSet &reservedNameSet, nanoem_status_t *mutableStatus);
     void loadCamera(
         const nanoem_document_t *document, const PMMModelHandleMap &modelHandles, nanoem_status_t *mutableStatus);
+    void loadGravity(const nanoem_document_t *document);
     void loadLight(const nanoem_document_t *document, nanoem_status_t *mutableStatus);
     void loadSelfShadow(const nanoem_document_t *document, nanoem_status_t *mutableStatus);
     void configureAllAccessoryOutsideParents(const nanoem_document_t *document,
@@ -693,6 +694,7 @@ PMM::Context::load(const nanoem_u8_t *data, size_t size, Error &error, Project::
         }
         loadCamera(document, modelHandles, &status);
         loadLight(document, &status);
+        loadGravity(document);
         loadSelfShadow(document, &status);
         configureAllAccessoryOutsideParents(document, accessoryHandles, modelHandles, &status);
         configureAllModelOutsideParents(document, modelHandles, &status);
@@ -1390,6 +1392,32 @@ PMM::Context::loadCamera(
 }
 
 void
+PMM::Context::loadGravity(const nanoem_document_t *document)
+{
+    nanoem_rsize_t numKeyframes;
+    const nanoem_document_gravity_t *gravity = nanoemDocumentGetGravityObject(document);
+    nanoem_document_gravity_keyframe_t *const *keyframes =
+        nanoemDocumentGravityGetAllGravityKeyframeObjects(gravity, &numKeyframes);
+    PhysicsEngine::GravityKeyframeList frames;
+    frames.reserve(numKeyframes);
+    nanoem_frame_index_t lastFrameIndex = 0;
+    for (nanoem_rsize_t i = 0; i < numKeyframes; i++) {
+        const nanoem_document_gravity_keyframe_t *ko = keyframes[i];
+        const nanoem_document_base_keyframe_t *base = nanoemDocumentGravityKeyframeGetBaseKeyframeObject(ko);
+        const nanoem_frame_index_t frameIndex = nanoemDocumentBaseKeyframeGetFrameIndex(base);
+        frames.push_back(PhysicsEngine::GravityKeyframe { frameIndex,
+            glm::make_vec3(nanoemDocumentGravityKeyframeGetDirection(ko)),
+            nanoemDocumentGravityKeyframeGetAcceleration(ko), nanoem_f32_t(nanoemDocumentGravityKeyframeGetNoise(ko)),
+            nanoemDocumentGravityKeyframeIsNoiseEnabled(ko) != 0 });
+        lastFrameIndex = glm::max(lastFrameIndex, frameIndex);
+    }
+    m_project->physicsEngine()->setGravityKeyframes(frames);
+    if (lastFrameIndex > 0) {
+        m_project->setBaseDuration(lastFrameIndex);
+    }
+}
+
+void
 PMM::Context::loadLight(const nanoem_document_t *document, nanoem_status_t *status)
 {
     nanoem_rsize_t numKeyframes;
@@ -1803,6 +1831,24 @@ PMM::Context::saveGravity(nanoem_mutable_document_t *document, nanoem_status_t *
     nanoemMutableDocumentGravitySetDirection(go, glm::value_ptr(glm::vec4(engine->direction(), 0)));
     nanoemMutableDocumentGravitySetNoise(go, engine->noise());
     nanoemMutableDocumentGravitySetNoiseEnabled(go, engine->isNoiseEnabled());
+    auto addKeyframe = [go, status](const PhysicsEngine::GravityKeyframe &frame) {
+        nanoem_mutable_document_gravity_keyframe_t *ko = nanoemMutableDocumentGravityKeyframeCreate(go, status);
+        nanoemMutableDocumentGravityKeyframeSetDirection(ko, glm::value_ptr(Vector4(frame.m_direction, 0)));
+        nanoemMutableDocumentGravityKeyframeSetAcceleration(ko, frame.m_acceleration);
+        nanoemMutableDocumentGravityKeyframeSetNoise(ko, int(frame.m_noise));
+        nanoemMutableDocumentGravityKeyframeSetNoiseEnabled(ko, frame.m_noiseEnabled);
+        nanoemMutableDocumentGravityAddGravityKeyframeObject(go, ko, frame.m_frameIndex, status);
+        nanoemMutableDocumentGravityKeyframeDestroy(ko);
+    };
+    if (engine->gravityKeyframes().empty()) {
+        addKeyframe(PhysicsEngine::GravityKeyframe {
+            0, engine->direction(), engine->acceleration(), engine->noise(), engine->isNoiseEnabled() });
+    }
+    else {
+        for (const auto &frame : engine->gravityKeyframes()) {
+            addKeyframe(frame);
+        }
+    }
     nanoemMutableDocumentSetGravityObject(document, go);
     nanoemMutableDocumentGravityDestroy(go);
 }

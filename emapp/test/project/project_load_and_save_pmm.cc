@@ -13,6 +13,7 @@
 #include "emapp/ICamera.h"
 #include "emapp/ILight.h"
 #include "emapp/Model.h"
+#include "emapp/PhysicsEngine.h"
 #include "emapp/internal/project/PMM.h"
 #include "emapp/model/Material.h"
 
@@ -123,6 +124,74 @@ TEST_CASE("project_load_pmm_uses_lone_camera_and_light_keyframes_instead_of_edit
         CHECK_THAT(project->globalLight()->color(), Equals(color));
         CHECK_THAT(project->globalLight()->direction(), Equals(direction));
     }
+}
+
+TEST_CASE("project_load_pmm_gravity_tracks_follow_seeks_and_survive_resaving", "[emapp][project][physics]")
+{
+    TestScope scope;
+    Error error;
+    ByteArray bytes;
+    const Vector3 down(0, -1, 0), right(1, 0, 0);
+    {
+        ProjectPtr context = scope.createProject();
+        Project *project = context->m_project;
+        PhysicsEngine::GravityKeyframeList frames;
+        frames.push_back({ 110, right, 9.8f, 20, true });
+        frames.push_back({ 0, down, 5.8f, 10, false });
+        project->physicsEngine()->setGravityKeyframes(frames);
+        internal::project::PMM pmm(project);
+        REQUIRE(pmm.save(bytes, error));
+    }
+    for (int i = 0; i < 2; ++i) {
+        ProjectPtr context = scope.createProject();
+        Project *project = context->m_project;
+        internal::project::PMM pmm(project);
+        REQUIRE(pmm.load(bytes.data(), bytes.size(), error, nullptr));
+        const PhysicsEngine *engine = project->physicsEngine();
+        REQUIRE(engine->gravityKeyframes().size() == 2);
+        for (auto frame : { 0, 55, 110, 120, 0 }) {
+            project->seek(frame, true);
+            const float t = frame >= 110 ? 1.0f : frame / 110.0f;
+            const Vector3 direction(glm::normalize(glm::mix(down, right, t)));
+            CHECK(engine->acceleration() == Approx(5.8f + 4 * t));
+            CHECK_THAT(engine->direction(), Equals(direction));
+            CHECK(engine->noise() == Approx(10 + 10 * t));
+            CHECK(engine->isNoiseEnabled() == (frame >= 110));
+            if (engine->isAvailable()) {
+                REQUIRE(engine->gravity());
+                CHECK_THAT(glm::make_vec3(engine->gravity()), Equals(direction * engine->acceleration()));
+            }
+        }
+        project->seek(55, true);
+        bytes.clear();
+        REQUIRE(pmm.save(bytes, error));
+    }
+}
+
+TEST_CASE("project_load_pmm_static_gravity_is_editable", "[emapp][project][physics]")
+{
+    TestScope scope;
+    Error error;
+    ByteArray bytes;
+    {
+        ProjectPtr context = scope.createProject();
+        Project *project = context->m_project;
+        project->physicsEngine()->setAcceleration(0);
+        project->physicsEngine()->setDirection(Vector3(1, 0, 0));
+        internal::project::PMM pmm(project);
+        REQUIRE(pmm.save(bytes, error));
+    }
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    internal::project::PMM pmm(project);
+    REQUIRE(pmm.load(bytes.data(), bytes.size(), error, nullptr));
+    PhysicsEngine *engine = project->physicsEngine();
+    CHECK(engine->acceleration() == Approx(0));
+    CHECK_THAT(engine->direction(), Equals(Vector3(1, 0, 0)));
+    engine->setAcceleration(3.5f);
+    engine->apply();
+    project->seek(1, true);
+    CHECK(engine->acceleration() == Approx(3.5f));
 }
 
 TEST_CASE("project_load_pmm_accessory_editor_transform_and_registered_euler_angles", "[emapp][project]")

@@ -980,22 +980,26 @@ nanoemDocumentGravityParse(nanoem_document_gravity_t *gravity, nanoem_buffer_t *
                     break;
                 }
             }
-            if (!nanoem_status_ptr_has_error(status)) {
-                gravity->all_gravity_keyframes_ptr = (nanoem_document_gravity_keyframe_t **) nanoem_calloc(1 + gravity->num_gravity_keyframes, sizeof(*gravity->all_gravity_keyframes_ptr), status);
-                gravity->all_gravity_keyframes_ptr[0] = gravity->initial_gravity_keyframe;
-                nanoem_crt_memcpy(gravity->all_gravity_keyframes_ptr + 1, gravity->gravity_keyframes, sizeof(*gravity->all_gravity_keyframes_ptr) * gravity->num_gravity_keyframes);
-            }
         }
     }
     else if (num_objects > 0) {
         nanoem_status_ptr_assign(status, NANOEM_STATUS_ERROR_DOCUMENT_GRAVITY_CORRUPTED);
+    }
+    if (!nanoem_status_ptr_has_error(status)) {
+        gravity->all_gravity_keyframes_ptr = (nanoem_document_gravity_keyframe_t **) nanoem_calloc(1 + gravity->num_gravity_keyframes, sizeof(*gravity->all_gravity_keyframes_ptr), status);
+        if (nanoem_is_not_null(gravity->all_gravity_keyframes_ptr)) {
+            gravity->all_gravity_keyframes_ptr[0] = gravity->initial_gravity_keyframe;
+            if (gravity->num_gravity_keyframes > 0) {
+                nanoem_crt_memcpy(gravity->all_gravity_keyframes_ptr + 1, gravity->gravity_keyframes, sizeof(*gravity->all_gravity_keyframes_ptr) * gravity->num_gravity_keyframes);
+            }
+        }
     }
 }
 
 nanoem_document_gravity_keyframe_t *const *APIENTRY
 nanoemDocumentGravityGetAllGravityKeyframeObjects(const nanoem_document_gravity_t *gravity, nanoem_rsize_t *num_objects)
 {
-    if (nanoem_is_not_null(gravity) && gravity->gravity_keyframes) {
+    if (nanoem_is_not_null(gravity) && gravity->all_gravity_keyframes_ptr) {
         *num_objects = gravity->num_gravity_keyframes + 1;
         return gravity->all_gravity_keyframes_ptr;
     }

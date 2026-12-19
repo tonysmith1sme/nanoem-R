@@ -9,6 +9,8 @@
 #include "emapp/Constants.h"
 #include "emapp/private/CommonInclude.h"
 
+#include <algorithm>
+
 #ifndef DLL
 #include "nanoem/ext/physics.h"
 #endif
@@ -335,6 +337,7 @@ struct PhysicsEngine::PrivateContext {
     nanoem_f32_t m_acceleration;
     nanoem_f32_t m_noiseValue;
     bool m_noiseEnabled;
+    GravityKeyframeList m_gravityKeyframes;
 
     PFN_nanoemPhysicsWorldIsAvailable worldIsAvailable;
     PFN_nanoemPhysicsWorldCreate worldCreate;
@@ -716,6 +719,53 @@ void
 PhysicsEngine::apply()
 {
     setGravity(glm::value_ptr(m_context->m_direction * m_context->m_acceleration));
+}
+
+const PhysicsEngine::GravityKeyframeList &
+PhysicsEngine::gravityKeyframes() const NANOEM_DECL_NOEXCEPT
+{
+    return m_context->m_gravityKeyframes;
+}
+
+void
+PhysicsEngine::setGravityKeyframes(const GravityKeyframeList &keyframes)
+{
+    GravityKeyframeList &frames = m_context->m_gravityKeyframes;
+    frames = keyframes;
+    if (!frames.empty()) {
+        std::sort(frames.begin(), frames.end(),
+            [](const GravityKeyframe &a, const GravityKeyframe &b) { return a.m_frameIndex < b.m_frameIndex; });
+        synchronizeGravity(0, 0);
+        // Keep static projects editable through the physics dialog.
+        if (frames.size() == 1) {
+            frames.clear();
+        }
+    }
+}
+
+void
+PhysicsEngine::synchronizeGravity(nanoem_frame_index_t frameIndex, nanoem_f32_t amount)
+{
+    const GravityKeyframeList &frames = gravityKeyframes();
+    if (frames.empty()) {
+        return;
+    }
+    const auto it = std::upper_bound(frames.begin(), frames.end(), frameIndex,
+        [](nanoem_frame_index_t frame, const GravityKeyframe &key) { return frame < key.m_frameIndex; });
+    const GravityKeyframe &from = it == frames.begin() ? frames.front() : *(it - 1);
+    const GravityKeyframe &to = it == frames.end() ? from : *it;
+    const nanoem_f32_t t = to.m_frameIndex > from.m_frameIndex
+        ? (nanoem_f32_t(frameIndex - from.m_frameIndex) + amount) / nanoem_f32_t(to.m_frameIndex - from.m_frameIndex)
+        : 0.0f;
+    const Vector3 previousDirection(direction());
+    const nanoem_f32_t previousAcceleration = acceleration();
+    setDirection(glm::mix(from.m_direction, to.m_direction, t));
+    setAcceleration(glm::mix(from.m_acceleration, to.m_acceleration, t));
+    setNoise(glm::mix(from.m_noise, to.m_noise, t));
+    setNoiseEnabled(from.m_noiseEnabled);
+    if (previousDirection != direction() || previousAcceleration != acceleration()) {
+        apply();
+    }
 }
 
 const nanoem_f32_t *

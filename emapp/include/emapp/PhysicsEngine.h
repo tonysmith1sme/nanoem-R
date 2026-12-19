@@ -53,6 +53,14 @@ public:
         kDebugDrawConstraints = 1 << 11,
         kDebugDrawConstraintLimits = 1 << 12
     };
+    struct GravityKeyframe {
+        nanoem_frame_index_t m_frameIndex;
+        Vector3 m_direction;
+        nanoem_f32_t m_acceleration;
+        nanoem_f32_t m_noise;
+        bool m_noiseEnabled;
+    };
+    typedef tinystl::vector<GravityKeyframe, TinySTLAllocator> GravityKeyframeList;
 
     PhysicsEngine();
     ~PhysicsEngine() NANOEM_DECL_NOEXCEPT;
@@ -130,6 +138,9 @@ public:
     bool isNoiseEnabled() const NANOEM_DECL_NOEXCEPT;
     void setNoiseEnabled(bool value);
     void apply();
+    const GravityKeyframeList &gravityKeyframes() const NANOEM_DECL_NOEXCEPT;
+    void setGravityKeyframes(const GravityKeyframeList &keyframes);
+    void synchronizeGravity(nanoem_frame_index_t frameIndex, nanoem_f32_t amount);
 
     const nanoem_f32_t *gravity() const NANOEM_DECL_NOEXCEPT;
     void setGravity(const nanoem_f32_t *value);

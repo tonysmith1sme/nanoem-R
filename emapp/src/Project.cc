@@ -2803,6 +2803,9 @@ void
 Project::synchronizeAllMotions(
     nanoem_frame_index_t frameIndex, nanoem_f32_t amount, PhysicsEngine::SimulationTimingType timing)
 {
+    if (timing == PhysicsEngine::kSimulationTimingBefore) {
+        m_physicsEngine->synchronizeGravity(frameIndex, amount);
+    }
     for (ModelList::const_iterator it = m_transformModelOrderList.begin(), end = m_transformModelOrderList.end();
          it != end; ++it) {
         Model *model = *it;
