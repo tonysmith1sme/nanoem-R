@@ -2204,8 +2204,10 @@ Project::resizeUniformedViewportLayout(const Vector4UI16 &value)
     if ((EnumUtils::isEnabled(kViewportImageSizeChanged, m_stateFlags) || offsetChanged || sizeChanged) &&
         !isViewportCaptured()) {
         m_uniformViewportLayoutRect.second = value;
-        if (isUniformedViewportImageSizeEnabled()) {
-            const Vector2UI16 imageSize(uniformedViewportImageSize(currentSize, m_uniformViewportImageSize.first));
+        if (isUniformedViewportImageSizeEnabled() && currentSize.x && currentSize.y) {
+            // A newly loaded PMM may still have the previous window's render
+            // targets. Always fit the project aspect, even before the first reset.
+            const Vector2UI16 imageSize(uniformedViewportImageSize(currentSize, m_viewportImageSize));
             internalResizeUniformedViewportImage(imageSize);
         }
     }
@@ -5824,9 +5826,15 @@ Project::viewportImageSize() const NANOEM_DECL_NOEXCEPT
 void
 Project::setViewportImageSize(const Vector2UI16 &value)
 {
-    if (m_viewportImageSize != value) {
-        internalResizeUniformedViewportImage(value);
+    if (value.x && value.y && m_viewportImageSize != value) {
         m_viewportImageSize = value;
+        const Vector2UI16 layoutSize(m_uniformViewportLayoutRect.second.z, m_uniformViewportLayoutRect.second.w);
+        if (isUniformedViewportImageSizeEnabled() && !isViewportCaptured() && layoutSize.x && layoutSize.y) {
+            internalResizeUniformedViewportImage(uniformedViewportImageSize(layoutSize, value));
+        }
+        else {
+            internalResizeUniformedViewportImage(value);
+        }
     }
 }
 
@@ -6543,11 +6551,11 @@ Vector2UI16
 Project::uniformedViewportImageSize(
     const Vector2UI16 &viewportLayoutSize, const Vector2UI16 &viewportImageSize) NANOEM_DECL_NOEXCEPT
 {
-    const Vector2 viewportImageSizeF(viewportImageSize);
-    const nanoem_f32_t viewportLayoutBaseRatio = viewportImageSize.x >= viewportImageSize.y
-        ? viewportLayoutSize.x / viewportImageSizeF.x
-        : viewportLayoutSize.y / viewportImageSizeF.y;
-    return viewportImageSizeF * viewportLayoutBaseRatio;
+    if (!viewportImageSize.x || !viewportImageSize.y || !viewportLayoutSize.x || !viewportLayoutSize.y) {
+        return viewportImageSize;
+    }
+    const Vector2 ratio = Vector2(viewportLayoutSize) / Vector2(viewportImageSize);
+    return glm::max(glm::round(Vector2(viewportImageSize) * glm::min(ratio.x, ratio.y)), Vector2(1));
 }
 
 void

@@ -3865,7 +3865,7 @@ ImGuiWindow::drawViewport(Project *project, IState *state, nanoem_u32_t flags)
         viewportImageTo(viewportImageFrom.x + viewportImageRect.z, viewportImageFrom.y + viewportImageRect.w);
     const nanoem_f32_t tileSizeRatio = 1.0f / (16.0f * deviceScaleRatio);
     const Vector2UI16 viewportPadding(
-        viewportImageFrom.x > a.y ? (viewportImageFrom.x - a.x) * invertDeviceScaleRatio : 0,
+        viewportImageFrom.x > a.x ? (viewportImageFrom.x - a.x) * invertDeviceScaleRatio : 0,
         viewportImageFrom.y > a.y ? (viewportImageFrom.y - a.y) * invertDeviceScaleRatio : 0);
     project->setLogicalViewportPadding(viewportPadding);
     drawList->PushClipRect(a, b);

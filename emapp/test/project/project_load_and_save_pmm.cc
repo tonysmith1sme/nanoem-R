@@ -44,6 +44,32 @@ TEST_CASE("project_load_pmm", "[emapp][project][test]")
     pmm.load(bytes.data(), bytes.size(), error, nullptr);
 }
 
+TEST_CASE("project_load_pmm_preserves_portrait_aspect_during_first_layout", "[emapp][project]")
+{
+    TestScope scope;
+    Error error;
+    ByteArray bytes;
+    const Vector2UI16 portrait(2160, 3840);
+    {
+        ProjectPtr first = scope.createProject();
+        first->m_project->setViewportImageSize(portrait);
+        internal::project::PMM pmm(first->m_project);
+        REQUIRE(pmm.save(bytes, error));
+    }
+    ProjectPtr second = scope.createProject();
+    Project *project = second->m_project;
+    project->setUniformedViewportImageSizeEnabled(true);
+    internal::project::PMM pmm(project);
+    REQUIRE(pmm.load(bytes.data(), bytes.size(), error, nullptr));
+    project->resizeUniformedViewportLayout(Vector4UI16(0, 0, 900, 512));
+    REQUIRE(project->resetAllPasses());
+    CHECK(project->logicalScaleUniformedViewportImageSize() == Vector2UI16(288, 512));
+    project->resizeUniformedViewportLayout(Vector4UI16(0, 0, 180, 640));
+    REQUIRE(project->resetAllPasses());
+    CHECK(project->logicalScaleUniformedViewportImageSize() == Vector2UI16(180, 320));
+    CHECK(project->viewportImageSize() == portrait);
+}
+
 TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[emapp][project][effect]")
 {
     TestScope scope;
