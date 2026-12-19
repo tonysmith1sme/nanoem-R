@@ -879,6 +879,29 @@ PMM::Context::resolveFileURI(const nanoem_unicode_string_t *path) const
     String filePath;
     StringUtils::getUtf8String(path, m_project->unicodeStringFactory(), filePath);
     const URI resolved = resolveFileURI(filePath);
+#if BX_PLATFORM_WINDOWS
+    // PMM paths are decoded as Shift-JIS by the document reader. Recover
+    // round-trippable bytes for files saved by Chinese MMD installations.
+    if (path && !filePath.empty() && !FileUtils::exists(resolved)) {
+        auto *factory = m_project->unicodeStringFactory();
+        nanoem_rsize_t length = 0;
+        nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+        nanoem_u8_t *bytes = nanoemUnicodeStringFactoryGetByteArrayEncoding(
+            factory, path, &length, NANOEM_CODEC_TYPE_SJIS, &status);
+        if (bytes && status == NANOEM_STATUS_SUCCESS && length > 0) {
+            const String raw(reinterpret_cast<const char *>(bytes), length);
+            nanoemUnicodeStringFactoryDestroyByteArray(factory, bytes);
+            String decoded;
+            const URI candidate = resolveEffectMetadataURI(raw.c_str(), decoded);
+            if (FileUtils::exists(candidate)) {
+                return candidate;
+            }
+        }
+        else if (bytes) {
+            nanoemUnicodeStringFactoryDestroyByteArray(factory, bytes);
+        }
+    }
+#endif
     // Keep the original reference for diagnostics when no relocation succeeded.
     return resolved.isEmpty() && !filePath.empty() ? URI::createFromFilePath(filePath) : resolved;
 }
