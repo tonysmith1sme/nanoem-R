@@ -9,6 +9,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <deque>
 #include <vector>
 
 #include "lsmash.h"
@@ -33,62 +34,49 @@ public:
         , m_videoTrackID(videoTrackID)
         , m_audioSummaryIndex(audioSummaryIndex)
         , m_videoSummaryIndex(videoSummaryIndex)
-        , m_running(true)
     {
-        m_thread = thread_create(threadEntryPoint, this, "LSmashEncodeWorker", THREAD_STACK_SIZE_DEFAULT);
         thread_mutex_init(&m_mutex);
         thread_signal_init(&m_signal);
+        m_thread = thread_create(threadEntryPoint, this, "LSmashEncodeWorker", THREAD_STACK_SIZE_DEFAULT);
     }
     ~LSmashEncodeWorker()
     {
+        // Finish after all pending frames, then join before releasing the queue.
+        Packet packet = {};
+        packet.m_type = kPacketTypeFinish;
+        sendPacket(packet);
+        if (m_thread) {
+            thread_destroy(m_thread);
+        }
         thread_signal_term(&m_signal);
         thread_mutex_term(&m_mutex);
-        thread_destroy(m_thread);
     }
 
     void
     sendAudioPacket(const nanoem_frame_index_t frameIndex, const nanoem_u8_t *data, nanoem_u32_t length,
         nanoem_u32_t samplesPerFrame)
     {
-        Packet packet;
+        Packet packet = {};
         packet.m_type = kPacketTypeAudio;
         packet.m_currentFrameIndex = frameIndex;
         packet.m_data = new uint8_t[length];
         packet.u.audio.m_length = length;
         packet.u.audio.m_samplesInFrame = samplesPerFrame;
         memcpy(packet.m_data, data, length);
-        thread_mutex_lock(&m_mutex);
-        m_packets.push_back(packet);
-        thread_mutex_unlock(&m_mutex);
+        sendPacket(packet);
     }
     void
     sendVideoPacket(const nanoem_frame_index_t frameIndex, const nanoem_u8_t *data, nanoem_rsize_t length,
         nanoem_u32_t width, nanoem_u32_t height)
     {
-        Packet packet;
+        Packet packet = {};
         packet.m_type = kPacketTypeVideo;
         packet.m_currentFrameIndex = frameIndex;
         packet.m_data = new uint8_t[length];
         packet.u.video.m_width = width;
         packet.u.video.m_height = height;
         memcpy(packet.m_data, data, length);
-        thread_mutex_lock(&m_mutex);
-        m_packets.push_back(packet);
-        thread_mutex_unlock(&m_mutex);
-    }
-    void
-    waitForCompletion()
-    {
-        if (m_running) {
-            Packet packet;
-            packet.m_type = kPacketTypeFinish;
-            packet.m_currentFrameIndex = 0;
-            packet.m_data = nullptr;
-            thread_mutex_lock(&m_mutex);
-            m_packets.push_back(packet);
-            thread_mutex_unlock(&m_mutex);
-            thread_signal_wait(&m_signal, THREAD_SIGNAL_WAIT_INFINITE);
-        }
+        sendPacket(packet);
     }
 
 private:
@@ -124,38 +112,55 @@ private:
     }
 
     void
+    sendPacket(const Packet &packet)
+    {
+        if (m_thread) {
+            thread_mutex_lock(&m_mutex);
+            m_packets.push_back(packet);
+            thread_mutex_unlock(&m_mutex);
+            thread_signal_raise(&m_signal);
+        }
+        else {
+            // Thread creation failed. Write synchronously instead of waiting forever.
+            processPacket(packet);
+        }
+    }
+    void
     execute()
     {
-        while (m_running) {
+        for (;;) {
             thread_mutex_lock(&m_mutex);
-            if (!m_packets.empty()) {
-                Packet packet = m_packets.front();
-                m_packets.erase(m_packets.begin());
+            if (m_packets.empty()) {
                 thread_mutex_unlock(&m_mutex);
-                switch (packet.m_type) {
-                case kPacketTypeAudio: {
-                    internalEncodeAudio(&packet);
-                    delete[] packet.m_data;
-                    break;
-                }
-                case kPacketTypeVideo: {
-                    internalEncodeVideo(&packet);
-                    delete[] packet.m_data;
-                    break;
-                }
-                case kPacketTypeFinish: {
-                    internalFinishMovie();
-                    m_running = false;
-                    break;
-                }
-                default:
-                    break;
-                }
+                thread_signal_wait(&m_signal, THREAD_SIGNAL_WAIT_INFINITE);
+                continue;
             }
-            else {
-                thread_mutex_unlock(&m_mutex);
+            const Packet packet = m_packets.front();
+            m_packets.pop_front();
+            thread_mutex_unlock(&m_mutex);
+            processPacket(packet);
+            if (packet.m_type == kPacketTypeFinish) {
+                break;
             }
         }
+    }
+    void
+    processPacket(const Packet &packet)
+    {
+        switch (packet.m_type) {
+        case kPacketTypeAudio:
+            internalEncodeAudio(&packet);
+            break;
+        case kPacketTypeVideo:
+            internalEncodeVideo(&packet);
+            break;
+        case kPacketTypeFinish:
+            internalFinishMovie();
+            break;
+        default:
+            break;
+        }
+        delete[] packet.m_data;
     }
     void
     internalEncodeAudio(const Packet *packet)
@@ -195,10 +200,9 @@ private:
             lsmash_flush_pooled_samples(m_root, m_audioTrackID, 0);
         }
         lsmash_finish_movie(m_root, NULL);
-        thread_signal_raise(&m_signal);
     }
 
-    std::vector<Packet> m_packets;
+    std::deque<Packet> m_packets;
     thread_ptr_t m_thread;
     thread_mutex_t m_mutex;
     thread_signal_t m_signal;
@@ -207,12 +211,12 @@ private:
     nanoem_u32_t m_videoTrackID;
     nanoem_u32_t m_audioSummaryIndex;
     nanoem_u32_t m_videoSummaryIndex;
-    volatile bool m_running;
 };
 
 struct LSmashEncoder {
     LSmashEncoder()
-        : m_file(nullptr)
+        : m_worker(nullptr)
+        , m_file(nullptr)
         , m_root(nullptr)
         , m_audioSummary(nullptr)
         , m_videoSummary(nullptr)
@@ -242,6 +246,10 @@ struct LSmashEncoder {
     }
     ~LSmashEncoder()
     {
+        clearUIWindowLayout();
+        if (m_root) {
+            finishFile();
+        }
         if (m_audioSummary) {
             lsmash_cleanup_summary(reinterpret_cast<lsmash_summary_t *>(m_audioSummary));
             m_audioSummary = nullptr;
@@ -249,10 +257,6 @@ struct LSmashEncoder {
         if (m_videoSummary) {
             lsmash_cleanup_summary(reinterpret_cast<lsmash_summary_t *>(m_videoSummary));
             m_videoSummary = nullptr;
-        }
-        if (m_root) {
-            lsmash_destroy_root(m_root);
-            m_root = nullptr;
         }
     }
 
@@ -391,23 +395,27 @@ struct LSmashEncoder {
         return nullptr;
     }
     int
+    finishFile()
+    {
+        delete m_worker;
+        m_worker = nullptr;
+        const int result = lsmash_close_file(&m_fileParameters);
+        lsmash_destroy_root(m_root);
+        m_root = nullptr;
+        m_file = nullptr;
+        return result;
+    }
+    int
     close(nanoem_application_plugin_status_t *status)
     {
         int result = 0;
         if (m_root) {
-            if (m_worker) {
-                m_worker->waitForCompletion();
-                delete m_worker;
-                m_worker = nullptr;
-            }
-            result = lsmash_close_file(&m_fileParameters);
+            result = finishFile();
             handleStatusCode(result, status);
             lsmash_cleanup_summary(reinterpret_cast<lsmash_summary_t *>(m_audioSummary));
             lsmash_cleanup_summary(reinterpret_cast<lsmash_summary_t *>(m_videoSummary));
             initializeAudioSummary();
             initializeVideoSummary();
-            lsmash_destroy_root(m_root);
-            m_root = nullptr;
         }
         return result == 0;
     }
