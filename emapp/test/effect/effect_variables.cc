@@ -13,6 +13,7 @@
 #include "emapp/Progress.h"
 #include "emapp/effect/Technique.h"
 #include "emapp/internal/ModelEffectSetting.h"
+#include "nanoem/ext/mutable.h"
 
 #include "glm/gtc/matrix_inverse.hpp"
 
@@ -148,6 +149,45 @@ readTextureValuesForTest(sg_image, sg_buffer, void *data, size_t size)
     }
 }
 } /* namespace anonymous */
+
+TEST_CASE("effect_material_uniforms_follow_pmx_morphs", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Model *model = context->createModel();
+    context->m_project->addModel(model);
+    Effect *fx = context->createSourceEffect(model, "effects/parameters/material/color.fx", true);
+    REQUIRE(fx);
+    nanoem_rsize_t count = 0;
+    auto materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+    REQUIRE(count > 0);
+    auto *material = model::Material::cast(materials[0]);
+    auto *technique = fx->findTechnique(Effect::kPassTypeObject, materials[0], 0, count, model);
+    REQUIRE(technique);
+    auto *pass = technique->execute(model, false);
+    REQUIRE(pass);
+    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+    auto *morph = nanoemMutableModelMorphCreate(model->data(), &status);
+    auto *item = nanoemMutableModelMorphMaterialCreate(morph, &status);
+    REQUIRE(status == NANOEM_STATUS_SUCCESS);
+    nanoemMutableModelMorphMaterialSetOperationType(item, NANOEM_MODEL_MORPH_MATERIAL_OPERATION_TYPE_MULTIPLY);
+    nanoemMutableModelMorphMaterialSetDiffuseOpacity(item, 0);
+    nanoemMutableModelMorphMaterialSetDiffuseColor(item, glm::value_ptr(Vector4(0.25f, 0.5f, 0.75f, 1)));
+    const auto base = material->base();
+    REQUIRE(base.m_diffuseOpacity > 0);
+    for (float weight : { 1.0f, 0.5f, 0.0f }) {
+        material->resetDeform();
+        material->deform(nanoemMutableModelMorphMaterialGetOriginObject(item), weight);
+        pass->setMaterialParameters(materials[0]);
+        Effect::PassUniformBufferMap uniforms;
+        fx->getPassUniformBuffer(uniforms);
+        const Vector3 diffuse = base.m_diffuse * glm::mix(Vector3(1), Vector3(0.25f, 0.5f, 0.75f), weight);
+        CHECK_THAT(extractVector4(uniforms["P"], "material_diffuse"),
+            Equals(Vector4(diffuse, base.m_diffuseOpacity * (1 - weight))));
+    }
+    nanoemMutableModelMorphMaterialDestroy(item);
+    nanoemMutableModelMorphDestroy(morph);
+}
 
 TEST_CASE("effect_texture_value_reads_each_target_once_and_refreshes_after_frame_and_resize", "[emapp][effect]")
 {

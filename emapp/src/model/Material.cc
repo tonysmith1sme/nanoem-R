@@ -60,6 +60,7 @@ Material::bind(nanoem_model_material_t *material)
     nanoemUserDataSetOnDestroyModelObjectCallback(userData, &Material::destroy);
     nanoemUserDataSetOpaqueData(userData, this);
     nanoemModelObjectSetUserData(nanoemModelMaterialGetModelObjectMutable(material), userData);
+    reset(material);
 }
 
 void

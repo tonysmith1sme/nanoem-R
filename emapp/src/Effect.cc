@@ -3639,9 +3639,10 @@ Effect::setMaterialParameters(const nanoem_model_material_t *materialPtr, const 
     nanoem_parameter_assert(materialPtr, "must not be nullptr");
     nanoem_parameter_assert(pass, "must not be nullptr");
     const model::Material *material = model::Material::cast(materialPtr);
-    const model::Material::Color &baseColor = material->base();
+    // MME geometry semantics include PMX material morphs, including opacity used for alpha testing.
+    const model::Material::Color mixedColor = material->color();
     if (!m_materialAmbientUniforms.empty()) {
-        const Vector4 ambient(baseColor.m_diffuse, 1);
+        const Vector4 ambient(mixedColor.m_diffuse, 1);
         for (SemanticUniformList::const_iterator it = m_materialAmbientUniforms.begin(),
                                                  end = m_materialAmbientUniforms.end();
              it != end; ++it) {
@@ -3649,7 +3650,7 @@ Effect::setMaterialParameters(const nanoem_model_material_t *materialPtr, const 
         }
     }
     if (!m_materialDiffuseUniforms.empty()) {
-        const Vector4 diffuse(baseColor.m_diffuse, baseColor.m_diffuseOpacity);
+        const Vector4 diffuse(mixedColor.m_diffuse, mixedColor.m_diffuseOpacity);
         for (SemanticUniformList::const_iterator it = m_materialDiffuseUniforms.begin(),
                                                  end = m_materialDiffuseUniforms.end();
              it != end; ++it) {
@@ -3657,7 +3658,7 @@ Effect::setMaterialParameters(const nanoem_model_material_t *materialPtr, const 
         }
     }
     if (!m_materialEmissiveUniforms.empty()) {
-        const Vector4 emissive(baseColor.m_ambient, 1);
+        const Vector4 emissive(mixedColor.m_ambient, 1);
         for (SemanticUniformList::const_iterator it = m_materialEmissiveUniforms.begin(),
                                                  end = m_materialEmissiveUniforms.end();
              it != end; ++it) {
@@ -3666,7 +3667,7 @@ Effect::setMaterialParameters(const nanoem_model_material_t *materialPtr, const 
     }
     if (!m_materialSpecularPowerUniforms.empty()) {
         const Vector4 specularPower(
-            glm::abs(baseColor.m_specularPower) < Constants::kEpsilon ? 1.0f : baseColor.m_specularPower);
+            glm::abs(mixedColor.m_specularPower) < Constants::kEpsilon ? 1.0f : mixedColor.m_specularPower);
         for (SemanticUniformList::const_iterator it = m_materialSpecularPowerUniforms.begin(),
                                                  end = m_materialSpecularPowerUniforms.end();
              it != end; ++it) {
@@ -3674,7 +3675,7 @@ Effect::setMaterialParameters(const nanoem_model_material_t *materialPtr, const 
         }
     }
     if (!m_materialSpecularUniforms.empty()) {
-        const Vector4 specular(baseColor.m_specular, 1);
+        const Vector4 specular(mixedColor.m_specular, 1);
         for (SemanticUniformList::const_iterator it = m_materialSpecularUniforms.begin(),
                                                  end = m_materialSpecularUniforms.end();
              it != end; ++it) {
@@ -3755,7 +3756,6 @@ Effect::setMaterialParameters(const nanoem_model_material_t *materialPtr, const 
     const nanoem_model_material_sphere_map_texture_type_t sphereMapTextureType = material->sphereMapImage() != nullptr
         ? nanoemModelMaterialGetSphereMapTextureType(materialPtr)
         : NANOEM_MODEL_MATERIAL_SPHERE_MAP_TEXTURE_TYPE_NONE;
-    const model::Material::Color &mixedColor = material->color();
     const bool isAddSphereMap = sphereMapTextureType == NANOEM_MODEL_MATERIAL_SPHERE_MAP_TEXTURE_TYPE_ADD;
     writeUniformBuffer("EgColor", pass,
         glm::clamp(Vector4(mixedColor.m_ambient + mixedColor.m_diffuse * lightColor, mixedColor.m_diffuseOpacity),
