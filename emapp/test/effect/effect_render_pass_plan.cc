@@ -12,6 +12,26 @@
 
 using namespace nanoem;
 
+TEST_CASE("effect_texture_value_expands_packed_texels_to_float4_in_place", "[emapp][effect]")
+{
+    ByteArray values;
+    values.resize(2 * sizeof(Vector4));
+    const nanoem_u8_t bytes[] = { 255, 0, 0, 255, 0, 128, 255, 0 };
+    memcpy(values.data(), bytes, sizeof(bytes));
+    REQUIRE(effect::TextureUtils::expandTextureValues(SG_PIXELFORMAT_BGRA8, values));
+    Vector4 output[2];
+    memcpy(output, values.data(), sizeof(output));
+    CHECK(output[0] == Vector4(0, 0, 1, 1));
+    CHECK(output[1] == Vector4(1, 128 / 255.0f, 0, 0));
+    const nanoem_u16_t halves[] = { 0x3800, 0xc000, 0x3c00, 0 };
+    memcpy(values.data(), halves, sizeof(halves));
+    REQUIRE(effect::TextureUtils::expandTextureValues(SG_PIXELFORMAT_RG16F, values));
+    memcpy(output, values.data(), sizeof(output));
+    CHECK(output[0] == Vector4(0.5f, -2, 0, 1));
+    CHECK(output[1] == Vector4(1, 0, 0, 1));
+    CHECK_FALSE(effect::TextureUtils::expandTextureValues(SG_PIXELFORMAT_DEPTH, values));
+}
+
 TEST_CASE("effect_mip_levels_follow_the_decoded_size_and_survive_resize", "[emapp][effect]")
 {
     CHECK(effect::TextureUtils::mipLevels(1, 1, 0) == 1);

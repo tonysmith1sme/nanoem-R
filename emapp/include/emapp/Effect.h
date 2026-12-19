@@ -49,9 +49,10 @@ public:
     static const char *const kBinaryFileExtension;
     struct StagingBuffer {
         ByteArray m_content;
-        sg_buffer m_handle;
-        bool m_read;
-        bool m_immutable;
+        sg_buffer m_handle = { SG_INVALID_ID };
+        sg_image m_image = { SG_INVALID_ID };
+        bool m_read = false;
+        bool m_immutable = false;
     };
 
     typedef void (*UserDataDestructor)(void *userData, const Effect *effect);
@@ -371,9 +372,7 @@ private:
         const OffscreenRenderTargetImageContainerMap &containers, const effect::Pass *passPtr);
     void setFoundImageSamplers(const effect::SemanticUniformList &uniforms, const AnimatedImageContainerMap &containers,
         const effect::Pass *passPtr);
-    void setTextureValues(const effect::SemanticImageMap &images, effect::Pass *passPtr);
     void setTextureValues(const NamedRenderTargetColorImageContainerMap &containers, effect::Pass *passPtr);
-    void setTextureValues(const OffscreenRenderTargetImageContainerMap &containers, effect::Pass *passPtr);
     void handleMatrixSemantics(
         const effect::TypedSemanticParameter &parameter, effect::MatrixType matrixType, bool inversed, bool transposed);
     void addMissingParameterKeyError(const String &name, const effect::TypedSemanticParameter &parameter);
@@ -466,7 +465,6 @@ private:
     effect::SemanticUniformList m_offscreenRenderTargetUniforms;
     OffscreenRenderTargetImageContainerMap m_offscreenRenderTargetImages;
     effect::OffscreenRenderTargetOptionMap m_offscreenRenderTargetOptions;
-    effect::SemanticUniformList m_textureValueUniforms;
     StringMap m_textureValueTargets;
     effect::ScriptCommandMap m_standardScript;
     effect::VectorParameterUniformMap m_vectorParameterUniforms;

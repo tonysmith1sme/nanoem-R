@@ -265,11 +265,6 @@ public:
     {
         effect::countRegisterSet(shaderPtr->symbols, shaderPtr->n_symbols, buffer);
     }
-    static inline nanoem_rsize_t
-    calculateF32ImageSize(const Vector2UI16 &size) NANOEM_DECL_NOEXCEPT
-    {
-        return nanoem_rsize_t(4) * sizeof(nanoem_f32_t) * size.x * size.y;
-    }
 };
 
 static void
@@ -2461,14 +2456,8 @@ Effect::resizeAllRenderTargetImages(
             container->resizeWithScale(this, size, maxImageSize, sampleCount);
         }
     }
-    for (StagingBufferMap::const_iterator it = m_imageStagingBuffers.begin(), end = m_imageStagingBuffers.end();
-         it != end; ++it) {
-        const StagingBuffer &sb = it->second;
-        if (!sb.m_immutable) {
-            sg::destroy_buffer(sb.m_handle);
-            m_imageStagingBuffers.erase(it);
-        }
-    }
+    // Allocation sizes and image handles may both change during resize.
+    destroyAllStagingBuffers(m_imageStagingBuffers);
     destroyAllRenderTargetNormalizers();
     PassList passes;
     for (TechniqueList::iterator it = m_allTechniques.begin(), end = m_allTechniques.end(); it != end; ++it) {
@@ -3148,9 +3137,7 @@ Effect::setGlobalParameters(const IDrawable *drawable, const Project *project, e
     setFoundImageSamplers(m_textureResourceUniforms, m_resourceImages, pass);
     setFoundImageSamplers(m_renderTargetColorUniforms, *containers, pass);
     setFoundImageSamplers(m_offscreenRenderTargetUniforms, m_offscreenRenderTargetImages, pass);
-    setTextureValues(m_resourceImages, pass);
     setTextureValues(*containers, pass);
-    setTextureValues(m_offscreenRenderTargetImages, pass);
     m_initializeGlobal = true;
 }
 
@@ -4666,23 +4653,15 @@ void
 Effect::handleTextureValueSemantic(Effect *self, const TypedSemanticParameter &parameter, Progress & /* progress */)
 {
     if (parameter.m_type == kParameterTypeFloat4) {
-        if (sg::is_backend_metal(sg::query_backend())) {
-            return;
-        }
         AnnotationMap::const_iterator it = parameter.m_annotations.findAnnotation(kResourceNameKeyLiteral);
+        if (it == parameter.m_annotations.end()) {
+            it = parameter.m_annotations.findAnnotation(kTextureNameKeyLiteral);
+        }
         if (it != parameter.m_annotations.end()) {
-            self->m_textureValueUniforms.insert(parameter.m_name);
             self->m_textureValueTargets.insert(tinystl::make_pair(parameter.m_name, it->second.m_string));
         }
         else {
-            AnnotationMap::const_iterator it2 = parameter.m_annotations.findAnnotation(kTextureNameKeyLiteral);
-            if (it2 != parameter.m_annotations.end()) {
-                self->m_textureValueUniforms.insert(parameter.m_name);
-                self->m_textureValueTargets.insert(tinystl::make_pair(parameter.m_name, it2->second.m_string));
-            }
-            else {
-                self->addMissingParameterKeyError(kTextureNameKeyLiteral, parameter);
-            }
+            self->addMissingParameterKeyError(kTextureNameKeyLiteral, parameter);
         }
     }
     else {
@@ -5186,20 +5165,20 @@ Effect::determineImageSize(
             AnnotationMap::const_iterator it2 = annotations.findAnnotation(kHeightKeyLiteral);
             AnnotationMap::const_iterator it3 = annotations.findAnnotation(kDepthKeyLiteral);
             if (it1 != annotations.end() && it2 != annotations.end() && it3 != annotations.end()) {
-                const int limit3D = Inline::saturateInt32(limits.max_image_size_3d),
+                const int limit3D = limits.max_image_size_3d > 0 ? limits.max_image_size_3d : UINT16_MAX,
                           width = glm::clamp(it1->second.toInt(), 1, limit3D),
                           height = glm::clamp(it2->second.toInt(), 1, limit3D),
                           depth = glm::clamp(it3->second.toInt(), 1, limit3D);
                 result = Vector4(width, height, depth, 0);
             }
             else if (it1 != annotations.end() && it2 != annotations.end()) {
-                const int limit2D = Inline::saturateInt32(limits.max_image_size_2d),
+                const int limit2D = limits.max_image_size_2d > 0 ? limits.max_image_size_2d : UINT16_MAX,
                           width = glm::clamp(it1->second.toInt(), 1, limit2D),
                           height = glm::clamp(it2->second.toInt(), 1, limit2D);
                 result = Vector4(width, height, 1, 0);
             }
             else if (it1 != annotations.end()) {
-                const int limit2D = Inline::saturateInt32(limits.max_image_size_2d),
+                const int limit2D = limits.max_image_size_2d > 0 ? limits.max_image_size_2d : UINT16_MAX,
                           width = glm::clamp(it1->second.toInt(), 1, limit2D);
                 result = Vector4(width, width, 1, 0);
             }
@@ -5464,172 +5443,94 @@ Effect::setFoundImageSamplers(const effect::SemanticUniformList &uniforms, const
 }
 
 void
-Effect::setTextureValues(const SemanticImageMap &images, effect::Pass *passPtr)
-{
-    if (!images.empty() && !m_textureValueUniforms.empty()) {
-        SG_PUSH_GROUP("Effect::setTextureValues");
-        for (SemanticUniformList::const_iterator it = m_textureValueUniforms.begin(),
-                                                 end = m_textureValueUniforms.end();
-             it != end; ++it) {
-            const String &name = *it;
-            StringMap::const_iterator it2 = m_textureValueTargets.find(name);
-            if (it2 != m_textureValueTargets.end()) {
-                const String &target = it2->second;
-                SemanticImageMap::const_iterator it3 = images.find(target);
-                if (it3 != images.end()) {
-                    sg_image image = it3->second;
-                    StagingBufferMap::iterator it4 = m_imageStagingBuffers.find(target);
-                    StagingBuffer *sb = nullptr;
-                    if (it4 != m_imageStagingBuffers.end()) {
-                        sb = &it4->second;
-                    }
-                    else {
-                        Vector4UI16 size(1);
-                        for (ImageResourceList::const_iterator it5 = m_imageResources.begin(),
-                                                               end2 = m_imageResources.end();
-                             it5 != end2; ++it5) {
-                            if (it5->m_name == target) {
-                                const sg_image_desc &desc = it5->m_desc;
-                                size = Vector4UI16(desc.width, desc.height, desc.num_slices, 1);
-                                break;
-                            }
-                        }
-                        const nanoem_rsize_t imageDataSize = PrivateEffectUtils::calculateF32ImageSize(size);
-                        sb = &m_imageStagingBuffers[target];
-                        sb->m_content.resize(imageDataSize);
-                        sg_buffer_desc bd;
-                        Inline::clearZeroMemory(bd);
-                        bd.size = imageDataSize;
-                        bd.usage = SG_USAGE_STREAM;
-                        char label[Inline::kMarkerStringLength];
-                        if (Inline::isDebugLabelEnabled()) {
-                            StringUtils::format(label, sizeof(label), "Effects/%s/Images/%s/StagingBuffer",
-                                nameConstString(), name.c_str());
-                            bd.label = label;
-                        }
-                        sb->m_handle = sg::make_buffer(&bd);
-                        sb->m_read = false;
-                        sb->m_immutable = sb->m_read = true;
-                        SG_LABEL_BUFFER(sb->m_handle, bd.label);
-                        SG_PUSH_GROUPF("Effect::setTextureValues(name=%s, target=%s)", name.c_str(), target.c_str());
-                        sg::read_image(image, sb->m_handle, sb->m_content.data(), sb->m_content.size());
-                        SG_POP_GROUP();
-                    }
-                    writeUniformBuffer(name, passPtr, &sb->m_content);
-                }
-            }
-        }
-        SG_POP_GROUP();
-    }
-}
-
-void
 Effect::setTextureValues(const NamedRenderTargetColorImageContainerMap &containers, effect::Pass *passPtr)
 {
-    if (!containers.empty() && !m_textureValueUniforms.empty()) {
-        SG_PUSH_GROUP("Effect::setTextureValues");
-        for (SemanticUniformList::const_iterator it = m_textureValueUniforms.begin(),
-                                                 end = m_textureValueUniforms.end();
-             it != end; ++it) {
-            const String &name = *it;
-            StringMap::const_iterator it2 = m_textureValueTargets.find(name);
-            if (it2 != m_textureValueTargets.end()) {
-                const String &target = it2->second;
-                NamedRenderTargetColorImageContainerMap::const_iterator it3 = containers.find(target);
-                if (it3 != containers.end()) {
-                    const RenderTargetColorImageContainer *container = it3->second;
-                    StagingBufferMap::iterator it4 = m_imageStagingBuffers.find(target);
-                    StagingBuffer *sb = nullptr;
-                    if (it4 != m_imageStagingBuffers.end()) {
-                        sb = &it4->second;
-                    }
-                    else {
-                        const sg_image_desc &desc = container->colorImageDescription();
-                        const Vector2UI16 size(desc.width, desc.height);
-                        const nanoem_rsize_t imageDataSize = PrivateEffectUtils::calculateF32ImageSize(size);
-                        sb = &m_imageStagingBuffers[target];
-                        sb->m_content.resize(imageDataSize);
-                        sg_buffer_desc bd;
-                        Inline::clearZeroMemory(bd);
-                        bd.size = imageDataSize;
-                        bd.usage = SG_USAGE_STREAM;
-                        char label[Inline::kMarkerStringLength];
-                        if (Inline::isDebugLabelEnabled()) {
-                            StringUtils::format(label, sizeof(label), "Effects/%s/Images/%s/StagingBuffer",
-                                nameConstString(), name.c_str());
-                            bd.label = label;
-                        }
-                        sb->m_handle = sg::make_buffer(&bd);
-                        sb->m_read = sb->m_immutable = false;
-                        SG_LABEL_BUFFER(sb->m_handle, bd.label);
-                    }
-                    if (!sb->m_read) {
-                        SG_PUSH_GROUPF("Effect::setTextureValues(name=%s, target=%s)", name.c_str(), target.c_str());
-                        sg_image image = container->colorImageHandle();
-                        sg::read_image(image, sb->m_handle, sb->m_content.data(), sb->m_content.size());
-                        SG_POP_GROUP();
-                        sb->m_read = true;
-                    }
-                    writeUniformBuffer(name, passPtr, &sb->m_content);
+    for (const auto &item : m_textureValueTargets) {
+        const String &name = item.first, &target = item.second;
+        // Only passes that actually consume this parameter may trigger a GPU wait.
+        RegisterIndex index;
+        nanoem_u32_t count = 0;
+        if (passPtr->findVertexPreshaderRegisterIndex(name, index)) {
+            count = glm::max(count, index.m_count);
+        }
+        if (passPtr->findPixelPreshaderRegisterIndex(name, index)) {
+            count = glm::max(count, index.m_count);
+        }
+        if (passPtr->findVertexShaderRegisterIndex(name, index)) {
+            count = glm::max(count, index.m_count);
+        }
+        if (passPtr->findPixelShaderRegisterIndex(name, index)) {
+            count = glm::max(count, index.m_count);
+        }
+        if (!count) {
+            continue;
+        }
+        sg_image image = { SG_INVALID_ID };
+        const sg_image_desc *desc = nullptr;
+        const auto offscreen = m_offscreenRenderTargetImages.find(target);
+        const auto color = containers.find(target);
+        const auto resource = m_resourceImages.find(target);
+        if (offscreen != m_offscreenRenderTargetImages.end()) {
+            image = offscreen->second->colorImageHandle();
+            desc = &offscreen->second->colorImageDescription();
+        }
+        else if (color != containers.end()) {
+            image = color->second->colorImageHandle();
+            desc = &color->second->colorImageDescription();
+        }
+        else if (resource != m_resourceImages.end()) {
+            image = resource->second;
+            for (const auto &entry : m_imageResources) {
+                if (entry.m_name == target) {
+                    desc = &entry.m_desc;
+                    break;
                 }
             }
         }
-        SG_POP_GROUP();
-    }
-}
-
-void
-Effect::setTextureValues(const OffscreenRenderTargetImageContainerMap &containers, effect::Pass *passPtr)
-{
-    if (!containers.empty() && !m_textureValueUniforms.empty()) {
-        SG_PUSH_GROUP("Effect::setTextureValues");
-        for (SemanticUniformList::const_iterator it = m_textureValueUniforms.begin(),
-                                                 end = m_textureValueUniforms.end();
-             it != end; ++it) {
-            const String &name = *it;
-            StringMap::const_iterator it2 = m_textureValueTargets.find(name);
-            if (it2 != m_textureValueTargets.end()) {
-                const String &target = it2->second;
-                OffscreenRenderTargetImageContainerMap::const_iterator it3 = containers.find(target);
-                if (it3 != containers.end()) {
-                    const RenderTargetColorImageContainer *container = it3->second;
-                    StagingBufferMap::iterator it4 = m_imageStagingBuffers.find(target);
-                    StagingBuffer *sb = nullptr;
-                    if (it4 != m_imageStagingBuffers.end()) {
-                        sb = &it4->second;
-                    }
-                    else {
-                        const sg_image_desc &desc = container->colorImageDescription();
-                        const Vector2UI16 size(desc.width, desc.height);
-                        const nanoem_rsize_t imageDataSize = PrivateEffectUtils::calculateF32ImageSize(size);
-                        sb = &m_imageStagingBuffers[target];
-                        sb->m_content.resize(imageDataSize);
-                        sg_buffer_desc bd;
-                        Inline::clearZeroMemory(bd);
-                        bd.size = imageDataSize;
-                        bd.usage = SG_USAGE_STREAM;
-                        char label[Inline::kMarkerStringLength];
-                        if (Inline::isDebugLabelEnabled()) {
-                            StringUtils::format(label, sizeof(label), "Effects/%s/Images/%s/StagingBuffer",
-                                nameConstString(), name.c_str());
-                            bd.label = label;
-                        }
-                        sb->m_handle = sg::make_buffer(&bd);
-                        sb->m_read = sb->m_immutable = false;
-                        SG_LABEL_BUFFER(sb->m_handle, bd.label);
-                    }
-                    if (!sb->m_read) {
-                        SG_PUSH_GROUPF("Effect::setTextureValues(name=%s, target=%s)", name.c_str(), target.c_str());
-                        sg_image image = container->colorImageHandle();
-                        sg::read_image(image, sb->m_handle, sb->m_content.data(), sb->m_content.size());
-                        SG_POP_GROUP();
-                        sb->m_read = true;
-                    }
-                    writeUniformBuffer(name, passPtr, &sb->m_content);
-                }
-            }
+        if (!desc || !sg::is_valid(image) || desc->width <= 0 || desc->height <= 0 ||
+            (desc->type != _SG_IMAGETYPE_DEFAULT && desc->type != SG_IMAGETYPE_2D)) {
+            continue;
         }
-        SG_POP_GROUP();
+        const sg_backend backend = sg::query_backend();
+        const size_t pixels = size_t(desc->width) * desc->height;
+        const size_t values = glm::min(pixels, size_t(count));
+        // OpenGL transfers a whole subresource. Metal and D3D11 only transfer
+        // the prefix needed by this pass's float4 array.
+        const bool bounded = sg::is_backend_metal(backend) || backend == SG_BACKEND_D3D11;
+        const size_t bytes = (bounded ? values : pixels) * sizeof(Vector4);
+        StagingBuffer &sb = m_imageStagingBuffers[target];
+        if (sb.m_image.id != image.id || sb.m_content.size() < bytes) {
+            if (sg::is_valid(sb.m_handle)) {
+                sg::destroy_buffer(sb.m_handle);
+            }
+            sg_buffer_desc bd = {};
+            bd.size = bytes;
+            bd.usage = SG_USAGE_STREAM;
+            char label[Inline::kMarkerStringLength];
+            if (Inline::isDebugLabelEnabled()) {
+                StringUtils::format(label, sizeof(label), "Effects/%s/Images/%s/StagingBuffer",
+                    nameConstString(), target.c_str());
+                bd.label = label;
+            }
+            sb.m_handle = sg::make_buffer(&bd);
+            sb.m_image = image;
+            sb.m_content.resize(bytes);
+            sb.m_read = false;
+            sb.m_immutable = !desc->render_target && desc->usage != SG_USAGE_DYNAMIC && desc->usage != SG_USAGE_STREAM;
+            SG_LABEL_BUFFER(sb.m_handle, bd.label);
+        }
+        if (!sb.m_read && sg::query_buffer_state(sb.m_handle) == SG_RESOURCESTATE_VALID) {
+            if (!sb.m_immutable) {
+                // Encode all earlier render targets before sampling their resolved textures.
+                m_project->flushAllCommandBuffers();
+            }
+            memset(sb.m_content.data(), 0, sb.m_content.size());
+            sg::read_image(image, sb.m_handle, sb.m_content.data(), sb.m_content.size());
+            sb.m_read = backend != SG_BACKEND_D3D11 || TextureUtils::expandTextureValues(desc->pixel_format, sb.m_content);
+        }
+        if (sb.m_read) {
+            writeUniformBuffer(name, passPtr, sb.m_content.data(), values * sizeof(Vector4));
+        }
     }
 }
 
@@ -5909,7 +5810,11 @@ Effect::decodeImageData(const ByteArray &bytes, const ImageResourceParameter &pa
                 nanoem_delete(dds);
                 nanoem_assert(sg::query_image_state(image) == SG_RESOURCESTATE_VALID, "image must be valid");
                 if (sg::is_valid(image)) {
-                    registerImageResource(image, parameter);
+                    ImageResourceParameter resource(parameter);
+                    resource.m_desc = desc;
+                    Inline::clearZeroMemory(resource.m_desc.data);
+                    resource.m_desc.label = nullptr;
+                    registerImageResource(image, resource);
                 }
             }
         }
@@ -5923,7 +5828,11 @@ Effect::decodeImageData(const ByteArray &bytes, const ImageResourceParameter &pa
             nanoem_delete(pfm);
             nanoem_assert(sg::query_image_state(image) == SG_RESOURCESTATE_VALID, "image must be valid");
             if (sg::is_valid(image)) {
-                registerImageResource(image, parameter);
+                ImageResourceParameter resource(parameter);
+                resource.m_desc = desc;
+                Inline::clearZeroMemory(resource.m_desc.data);
+                resource.m_desc.label = nullptr;
+                registerImageResource(image, resource);
             }
         }
     }
@@ -6002,6 +5911,19 @@ Effect::prepareRenderPass(const IDrawable *drawable, const char *label, const sg
         plan.m_width = primary.width;
         plan.m_height = primary.height;
         return true;
+    }
+    // A later pass may sample a target again in the same frame after this
+    // draw or clear. Its cached TEXTUREVALUE then refers to an older image.
+    for (auto &entry : m_imageStagingBuffers) {
+        StagingBuffer &sb = entry.second;
+        if (!sb.m_immutable && sb.m_read) {
+            for (const auto &attachment : targets.color_attachments) {
+                if (attachment.image.id == sb.m_image.id) {
+                    sb.m_read = false;
+                    break;
+                }
+            }
+        }
     }
     if (external) {
         /* ScriptExternal=Color captures only RT0. The script's other targets

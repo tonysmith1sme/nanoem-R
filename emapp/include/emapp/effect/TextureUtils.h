@@ -14,6 +14,7 @@ namespace effect {
 struct TextureUtils {
     static int mipLevels(int width, int height, int requested) NANOEM_DECL_NOEXCEPT;
     static void generateMipmaps(sg_image_desc &desc, ByteArray (&storage)[SG_MAX_MIPMAPS]);
+    static bool expandTextureValues(sg_pixel_format format, ByteArray &storage) NANOEM_DECL_NOEXCEPT;
 };
 
 } /* namespace effect */

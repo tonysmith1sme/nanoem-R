@@ -10,6 +10,9 @@
 #include "./sokol_delegate.c"
 #undef MTLStoreActionMultisampleResolve
 
+static id<MTLComputePipelineState> sgx_texture_value_pipeline;
+static unsigned int sgx_debug_group_depth;
+
 SGX_API_DECL void APIENTRY
 sgx_end_pass(void)
 {
@@ -96,6 +99,8 @@ sgx_setup(const sg_desc *desc)
 SGX_API_DECL void APIENTRY
 sgx_shutdown(void)
 {
+    _SG_OBJC_RELEASE(sgx_texture_value_pipeline);
+    sgx_debug_group_depth = 0;
     sg_shutdown();
 }
 
@@ -189,8 +194,9 @@ sgx_push_group(const char *text)
 
     if (@available(macOS 10.13, *)) {
         if (_sg.mtl.cmd_buffer && text) {
-            NSString *label = [[NSString alloc] initWithUTF8String:text];
+            NSString *label = [NSString stringWithUTF8String:text];
             [_sg.mtl.cmd_buffer pushDebugGroup:label];
+            ++sgx_debug_group_depth;
             sg_push_debug_group(text);
         }
     }
@@ -200,9 +206,80 @@ SGX_API_DECL void
 sgx_pop_group(void)
 {
     if (@available(macOS 10.13, *)) {
-        if (_sg.mtl.cmd_buffer) {
+        if (_sg.mtl.cmd_buffer && sgx_debug_group_depth) {
             [_sg.mtl.cmd_buffer popDebugGroup];
+            --sgx_debug_group_depth;
             sg_pop_debug_group();
+        }
+    }
+}
+
+// TEXTUREVALUE is an array of float4 registers, not a raw screenshot. Metal
+// converts half/normalized inputs, channel order and sRGB when loading texels.
+static NSString *const sgx_texture_value_source =
+    @"#include <metal_stdlib>\n"
+    @"using namespace metal;\n"
+    @"kernel void read_texture_value(texture2d<float, access::read> src [[texture(0)]],\n"
+    @"    device float4 *dst [[buffer(0)]], constant uint &count [[buffer(1)]],\n"
+    @"    uint index [[thread_position_in_grid]]) {\n"
+    @"    if (index < count) {\n"
+    @"        uint width = src.get_width();\n"
+    @"        dst[index] = src.read(uint2(index % width, index / width), 0);\n"
+    @"    }\n"
+    @"}\n";
+
+static bool
+sgx_prepare_texture_value_pipeline(void)
+{
+    if (!sgx_texture_value_pipeline) {
+        NSError *error = nil;
+        id<MTLLibrary> library = [_sg.mtl.device newLibraryWithSource:sgx_texture_value_source options:nil error:&error];
+        id<MTLFunction> function = [library newFunctionWithName:@"read_texture_value"];
+        if (function) {
+            sgx_texture_value_pipeline = [_sg.mtl.device newComputePipelineStateWithFunction:function error:&error];
+        }
+        _SG_OBJC_RELEASE(function);
+        _SG_OBJC_RELEASE(library);
+        if (!sgx_texture_value_pipeline) {
+            NSLog(@"[sgx] Cannot prepare TEXTUREVALUE: %@", error);
+        }
+    }
+    return sgx_texture_value_pipeline != nil;
+}
+
+static void
+sgx_finish_texture_value_commands(id<MTLCommandBuffer> commands)
+{
+    // Sokol enqueues the draw and presentation buffers together. Submitting a
+    // third buffer and waiting on it here would block behind this very frame.
+    // Drain both without presenting, then resume the same uniform buffer slot.
+    if (commands != _sg.mtl.cmd_buffer) {
+        [commands commit];
+        [commands waitUntilCompleted];
+        return;
+    }
+    if (@available(macOS 10.13, *)) {
+        for (unsigned int i = 0; i < sgx_debug_group_depth; ++i) {
+            [commands popDebugGroup];
+        }
+    }
+    [commands commit];
+    [_sg.mtl.present_cmd_buffer commit];
+    [_sg.mtl.present_cmd_buffer waitUntilCompleted];
+    [commands waitUntilCompleted];
+    dispatch_semaphore_t semaphore = _sg.mtl.sem;
+    dispatch_semaphore_wait(semaphore, DISPATCH_TIME_FOREVER);
+    _sg.mtl.cmd_buffer = [_sg.mtl.cmd_queue commandBufferWithUnretainedReferences];
+    _sg.mtl.present_cmd_buffer = [_sg.mtl.cmd_queue commandBuffer];
+    [_sg.mtl.cmd_buffer enqueue];
+    [_sg.mtl.present_cmd_buffer enqueue];
+    [_sg.mtl.present_cmd_buffer addCompletedHandler:^(id<MTLCommandBuffer> buffer) {
+        _SOKOL_UNUSED(buffer);
+        dispatch_semaphore_signal(semaphore);
+    }];
+    if (@available(macOS 10.13, *)) {
+        for (unsigned int i = 0; i < sgx_debug_group_depth; ++i) {
+            [_sg.mtl.cmd_buffer pushDebugGroup:@"Resumed after TEXTUREVALUE"];
         }
     }
 }
@@ -210,9 +287,57 @@ sgx_pop_group(void)
 SGX_API_DECL void
 sgx_read_image(sg_image image, sg_buffer buffer, void *data, size_t size)
 {
+    if (!data || !size) {
+        return;
+    }
+    memset(data, 0, size);
     const _sg_image_t *ptr = _sg_lookup_image(&_sg.pools, image.id);
-    if (ptr) {
-        sgx_read_image_core(ptr, buffer, data, size);
+    const _sg_buffer_t *staging = _sg_lookup_buffer(&_sg.pools, buffer.id);
+    if (!ptr || !staging || _sg.mtl.in_pass || ptr->cmn.type != SG_IMAGETYPE_2D ||
+        ptr->slot.state != SG_RESOURCESTATE_VALID || staging->slot.state != SG_RESOURCESTATE_VALID) {
+        return;
+    }
+    switch (ptr->cmn.pixel_format) {
+    case SG_PIXELFORMAT_R8UI: case SG_PIXELFORMAT_R8SI: case SG_PIXELFORMAT_R16UI: case SG_PIXELFORMAT_R16SI:
+    case SG_PIXELFORMAT_RG8UI: case SG_PIXELFORMAT_RG8SI: case SG_PIXELFORMAT_R32UI: case SG_PIXELFORMAT_R32SI:
+    case SG_PIXELFORMAT_RG16UI: case SG_PIXELFORMAT_RG16SI: case SG_PIXELFORMAT_RGBA8UI: case SG_PIXELFORMAT_RGBA8SI:
+    case SG_PIXELFORMAT_RG32UI: case SG_PIXELFORMAT_RG32SI: case SG_PIXELFORMAT_RGBA16UI: case SG_PIXELFORMAT_RGBA16SI:
+    case SG_PIXELFORMAT_RGBA32UI: case SG_PIXELFORMAT_RGBA32SI:
+    case SG_PIXELFORMAT_DEPTH: case SG_PIXELFORMAT_DEPTH_STENCIL:
+        return;
+    default:
+        break;
+    }
+    id<MTLTexture> texture = _sg_mtl_id(ptr->mtl.tex[ptr->cmn.active_slot]);
+    id<MTLBuffer> dest = _sg_mtl_id(staging->mtl.buf[staging->cmn.active_slot]);
+    const size_t stride = 4 * sizeof(float);
+    const uint32_t count = (uint32_t) MIN(MIN(size, dest.length) / stride, texture.width * texture.height);
+    if (!count || !sgx_prepare_texture_value_pipeline()) {
+        return;
+    }
+    id<MTLCommandBuffer> commands = _sg.mtl.cmd_buffer ?: [_sg.mtl.cmd_queue commandBuffer];
+    id<MTLComputeCommandEncoder> encoder = [commands computeCommandEncoder];
+    [encoder setComputePipelineState:sgx_texture_value_pipeline];
+    [encoder setTexture:texture atIndex:0];
+    [encoder setBuffer:dest offset:0 atIndex:0];
+    [encoder setBytes:&count length:sizeof(count) atIndex:1];
+    const NSUInteger width = sgx_texture_value_pipeline.threadExecutionWidth;
+    [encoder dispatchThreadgroups:MTLSizeMake((count + width - 1) / width, 1, 1)
+        threadsPerThreadgroup:MTLSizeMake(width, 1, 1)];
+    [encoder endEncoding];
+#if defined(SOKOL_METAL_MACOS)
+    if (dest.storageMode == MTLStorageModeManaged) {
+        id<MTLBlitCommandEncoder> blit = [commands blitCommandEncoder];
+        [blit synchronizeResource:dest];
+        [blit endEncoding];
+    }
+#endif
+    sgx_finish_texture_value_commands(commands);
+    if (commands.status == MTLCommandBufferStatusCompleted) {
+        memcpy(data, dest.contents, count * stride);
+    }
+    else {
+        NSLog(@"[sgx] TEXTUREVALUE readback failed: %@", commands.error);
     }
 }
 

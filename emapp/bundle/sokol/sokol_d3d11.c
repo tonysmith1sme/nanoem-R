@@ -26,6 +26,9 @@ appendSuffix(const char *text, size_t length, const wchar_t *suffix, int *size)
 static void
 sgx_read_image_core(const _sg_image_t *image, void *data, size_t size)
 {
+    if (!image || !data || !size || !image->d3d11.tex2d) {
+        return;
+    }
     ID3D11Texture2D *src_tex = image->d3d11.tex2d;
     D3D11_TEXTURE2D_DESC desc;
     memset(&desc, 0, sizeof(desc));
@@ -38,20 +41,27 @@ sgx_read_image_core(const _sg_image_t *image, void *data, size_t size)
     desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
     desc.SampleDesc.Count = 1;
     desc.SampleDesc.Quality = 0;
-    ID3D11Texture2D *stg_tex;
-    _sg.d3d11.dev->lpVtbl->CreateTexture2D(_sg.d3d11.dev, &desc, 0, &stg_tex);
-    ID3D11Resource *src_res, *dst_res;
-    src_tex->lpVtbl->QueryInterface(src_tex, &IID_ID3D11Resource, (void **) &src_res);
-    stg_tex->lpVtbl->QueryInterface(stg_tex, &IID_ID3D11Resource, (void **) &dst_res);
-    _sg.d3d11.ctx->lpVtbl->CopyResource(_sg.d3d11.ctx, dst_res, src_res);
-    D3D11_MAPPED_SUBRESOURCE src = { 0, 0, 0 };
-    _sg.d3d11.ctx->lpVtbl->Map(_sg.d3d11.ctx, dst_res, 0, D3D11_MAP_READ, 0, &src);
-    if (src.pData) {
-        memcpy(data, src.pData, size);
+    ID3D11Texture2D *stg_tex = NULL;
+    if (FAILED(_sg.d3d11.dev->lpVtbl->CreateTexture2D(_sg.d3d11.dev, &desc, 0, &stg_tex))) {
+        return;
     }
-    _sg.d3d11.ctx->lpVtbl->Unmap(_sg.d3d11.ctx, dst_res, 0);
-    src_res->lpVtbl->Release(src_res);
-    dst_res->lpVtbl->Release(dst_res);
+    // The source may have more mip levels than the staging texture.
+    ID3D11Resource *dst_res = (ID3D11Resource *) stg_tex;
+    _sg.d3d11.ctx->lpVtbl->CopySubresourceRegion(_sg.d3d11.ctx, dst_res, 0, 0, 0, 0, (ID3D11Resource *) src_tex, 0, NULL);
+    D3D11_MAPPED_SUBRESOURCE src = { 0, 0, 0 };
+    if (SUCCEEDED(_sg.d3d11.ctx->lpVtbl->Map(_sg.d3d11.ctx, dst_res, 0, D3D11_MAP_READ, 0, &src))) {
+        const size_t pitch = _sg_row_pitch(image->cmn.pixel_format, image->cmn.width, 1);
+        const int rows = _sg_num_rows(image->cmn.pixel_format, image->cmn.height);
+        // GPU rows may be padded. A float4 destination can also be much
+        // larger than the source, so never use its capacity as a copy size.
+        for (int y = 0; y < rows && (size_t) y * pitch < size; ++y) {
+            const size_t offset = (size_t) y * pitch;
+            const size_t bytes = pitch < size - offset ? pitch : size - offset;
+            memcpy((uint8_t *) data + offset, (const uint8_t *) src.pData + (size_t) y * src.RowPitch,
+                bytes < src.RowPitch ? bytes : src.RowPitch);
+        }
+        _sg.d3d11.ctx->lpVtbl->Unmap(_sg.d3d11.ctx, dst_res, 0);
+    }
     stg_tex->lpVtbl->Release(stg_tex);
 }
 

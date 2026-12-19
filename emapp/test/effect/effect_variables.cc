@@ -106,6 +106,64 @@ extractMatrix(const Effect::NamedByteArrayMap &uniformBuffer, const char *name)
 
 } /* namespace anonymous */
 
+namespace {
+static int s_textureReadCount;
+static void APIENTRY
+readTextureValuesForTest(sg_image, sg_buffer, void *data, size_t size)
+{
+    ++s_textureReadCount;
+    const Vector4 value(s_textureReadCount, 0.25f, 0.5f, 1.0f);
+    if (size >= sizeof(value)) {
+        memcpy(data, &value, sizeof(value));
+    }
+}
+} /* namespace anonymous */
+
+TEST_CASE("effect_texture_value_reads_each_target_once_and_refreshes_after_frame_and_resize", "[emapp][effect]")
+{
+    struct ReadScope {
+        sg::PFN_sgx_read_image saved;
+        ReadScope()
+            : saved(sg::read_image)
+        {
+            s_textureReadCount = 0;
+            sg::read_image = readTextureValuesForTest;
+        }
+        ~ReadScope() { sg::read_image = saved; }
+    };
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    Accessory *accessory = context->createAccessory();
+    project->addAccessory(accessory);
+    Effect *effect = context->createSourceEffect(accessory, "effects/parameters/texture_value.fx", true);
+    REQUIRE(effect);
+    nanoem_rsize_t numMaterials = 0;
+    nanodxm_material_t *const *materials = nanodxmDocumentGetMaterials(accessory->data(), &numMaterials);
+    REQUIRE(numMaterials > 0);
+    ITechnique *technique = effect->findTechnique(Effect::kPassTypeObject, materials[0], 0, numMaterials, accessory);
+    REQUIRE(technique);
+    IPass *pass = technique->execute(accessory, false);
+    REQUIRE(pass);
+    ReadScope reader;
+    auto check = [&](int expected) {
+        pass->setGlobalParameters(accessory, project);
+        Effect::PassUniformBufferMap uniforms;
+        effect->getPassUniformBuffer(uniforms);
+        CHECK(s_textureReadCount == expected);
+        const Vector4 value(expected, 0.25f, 0.5f, 1.0f);
+        CHECK(extractVector4(uniforms["P"], "firstValue") == value);
+        CHECK(extractVector4(uniforms["P"], "anotherValue") == value);
+    };
+    check(1);
+    check(1);
+    effect->markAllAnimatedImagesUpdatable();
+    check(2);
+    StringSet shared, offscreen;
+    effect->resizeAllRenderTargetImages(Vector2UI16(64), shared, offscreen);
+    check(3);
+}
+
 TEST_CASE("effect_material_map_only_masks_builtin_main_in_scene_capture", "[emapp][effect]")
 {
     TestScope scope;
