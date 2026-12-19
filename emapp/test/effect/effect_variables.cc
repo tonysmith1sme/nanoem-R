@@ -731,6 +731,19 @@ TEST_CASE("effect_parameters_controlobjects_ikbokeh_controller_probe", "[emapp][
     }
 }
 
+TEST_CASE("effect_viewport_pixel_size_tracks_supersampled_scene", "[emapp][effect][viewport]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    project->setSSAAEnabled(true);
+    REQUIRE(project->resetAllPasses());
+    Effect::NamedByteArrayMap uniforms;
+    effectModelEffectPass("effects/parameters/application.fx", context, uniforms);
+    CHECK_THAT(extractVector4(uniforms, "viewport_size"), Equals(Vector4(1440, 720, 0, 0)));
+    CHECK(project->deviceScaleUniformedViewportImageSize() == Vector2UI16(960, 480));
+}
+
 TEST_CASE("effect_parameters_application", "[emapp][effect]")
 {
     TestScope scope;

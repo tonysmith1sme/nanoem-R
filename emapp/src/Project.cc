@@ -108,6 +108,7 @@ static const nanoem_u64_t kEnableModelEditing = 1ull << 30;
 static const nanoem_u64_t kViewportWindowDetached = 1ull << 31;
 static const nanoem_u64_t kEnableSMAA = 1ull << 32;
 static const nanoem_u64_t kEnableSSAA = 1ull << 33;
+static const nanoem_u64_t kDrawingResolvedViewport = 1ull << 34;
 
 static const nanoem_u64_t kPrivateStateInitialValue = kDisplayTransformHandle | kDisplayUserInterface |
     kEnableMotionMerge | kEnableUniformedViewportImageSize | kEnableFPSCounter | kEnablePerformanceMonitor |
@@ -2944,7 +2945,12 @@ Project::drawViewport()
                 blitRenderPass(sharedBatchDrawQueue(), m_viewportResolvedPass.m_handle,
                     m_viewportPrimaryPass.m_handle, m_viewportPassBlitter);
             }
+            // Implicit and fallback geometry in post effects must continue on
+            // the same image as scene passes. Otherwise the next ScriptExternal
+            // can pick up the pre-resolve viewport and discard the shaded scene.
+            EnumUtils::setEnabled(kDrawingResolvedViewport, m_stateFlags, resolveChainActive);
             drawViewport(IEffect::kScriptOrderTypePostProcess, IDrawable::kDrawTypeColor);
+            EnumUtils::setEnabled(kDrawingResolvedViewport, m_stateFlags, false);
             if (m_physicsEngine->debugGeometryFlags() != 0) {
                 int numObjects;
                 nanoem_physics_debug_geometry_t *const *geometries = m_physicsEngine->debugGeometryObjects(&numObjects);
@@ -5310,6 +5316,9 @@ Project::overrideOffscreenRenderPass(const sg_pass_desc &desc, const PixelFormat
 sg_pass
 Project::currentRenderPass() const NANOEM_DECL_NOEXCEPT
 {
+    if (!sg::is_valid(m_currentRenderPass) && EnumUtils::isEnabled(kDrawingResolvedViewport, m_stateFlags)) {
+        return m_viewportResolvedPass.m_handle;
+    }
     return m_currentRenderPass;
 }
 
