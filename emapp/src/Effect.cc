@@ -1532,7 +1532,7 @@ Effect::Effect(Project *project, GlobalUniform *globalUniformPtr, AccessoryProgr
     m_fallbackAccessoryProgramBundle = accessoryProgramBundlePtr;
     m_fallbackModelProgramBundle = modelProgramBundlePtr;
     m_firstImageHandle = project->sharedFallbackImage();
-    m_logger = nanoem_new(Logger);
+    m_logger = nanoem_new(Logger(this));
     addSemanticParameterHandler("WORLD", &handleWorldMatrixSemantic);
     addSemanticParameterHandler("VIEW", &handleViewMatrixSemantic);
     addSemanticParameterHandler("PROJECTION", &handleProjectMatrixSemantic);

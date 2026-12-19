@@ -1491,6 +1491,9 @@ Project::loadResolvedEffectFromSource(const URI &resolvedURI, Effect *effect, ef
                 setSourceEffectCache(effect, output);
             }
         }
+        if (!succeeded && !error.isCancelled()) {
+            reportEffectError(resolvedURI, error.reasonConstString());
+        }
     }
     return succeeded;
 }
@@ -5472,6 +5475,9 @@ Project::createAllOffscreenRenderTargets(Effect *ownerEffect, const Archiver *ar
             else {
                 loadOffscreenRenderTargetEffect(ownerEffect, archiver, includeEffectSources, condition,
                     enableEffectPlugin, enableSourceCache, newConditions, progress, error);
+                if (error.hasReason() && !error.isCancelled()) {
+                    reportEffectError(ownerEffect->fileURI(), error.reasonConstString());
+                }
             }
         }
         namedOffscreenRenderTargets.insert(tinystl::make_pair(option->m_name, newConditions));
@@ -6282,6 +6288,25 @@ Project::setMotionMergeEnabled(bool value)
 {
     if (isMotionMergeEnabled() != value) {
         EnumUtils::setEnabled(kEnableMotionMerge, m_stateFlags, value);
+    }
+}
+
+void
+Project::reportEffectError(const URI &uri, const char *reason)
+{
+    String message(uri.absolutePath());
+    if (!message.empty()) {
+        message.append("\n");
+    }
+    message.append(reason && *reason ? reason : "Effect loading failed");
+    for (const String &entry : m_effectErrors) {
+        if (entry == message) {
+            return;
+        }
+    }
+    if (m_effectErrors.size() < 512) {
+        m_effectErrors.push_back(message);
+        m_effectLogVisible = true;
     }
 }
 

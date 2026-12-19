@@ -346,10 +346,14 @@ PMM::Context::EffectMap::compileEffect(
 {
     const URI sourceURI(Effect::resolveSourceURI(m_project->fileManager(), URI::createFromFilePath(filePath)));
     // Several drawables and render targets may reference the same source.
-    if (sourceURI.isEmpty() && m_diagnostics && !filePath.empty() &&
+    if (sourceURI.isEmpty() && !filePath.empty() &&
         !StringUtils::equalsIgnoreCase(filePath.c_str(), "none") &&
         !StringUtils::equalsIgnoreCase(filePath.c_str(), "hide") && !FileUtils::exists(filePath.c_str())) {
-        m_diagnostics->addNotFoundFileURI(URI::createFromFilePath(filePath));
+        const URI missing = URI::createFromFilePath(filePath);
+        m_project->reportEffectError(missing, "Effect file not found");
+        if (m_diagnostics) {
+            m_diagnostics->addNotFoundFileURI(missing);
+        }
     }
     if (sourceURI.isEmpty() || m_failedSources.find(sourceURI.absolutePath()) != m_failedSources.end()) {
         return nullptr;

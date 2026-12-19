@@ -9,6 +9,8 @@
 #include "dx9rt/Resolver.h"
 
 #include "emapp/Constants.h"
+#include "emapp/Effect.h"
+#include "emapp/Project.h"
 #include "emapp/StringUtils.h"
 #include "emapp/effect/GlobalUniform.h"
 #include "emapp/private/CommonInclude.h"
@@ -1837,7 +1839,8 @@ RenderState::normalizeMinFilter(sg_filter &value)
     }
 }
 
-Logger::Logger()
+Logger::Logger(Effect *owner)
+    : m_owner(owner)
 {
 }
 
@@ -1855,6 +1858,9 @@ Logger::add(const char *message, int length)
         container.m_time = stm_now();
         container.m_body = String(message, length);
         m_containers.insert(tinystl::make_pair(key, container));
+        if (m_owner && m_owner->project()) {
+            m_owner->project()->reportEffectError(m_owner->fileURI(), message);
+        }
         EMLOG_INFO("{}", message);
     }
     SG_INSERT_MARKERF("[INFO] %s", message);

@@ -1994,6 +1994,37 @@ ImGuiWindow::drawAllWindows(Project *project, IState *state, nanoem_u32_t flags)
         bool seekable = false;
         drawMainWindow(deviceScaleWindowSize, project, state, flags, seekable);
         drawAllNonModalWindows(project);
+        if (project->isEffectLogVisible()) {
+            bool visible = true;
+            const float line = ImGui::GetFrameHeightWithSpacing();
+            ImGui::SetNextWindowSize(ImVec2(line * 27, line * 14), ImGuiCond_FirstUseEver);
+            if (ImGui::Begin("MME Log###nanoem.mme.log", &visible)) {
+                if (ImGui::Button("Copy all")) {
+                    String text;
+                    for (const String &entry : project->effectErrors()) {
+                        text.append(entry.c_str());
+                        text.append("\n\n");
+                    }
+                    ImGui::SetClipboardText(text.c_str());
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Clear")) {
+                    project->clearEffectErrors();
+                }
+                ImGui::SameLine();
+                ImGui::Text("%u / 512", Inline::saturateInt32U(project->effectErrors().size()));
+                ImGui::BeginChild("entries", ImVec2(0, 0), true);
+                ImGui::PushTextWrapPos(0);
+                for (const String &entry : project->effectErrors()) {
+                    ImGui::TextUnformatted(entry.c_str());
+                    ImGui::Separator();
+                }
+                ImGui::PopTextWrapPos();
+                ImGui::EndChild();
+            }
+            ImGui::End();
+            project->setEffectLogVisible(visible);
+        }
         handleModalDialogWindow(deviceScaleWindowSize, project);
         if (sg_imgui_t *debugger = static_cast<sg_imgui_t *>(m_debugger)) {
             sg_imgui_draw(debugger);

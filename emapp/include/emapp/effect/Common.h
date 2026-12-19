@@ -422,7 +422,7 @@ void applyDX9SamplerStateVector(
 
 class Logger NANOEM_DECL_SEALED : private NonCopyable {
 public:
-    Logger();
+    explicit Logger(Effect *owner = nullptr);
     ~Logger() NANOEM_DECL_NOEXCEPT;
 
     void add(const char *message, int length);
@@ -435,6 +435,7 @@ private:
     };
     typedef tinystl::unordered_map<nanoem_u32_t, Container, TinySTLAllocator> ContainerMap;
     ContainerMap m_containers;
+    Effect *m_owner;
 };
 
 } /* namespace effect */

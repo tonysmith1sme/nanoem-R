@@ -728,6 +728,11 @@ public:
     bool isMotionMergeEnabled() const NANOEM_DECL_NOEXCEPT;
     void setMotionMergeEnabled(bool value);
     bool isEffectPluginEnabled() const NANOEM_DECL_NOEXCEPT;
+    void reportEffectError(const URI &uri, const char *reason);
+    const StringList &effectErrors() const { return m_effectErrors; }
+    bool isEffectLogVisible() const { return m_effectLogVisible; }
+    void setEffectLogVisible(bool value) { m_effectLogVisible = value; }
+    void clearEffectErrors() { m_effectErrors.clear(); }
     void setEffectPluginEnabled(bool value);
     bool isCompiledEffectCacheEnabled() const NANOEM_DECL_NOEXCEPT;
     void setCompiledEffectCacheEnabled(bool value);
@@ -974,6 +979,8 @@ private:
     sg_pass m_lastDrawnRenderPass;
     sg_pass m_currentOffscreenRenderPass;
     String m_currentMaterialEffectTarget;
+    StringList m_effectErrors;
+    bool m_effectLogVisible = false;
     sg_pass m_originOffscreenRenderPass;
     sg_pass m_scriptExternalRenderPass;
     SharedRenderTargetImageContainerMap m_sharedRenderTargetImageContainers;

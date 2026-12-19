@@ -106,6 +106,9 @@ EffectParameterDialog::draw(Project *project)
     }
     if (open(title, kIdentifier, &visible, ImVec2(width, ImGui::GetFrameHeightWithSpacing() * 16),
             ImGuiWindowFlags_None)) {
+        if (ImGui::Button("MME Log")) {
+            project->setEffectLogVisible(true);
+        }
         ImGui::BeginTabBar("tabbar");
         if (ImGui::BeginTabItem(tr("nanoem.gui.window.project.effect.tab.offscreen"))) {
             layoutAllOffscreenRenderTargets(project);
