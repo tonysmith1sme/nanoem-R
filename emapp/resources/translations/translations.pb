@@ -1,5 +1,5 @@
 
-��@
+��@
 nanoem.gui.unimplemented$未実装のため現在利用不可
 nanoem.gui.camera	カメラ%
 nanoem.gui.keyframe.copy	コピー'
@@ -747,7 +747,9 @@ $nanoem.window.dialog.buttons.discard破棄6
 'nanoem.window.dialog.export.video.codec動画コーデックG
 (nanoem.window.dialog.export.video.format動画のピクセル形式E
 )nanoem.window.dialog.export.video.profile動画プロファイル7
-'nanoem.window.dialog.export.video.range出力範囲)
+'nanoem.window.dialog.export.video.range出力範囲;
+(nanoem.window.dialog.export.video.pluginプラグインw
++nanoem.window.dialog.export.video.no-pluginH利用可能な動画エンコーダープラグインがありません)
 nanoem.dialog.filename.untitled無題.
 nanoem.dialog.capture.title動画出力中f
 nanoem.dialog.capture.messageE動画出力中です。完了までしばらくお待ち下さい...F
@@ -1196,7 +1198,7 @@ $nanoem.gui.window.project.order.down下L
 /nanoem.gui.window.project.order.accessory.after(残り %d 個はモデルの後に描画,
 "nanoem.gui.window.project.order.ok決定9
 &nanoem.gui.window.project.order.cancelキャンセル
-��F
+��F
 nanoem.gui.unimplemented*Currently Unavailable due to unimplemented
 nanoem.gui.cameraCamera 
 nanoem.gui.keyframe.copyCopy
@@ -1969,7 +1971,9 @@ $nanoem.window.dialog.buttons.discardDiscard-
 'nanoem.window.dialog.export.video.codecVideo Codec>
 (nanoem.window.dialog.export.video.formatVideo Pixel Format:
 )nanoem.window.dialog.export.video.profileVideo Profile:
-'nanoem.window.dialog.export.video.rangeExporting Range+
+'nanoem.window.dialog.export.video.rangeExporting Range2
+(nanoem.window.dialog.export.video.pluginPluginP
++nanoem.window.dialog.export.video.no-plugin!No video encoder plugin available+
 nanoem.dialog.filename.untitledUntitled.
 nanoem.dialog.capture.titleExporting VideoJ
 nanoem.dialog.capture.message)Exporting the video, wait for a moment...8
@@ -2416,7 +2420,7 @@ $nanoem.gui.window.project.order.downDownG
 /nanoem.gui.window.project.order.accessory.after#Draw the remaining %d after models.(
 "nanoem.gui.window.project.order.okOK0
 &nanoem.gui.window.project.order.cancelCancel
-��=
+��=
 nanoem.gui.unimplemented!由于未实现，当前不可用
 nanoem.gui.camera相机"
 nanoem.gui.keyframe.copy复制!
@@ -3165,7 +3169,9 @@ $nanoem.window.dialog.buttons.discard放弃-
 'nanoem.window.dialog.export.video.codec视频编码器>
 (nanoem.window.dialog.export.video.format视频像素格式I
 )nanoem.window.dialog.export.video.profile视频配置文件 (Profile)7
-'nanoem.window.dialog.export.video.range导出范围,
+'nanoem.window.dialog.export.video.range导出范围8
+(nanoem.window.dialog.export.video.plugin编码插件P
++nanoem.window.dialog.export.video.no-plugin!没有可用的视频编码插件,
 nanoem.dialog.filename.untitled	未命名1
 nanoem.dialog.capture.title正在导出视频?
 nanoem.dialog.capture.message视频导出中，请稍候...7

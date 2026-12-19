@@ -3833,6 +3833,12 @@
     ja_JP: プラグイン
     zh_CN: 编码插件
   description: ''
+- key: nanoem.window.dialog.export.video.no-plugin
+  phrase:
+    en_US: No video encoder plugin available
+    ja_JP: 利用可能な動画エンコーダープラグインがありません
+    zh_CN: 没有可用的视频编码插件
+  description: ''
 - key: nanoem.dialog.filename.untitled
   phrase:
     en_US: Untitled

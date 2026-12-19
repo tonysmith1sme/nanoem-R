@@ -624,13 +624,14 @@ public:
     bool reloadUILayout(ByteArray &bytes, Error &error) NANOEM_DECL_OVERRIDE;
 
 private:
-    static String displayPluginName(plugin::EncoderPlugin *plugin);
+    void selectPlugin(plugin::EncoderPlugin *plugin, const Project *project);
     static void drawStringPairList(const char *text, const StringPairList &items, String &value);
 
     CapturingPassAsVideoState *m_parent;
     PluginUI m_pluginUI;
     tinystl::pair<int, int> m_exportFrameIndexRange;
     plugin::EncoderPlugin *m_plugin;
+    String m_pluginName;
     String m_audioCodec;
     String m_videoCodec;
     String m_videoFormat;
@@ -649,29 +650,23 @@ CapturingPassAsVideoState::ModalDialog::ModalDialog(CapturingPassAsVideoState *p
 {
     Project *project = parent->stateController()->currentProject();
     m_exportFrameIndexRange.second = project->duration();
-    /* auto-select FFmpeg plugin as default */
-    const IFileManager::EncoderPluginList &plugins =
-        parent->stateController()->fileManager()->allVideoEncoderPluginList();
-    for (IFileManager::EncoderPluginList::const_iterator it = plugins.begin(), end = plugins.end(); it != end; ++it) {
-        plugin::EncoderPlugin *plugin = *it;
-        if (strstr(plugin->name().c_str(), "ffmpeg")) {
-            const Vector2UI16 size(resolutionSize(project));
-            const nanoem_frame_index_t duration = m_exportFrameIndexRange.second - m_exportFrameIndexRange.first;
-            Error error;
-            plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_FPS, 60, error);
-            plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_VIDEO_WIDTH, size.x, error);
-            plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_VIDEO_HEIGHT, size.y, error);
-            plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_DURATION, duration, error);
-            const IAudioPlayer *audio = project->audioPlayer();
-            if (audio->isLoaded()) {
-                plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_AUDIO_NUM_BITS, audio->bitsPerSample(), error);
-                plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_AUDIO_NUM_CHANNELS, audio->numChannels(), error);
-                plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_AUDIO_NUM_FREQUENCY, audio->sampleRate(), error);
-            }
-            m_plugin = plugin;
-            m_reloadLayout = true;
+    const IFileManager::EncoderPluginList plugins(parent->stateController()->fileManager()->allVideoEncoderPluginList());
+    plugin::EncoderPlugin *preferred = nullptr;
+    for (plugin::EncoderPlugin *plugin : plugins) {
+        if (!preferred) {
+            preferred = plugin;
+        }
+        const String fileName(StringUtils::toLowerCase(plugin->name()));
+        if (strstr(fileName.c_str(), "ffmpeg")) {
+            preferred = plugin;
             break;
         }
+    }
+    if (preferred) {
+        selectPlugin(preferred, project);
+    }
+    else {
+        m_enableVideoRecorder = parent->stateController()->application()->hasVideoRecorder();
     }
 }
 
@@ -682,25 +677,48 @@ CapturingPassAsVideoState::ModalDialog::~ModalDialog()
 const char *
 CapturingPassAsVideoState::ModalDialog::title() const NANOEM_DECL_NOEXCEPT
 {
-    return "Encoding Video Configuration";
+    return m_parent->stateController()->application()->translator()->translate("nanoem.window.dialog.capture-video");
 }
 
 String
-CapturingPassAsVideoState::ModalDialog::displayPluginName(plugin::EncoderPlugin *plugin)
+CapturingPassAsVideoState::encoderPluginDisplayName(const String &fileName)
 {
-    const char *raw = plugin->name().c_str();
-    const char *p = raw;
-    /* strip "plugin_" prefix */
-    if (strncmp(p, "plugin_", 7) == 0) {
-        p += 7;
+    // EncoderPlugin::name() returns a value. Keep the string owning the label
+    // alive for the entire conversion, including for heap-backed UTF-8 names.
+    const String base(URI::stringByDeletingPathExtension(fileName));
+    const char *label = base.c_str();
+    if (StringUtils::equalsIgnoreCase(label, "plugin_", 7)) {
+        label += 7;
     }
-    /* copy up to first '.' for display name */
-    String name(p);
-    const char *dot = strchr(name.c_str(), '.');
-    if (dot) {
-        name = String(name.c_str(), dot - name.c_str());
+    if (StringUtils::equalsIgnoreCase(label, "ffmpeg")) {
+        return String("FFmpeg");
     }
-    return name;
+    if (StringUtils::equalsIgnoreCase(label, "lsmash")) {
+        return String("L-SMASH");
+    }
+    return *label ? String(label) : (fileName.empty() ? String("Encoder") : fileName);
+}
+
+void
+CapturingPassAsVideoState::ModalDialog::selectPlugin(plugin::EncoderPlugin *plugin, const Project *project)
+{
+    const Vector2UI16 size(resolutionSize(project));
+    const nanoem_frame_index_t duration = m_exportFrameIndexRange.second - m_exportFrameIndexRange.first;
+    Error error;
+    plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_FPS, 60, error);
+    plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_VIDEO_WIDTH, size.x, error);
+    plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_VIDEO_HEIGHT, size.y, error);
+    plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_DURATION, duration, error);
+    const IAudioPlayer *audio = project->audioPlayer();
+    if (audio->isLoaded()) {
+        plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_AUDIO_NUM_BITS, audio->bitsPerSample(), error);
+        plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_AUDIO_NUM_CHANNELS, audio->numChannels(), error);
+        plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_AUDIO_NUM_FREQUENCY, audio->sampleRate(), error);
+    }
+    m_plugin = plugin;
+    m_pluginName = encoderPluginDisplayName(plugin->name());
+    m_reloadLayout = true;
+    error.notify(m_parent->stateController()->application()->eventPublisher());
 }
 
 void
@@ -771,35 +789,22 @@ CapturingPassAsVideoState::ModalDialog::draw(const Project *project)
         }
     }
     if (!m_enableVideoRecorder) {
-        const IFileManager::EncoderPluginList plugins(stateController->fileManager()->allVideoEncoderPluginList());
         ImGui::TextUnformatted(translator->translate("nanoem.window.dialog.export.video.plugin"));
-        if (ImGui::BeginCombo("##plugin", m_plugin ? displayPluginName(m_plugin).c_str() : "(none)")) {
-            for (IFileManager::EncoderPluginList::const_iterator it = plugins.begin(), end = plugins.end(); it != end;
-                 ++it) {
-                plugin::EncoderPlugin *plugin = *it;
-                const String name(displayPluginName(plugin));
-                if (ImGui::Selectable(name.c_str())) {
-                    const Vector2UI16 size(resolutionSize(project));
-                    const nanoem_frame_index_t duration =
-                        m_exportFrameIndexRange.second - m_exportFrameIndexRange.first;
-                    const nanoem_u32_t fps = 60;
-                    Error error;
-                    plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_FPS, fps, error);
-                    plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_VIDEO_WIDTH, size.x, error);
-                    plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_VIDEO_HEIGHT, size.y, error);
-                    plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_DURATION, duration, error);
-                    const IAudioPlayer *audio = project->audioPlayer();
-                    if (audio->isLoaded()) {
-                        plugin->setOption(
-                            NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_AUDIO_NUM_BITS, audio->bitsPerSample(), error);
-                        plugin->setOption(
-                            NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_AUDIO_NUM_CHANNELS, audio->numChannels(), error);
-                        plugin->setOption(
-                            NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_AUDIO_NUM_FREQUENCY, audio->sampleRate(), error);
-                    }
-                    m_plugin = plugin;
-                    m_reloadLayout = true;
+        const char *preview = m_plugin ? m_pluginName.c_str()
+                                       : translator->translate("nanoem.window.dialog.export.video.no-plugin");
+        if (ImGui::BeginCombo("##plugin", preview)) {
+            const IFileManager::EncoderPluginList plugins(stateController->fileManager()->allVideoEncoderPluginList());
+            for (plugin::EncoderPlugin *plugin : plugins) {
+                const String name(encoderPluginDisplayName(plugin->name()));
+                const bool selected = plugin == m_plugin;
+                ImGui::PushID(plugin);
+                if (ImGui::Selectable(name.c_str(), selected)) {
+                    selectPlugin(plugin, project);
                 }
+                if (selected) {
+                    ImGui::SetItemDefaultFocus();
+                }
+                ImGui::PopID();
             }
             ImGui::EndCombo();
         }
@@ -817,9 +822,11 @@ CapturingPassAsVideoState::ModalDialog::draw(const Project *project)
     }
     drawSeparator();
     ImGui::TextUnformatted(translator->translate("nanoem.window.dialog.capture-video.caution.exporting"));
+#if BX_PLATFORM_OSX
     if (project->windowDevicePixelRatio() > 1.0f) {
         ImGui::TextUnformatted(translator->translate("nanoem.window.dialog.capture-video.caution.retina"));
     }
+#endif
     ImGui::PopItemWidth();
 }
 

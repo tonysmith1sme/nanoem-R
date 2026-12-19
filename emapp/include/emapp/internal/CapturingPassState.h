@@ -163,6 +163,7 @@ public:
     static const char kExportVideoFormatKey[];
     static const char kExportVideoProfileKey[];
     static const char kExportVideoRangeKey[];
+    static String encoderPluginDisplayName(const String &fileName);
 
     CapturingPassAsVideoState(StateController *stateControllerPtr, Project *project);
     ~CapturingPassAsVideoState() NANOEM_DECL_NOEXCEPT_OVERRIDE;
