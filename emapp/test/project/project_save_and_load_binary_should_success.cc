@@ -58,6 +58,27 @@ struct SaveBlock {
     ByteArray &m_bytes;
 };
 
+TEST_CASE("project_native_restores_camera_position_before_building_model_edges", "[emapp][project]")
+{
+    TestScope scope;
+    ByteArray bytes;
+    SaveBlock(scope, bytes, [](Project *project) {
+        // A saved close-up may differ from the last registered camera keyframe.
+        ICamera *camera = project->activeCamera();
+        camera->setAngle(Vector3(0));
+        camera->setLookAt(Vector3(0, 16, 0));
+        camera->setDistance(16);
+        camera->update();
+    });
+    LoadBlock(scope, bytes, [](Project *project) {
+        ICamera *camera = project->activeCamera();
+        const Vector3 position(camera->position());
+        CHECK_THAT(position, Equals(Vector3(0, 16, -16)));
+        camera->update();
+        CHECK_THAT(camera->position(), Equals(position));
+    });
+}
+
 TEST_CASE("project_draw_order_preserves_names_and_accessory_boundary", "[emapp][project]")
 {
     TestScope scope;

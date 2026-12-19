@@ -707,13 +707,14 @@ Native::Context::loadVideo(const Nanoem__Project__Video *value, Error &error, Pr
 void
 Native::Context::loadCamera(const Nanoem__Project__Camera *value)
 {
-    ICamera *camera = m_project->activeCamera();
     m_project->setCameraShared(value->is_shared != 0);
+    ICamera *camera = m_project->activeCamera();
     camera->setAngle(toVector3(value->angle));
     camera->setLookAt(toVector3(value->look_at));
     camera->setDistance(value->distance);
     camera->setFovRadians(value->fov);
     camera->setPerspective(value->is_perspective != 0);
+    camera->update();
     camera->setDirty(false);
 }
 
@@ -1386,6 +1387,9 @@ Native::Context::load(
     const nanoem_frame_index_t currentLocalFrameIndex(p->timeline->current_frame_index);
     m_project->seek(currentLocalFrameIndex, true);
     m_project->restart(currentLocalFrameIndex);
+    // Restart evaluates the camera track. Restore the saved view before skinning
+    // bakes camera-dependent outline widths into the first vertex buffer.
+    loadCamera(p->camera);
     m_project->update();
     if (activeModelPtr) {
         activeModelPtr->setTransformAxisType(static_cast<Model::AxisType>(p->axis_type));
@@ -1393,7 +1397,6 @@ Native::Context::load(
     }
     loadAudio(p->audio, error, diagnostics);
     loadVideo(p->video, error, diagnostics);
-    loadCamera(p->camera);
     loadConfirmation(p->confirmation);
     loadGrid(p->grid);
     loadLight(p->light);
