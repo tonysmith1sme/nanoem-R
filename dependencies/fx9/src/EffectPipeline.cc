@@ -52,6 +52,50 @@ using namespace glslang;
 
 namespace {
 
+// FX9 uses the HLSL constructor builder directly, bypassing some of the
+// checks normally performed by glslang's grammar. Validate the lowered tree
+// as well as explicit constructors: casts and generated conversions can
+// introduce the same malformed OpCompositeConstruct.
+class VectorConstructorValidator : public TIntermTraverser {
+public:
+    explicit VectorConstructorValidator(HlslParseContext &context)
+        : m_context(context)
+    {
+    }
+
+    bool visitAggregate(TVisit, TIntermAggregate *node) override
+    {
+        if (!node->isConstructor() || !node->isVector() || node->isArray() || node->getVectorSize() <= 1) {
+            return true;
+        }
+        const TIntermSequence &arguments = node->getSequence();
+        const int expected = node->getVectorSize();
+        int supplied = 0;
+        for (TIntermNode *argument : arguments) {
+            const TIntermTyped *value = argument ? argument->getAsTyped() : nullptr;
+            if (!value || value->isArray() || value->isStruct()) {
+                m_context.error(node->getLoc(), "invalid vector constructor argument", "constructor", "");
+                return false;
+            }
+            // A scalar cast is a splat, and a wider argument may be truncated.
+            // Neither operation requires additional operands in SPIR-V.
+            if (arguments.size() == 1 && value->getType().isScalarOrVec1()) {
+                return true;
+            }
+            supplied += value->getType().computeNumComponents();
+            if (supplied >= expected) {
+                return true;
+            }
+        }
+        m_context.error(node->getLoc(), "not enough components for vector constructor", "constructor",
+            "expected %d, got %d", expected, supplied);
+        return false;
+    }
+
+private:
+    HlslParseContext &m_context;
+};
+
 // Every pass parses both stages of the complete effect. Keep their temporary
 // ASTs alive together, then return the pages before starting the next pass.
 // The serialized product and the outer parser use EffectPipeline::m_allocator.
@@ -1346,6 +1390,11 @@ EffectPipeline::BasePassShader::compile(
         parser.intermediate().setSpv(spv);
         configureParserContext(parser);
         succeeded = generateSPVInstructions(parser, entryPoint, instructions, infoSink);
+        if (!succeeded) {
+            // The parser diagnostic has already been merged. Do not reflect a
+            // partially built tree or report the same error a second time.
+            return false;
+        }
         const TString entryPointName(entryPoint.first.c_str(), entryPoint.first.size());
         if (language == EShLangVertex) {
             shader = message->vertex_shader = m_parent->allocate<Fx9__Effect__Shader>();
@@ -2873,6 +2922,12 @@ EffectPipeline::generateSPVInstructions(const ParserContext::Pass::EntryPoint &e
         preamble.append("\n");
     }
     parser.execute(source, preamble);
+    if (context->getNumErrors() == 0) {
+        if (TIntermNode *root = parser.intermediate().getTreeRoot()) {
+            VectorConstructorValidator validator(*context);
+            root->traverse(&validator);
+        }
+    }
     const bool ok = context->getNumErrors() == 0;
     if (ok) {
         glslang::SpvOptions options;

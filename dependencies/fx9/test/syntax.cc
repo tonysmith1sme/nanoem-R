@@ -231,6 +231,37 @@ technique Main {
     }
 }
 
+TEST_CASE("fx9 reports short vector constructors before the SPIR-V builder", "[fx9][constructor]")
+{
+    const auto language = GENERATE(Compiler::kLanguageTypeHLSL, Compiler::kLanguageTypeMSL);
+    const auto expression = GENERATE("float4(uv)", "float4(uv, w)", "(float4)uv", "float4(float3(uv), w)");
+    auto source = [](const char *value) {
+        return std::string("float2 uv; float w;\n"
+                           "float4 vs(float4 p : POSITION) : POSITION { return p; }\n"
+                           "float4 ps() : COLOR0 { return ") +
+            value + "; }\ntechnique T { pass P { VertexShader = compile vs_3_0 vs(); "
+                    "PixelShader = compile ps_3_0 ps(); } }";
+    };
+    Compiler::initialize();
+    Compiler::EffectProduct invalid, valid;
+    bool acceptedInvalid = false, acceptedValid = false;
+    {
+        Compiler compiler(ECoreProfile, EShMsgDefault);
+        compiler.setTargetLanguage(language);
+        acceptedInvalid = compiler.compile(source(expression), "short.fx", invalid);
+        // A bad attachment must not poison the next one in the same PMM.
+        acceptedValid = compiler.compile(source("float4(uv, (float2)w)"), "next.fx", valid);
+    }
+    Compiler::terminate();
+    CAPTURE(language, expression);
+    INFO(invalid.sink.info);
+    CHECK_FALSE(acceptedInvalid);
+    CHECK(invalid.sink.info.find("not enough components") != std::string::npos);
+    INFO(valid.sink.info);
+    CHECK(acceptedValid);
+    CHECK(valid.numCompiledPasses == 1);
+}
+
 TEST_CASE("syntax")
 {
     static const std::vector<std::string> kEffectNames = {
