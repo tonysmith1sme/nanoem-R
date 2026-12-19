@@ -78,6 +78,8 @@ JSON::load(const JSON_Value *value)
         m_project->setViewportBackgroundColor(Vector4(screenColor) / Vector4(0xff));
     }
     m_project->setSampleLevel(nanoem_u32_t(json_object_dotget_number(root, "screen.sample")));
+    m_project->setSMAAEnabled(json_object_dotget_boolean(root, "screen.smaa") != 0);
+    m_project->setSSAAEnabled(json_object_dotget_boolean(root, "screen.ssaa15") == 1);
     if (const JSON_Value *volume = json_object_dotget_value(root, "audio.volume")) {
         m_project->audioPlayer()->setVolumeGain(nanoem_f32_t(json_value_get_number(volume)));
     }
@@ -149,6 +151,8 @@ JSON::save(JSON_Value *value)
     json_array_append_number(colorArray, color.w);
     json_object_dotset_value(root, "screen.color", colorValue);
     json_object_dotset_number(root, "screen.sample", m_project->sampleLevel());
+    json_object_dotset_boolean(root, "screen.smaa", m_project->isSMAAEnabled());
+    json_object_dotset_boolean(root, "screen.ssaa15", m_project->isSSAAEnabled());
     json_object_dotset_number(root, "audio.volume", nanoem_f64_t(m_project->audioPlayer()->volumeGain()));
     json_object_dotset_boolean(root, "selection.bones.enabled", m_project->isMultipleBoneSelectionEnabled());
     json_object_dotset_boolean(root, "motion.merge.enabled", m_project->isMotionMergeEnabled());

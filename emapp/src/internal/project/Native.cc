@@ -547,6 +547,10 @@ void
 Native::Context::releaseScreen(Nanoem__Project__Screen *screen) NANOEM_DECL_NOEXCEPT
 {
     if (screen) {
+        for (nanoem_rsize_t i = 0; i < screen->n_annotations; ++i) {
+            releaseAnnotation(screen->annotations[i]);
+        }
+        delete[] screen->annotations;
         nanoem_delete(screen->viewport->size);
         nanoem_delete(screen->viewport->point);
         nanoem_delete(screen->viewport);
@@ -818,6 +822,11 @@ Native::Context::loadScreen(const Nanoem__Project__Screen *value)
     m_project->setViewportBackgroundColor(toVector4(value->color));
     m_project->setViewportImageSize(toVector2(value->viewport->size));
     m_project->setSampleLevel(value->samples);
+    // Older projects have no AA annotations. Keep the viewport defaults.
+    const StringMap annotations = toAnnotations(value->annotations, value->n_annotations);
+    const auto smaa = annotations.find("nanoem.smaa"), ssaa = annotations.find("nanoem.ssaa15");
+    m_project->setSMAAEnabled(smaa == annotations.end() || !StringUtils::equals(smaa->second.c_str(), "0"));
+    m_project->setSSAAEnabled(ssaa != annotations.end() && StringUtils::equals(ssaa->second.c_str(), "1"));
     m_project->setViewportWithTransparentEnabled(
         value->has_is_transparent_enabled ? value->is_transparent_enabled != 0 : value->color->alpha < 1);
 }
@@ -1599,6 +1608,10 @@ Native::Context::saveScreen()
     screen->viewport->point = newPoint(Vector2(0));
     screen->color = newColor(m_project->viewportBackgroundColor());
     screen->samples = m_project->sampleLevel();
+    StringMap annotations;
+    annotations["nanoem.smaa"] = m_project->isSMAAEnabled() ? "1" : "0";
+    annotations["nanoem.ssaa15"] = m_project->isSSAAEnabled() ? "1" : "0";
+    saveAllAnnotations(annotations, screen->annotations, screen->n_annotations);
     screen->has_is_transparent_enabled = 1;
     screen->is_transparent_enabled = m_project->isViewportWithTransparentEnabled();
     return screen;

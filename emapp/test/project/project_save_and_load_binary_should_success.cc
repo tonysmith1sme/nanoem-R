@@ -491,6 +491,8 @@ TEST_CASE("project_save_and_load_binary_should_success", "[emapp][project]")
             project->setViewportImageSize(Vector2(1920, 1080));
             project->setViewportBackgroundColor(Vector4(0));
             project->setSampleLevel(2);
+            project->setSMAAEnabled(false);
+            project->setSSAAEnabled(true);
             CHECK(project->resetAllPasses());
         });
         LoadBlock(scope, bytes, [](Project *newProject) {
@@ -499,6 +501,8 @@ TEST_CASE("project_save_and_load_binary_should_success", "[emapp][project]")
             CHECK_THAT(newProject->viewportBackgroundColor(), Equals(Vector4(0)));
             CHECK(newProject->sampleLevel() == 2);
             CHECK(newProject->sampleCount() == 4);
+            CHECK_FALSE(newProject->isSMAAEnabled());
+            CHECK(newProject->isSSAAEnabled());
         });
     }
     SECTION("timeline")

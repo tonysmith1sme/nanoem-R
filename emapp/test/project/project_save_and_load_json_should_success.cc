@@ -84,6 +84,8 @@ TEST_CASE("project_save_and_load_json_should_success", "[emapp][project]")
         project->activeLight()->setColor(Vector3(0.3, 0.5, 0.7));
         project->activeLight()->setDirection(Vector3(-0.3, 0.9, 0.4));
         REQUIRE(project->resetAllPasses());
+        project->setSMAAEnabled(false);
+        project->setSSAAEnabled(true);
         project->saveAsJSON(root);
     }
     char *s = json_serialize_to_string_pretty(root);
@@ -104,6 +106,8 @@ TEST_CASE("project_save_and_load_json_should_success", "[emapp][project]")
             newProject->addModel(model);
         }
         newProject->loadFromJSON(root);
+        CHECK_FALSE(newProject->isSMAAEnabled());
+        CHECK(newProject->isSSAAEnabled());
         CHECK(newProject->resetAllPasses());
         CHECK(newProject->audioPlayer()->volumeGain() == 0.4f);
         /* saving at Document.mm
