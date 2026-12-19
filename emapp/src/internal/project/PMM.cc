@@ -612,12 +612,13 @@ PMM::Context::EffectMap::applyMaterialAndVisibilityProperties(
             else if (!value.empty()) {
                 const auto type = target == Effect::kOffscreenOwnerNameMain ? effect::kAttachmentTypeMaterial
                                                                            : effect::kAttachmentTypeOffscreenPassive;
-                if (Effect *effect = compileEffect(value, type, progress, error)) {
-                    m_project->attachModelMaterialEffect(material, target, effect);
-                }
+                Effect *effect = compileEffect(value, type, progress, error);
                 if (error.isCancelled() || error.hasReason()) {
                     return;
                 }
+                // An explicit subset assignment overrides the object even when its
+                // source is missing. Use the same fallback as an explicit "none".
+                m_project->attachModelMaterialEffect(material, target, effect, !effect);
             }
         }
     }

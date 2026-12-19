@@ -249,6 +249,7 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
                            "[Effect]\nDefault = import-default.fx\nAcs1 = import-owner.fx\nAcs2 = none\n"
                            "Pmd4 = none\nPmd4.show = false\nPmd4[0] = import-face.fx\n"
                            "[Effect@Mask]\nOwner = Pmd4@Mask\nAcs2 = import-shadow.fx\n"
+                           "Pmd4[0] = missing-subset.fx\nPmd4[0].show = true\n"
                            "[Effect@Mask(1)]\nOwner = Acs1\nAcs2 = hide\nAcs3.show = false\nAcs3 = none\n"
                            "Pmd4[0].show = false\nPmd4[0] = import-mask.fx\nPmd4[99999] = import-face.fx\n"
                            "Pmd4[-1] = hide\nPmd4[bad].show = true\nPmd4[0]x = none\n";
@@ -309,6 +310,9 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
         String nested = Project::nestedOffscreenPrefix(model, "Mask");
         nested.append("Mask");
         CHECK(name(stock->findOffscreenPassiveRenderTargetEffect(nested)) == String("import-shadow.fx"));
+        CHECK(project->isEffectLogVisible());
+        REQUIRE(project->effectErrors().size() == 1);
+        CHECK(strstr(project->effectErrors().front().c_str(), "missing-subset.fx") != nullptr);
         CHECK_FALSE(unassigned->isOffscreenPassiveRenderTargetEffectEnabled("Mask"));
         CHECK(unassigned->findOffscreenPassiveRenderTargetEffect("Mask"));
         CHECK(model->isOffscreenPassiveRenderTargetEffectEnabled("Mask"));
@@ -322,7 +326,13 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
         CHECK(material->effectBinding("Main").m_enabled);
         CHECK(name(material->effectBinding("Mask").m_effect) == String("import-mask.fx"));
         CHECK_FALSE(material->effectBinding("Mask").m_enabled);
-        CHECK(material->effectBindings().size() == 2);
+        const auto &fallback = material->effectBinding(nested);
+        CHECK(fallback.m_enabled);
+        CHECK_FALSE(fallback.m_effect);
+        CHECK(fallback.m_useDefault);
+        CHECK(material->effectBindings().size() == 3);
+        project->attachModelMaterialEffect(material, nested, nullptr);
+        CHECK_FALSE(material->effectBinding(nested).m_useDefault);
         project->setFileURI(nativeURI);
         REQUIRE(project->saveAsBinary(nativeBytes, Project::kBinaryFormatNative, error));
         project->attachModelMaterialEffect(material, "Mask", nullptr, true);
