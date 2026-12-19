@@ -1734,7 +1734,13 @@ ParserContext::acceptConstructorCall(atom_t type, atom_t arguments)
     TIntermTyped *constructorNode = nullptr, *toTypeNode = resolveIntermNode(type)->getAsTyped();
     TIntermAggregate *argumentsNode = resolveIntermAggregate(arguments);
     if (toTypeNode && argumentsNode) {
-        constructorNode = m_context->handleConstructor(toTypeNode->getLoc(), argumentsNode, toTypeNode->getType());
+        const TType &destType = toTypeNode->getType();
+        // The untyped argument list itself can appear to have the destination
+        // type. Pass the actual operand so float(i) converts before division.
+        TIntermTyped *input = destType.isScalar() && !destType.isArray()
+            ? flattenAggregateNode(argumentsNode)->getAsTyped()
+            : argumentsNode;
+        constructorNode = m_context->handleConstructor(toTypeNode->getLoc(), input, destType);
         constructorNode = constructorNode ? flattenAggregateNode(constructorNode)->getAsTyped() : nullptr;
     }
     return allocateIntermNode(constructorNode);

@@ -278,6 +278,44 @@ technique T {
     }
 }
 
+TEST_CASE("fx9 scalar constructors preserve fractional texture coordinates", "[fx9][constructor]")
+{
+    const char *source = R"(
+int tap;
+float4 vs(float4 p : POSITION) : POSITION { return p; }
+float4 ps() : COLOR0 {
+    return float4(tap / float(8), float(tap) / 8, tap / (float)8, tap / 8);
+}
+technique T { pass P { VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps(); } }
+)";
+    Compiler::initialize();
+    Compiler::EffectProduct product;
+    bool compiled = false;
+    {
+        Compiler compiler(ECoreProfile, EShMsgDefault);
+        compiler.setTargetLanguage(Compiler::kLanguageTypeHLSL);
+        compiled = compiler.compile(source, "weight.fx", product);
+    }
+    Compiler::terminate();
+    INFO(product.sink.info);
+    REQUIRE(compiled);
+    auto release = [](Fx9__Effect__Effect *effect) { fx9__effect__effect__free_unpacked(effect, nullptr); };
+    std::unique_ptr<Fx9__Effect__Effect, decltype(release)> effect(
+        fx9__effect__effect__unpack(nullptr, product.message.size(), product.message.data()), release);
+    REQUIRE(effect);
+    REQUIRE(effect->n_techniques == 1);
+    REQUIRE(effect->techniques[0]->n_passes == 1);
+    const auto *shader = effect->techniques[0]->passes[0]->pixel_shader;
+    REQUIRE(shader);
+    REQUIRE(shader->hlsl);
+    const std::string code(shader->hlsl);
+    INFO(code);
+    CHECK(code.find("float(u_tap) / 8.0f") != std::string::npos);
+    const auto integerDivision = code.find("u_tap / 8");
+    REQUIRE(integerDivision != std::string::npos);
+    CHECK(code.find("u_tap / 8", integerDivision + 1) == std::string::npos);
+}
+
 TEST_CASE("fx9 reports short vector constructors before the SPIR-V builder", "[fx9][constructor]")
 {
     using Language = Compiler::LanguageType;
