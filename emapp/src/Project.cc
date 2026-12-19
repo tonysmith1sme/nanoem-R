@@ -7504,8 +7504,16 @@ Project::resetOffscreenRenderTarget(const Effect *ownerEffect, const effect::Off
     SG_POP_GROUP();
 }
 
+String
+Project::nestedOffscreenPrefix(const IDrawable *owner, const String &parent)
+{
+    String prefix;
+    StringUtils::format(prefix, "%u@%s/", unsigned(owner->handle()), parent.c_str());
+    return prefix;
+}
+
 void
-Project::drawOffscreenRenderTarget(Effect *ownerEffect)
+Project::drawOffscreenRenderTarget(Effect *ownerEffect, const String &prefix)
 {
     sg_pass_action pa;
     effect::OffscreenRenderTargetOptionList options;
@@ -7514,8 +7522,24 @@ Project::drawOffscreenRenderTarget(Effect *ownerEffect)
     for (SortedOffscreenRenderTargetOptionList::const_iterator it = sorted.begin(), end = sorted.end(); it != end;
          ++it) {
         const effect::OffscreenRenderTargetOption *option = *it;
-        const String &name = option->m_name;
+        String name(prefix);
+        name.append(option->m_name.c_str());
+        // Render a passive effect's inputs before its parent consumes them.
+        if (prefix.empty()) {
+            for (IDrawable *drawable : m_drawableOrderList) {
+                Effect *child = upcastEffect(drawable->findOffscreenPassiveRenderTargetEffect(name));
+                if (child && child != ownerEffect && child->hasOffscreenTargets() && child->isEnabled() &&
+                    drawable->isOffscreenPassiveRenderTargetEffectEnabled(name)) {
+                    m_nestedOffscreenOwner = drawable;
+                    drawOffscreenRenderTarget(child, nestedOffscreenPrefix(drawable, name));
+                    m_nestedOffscreenOwner = nullptr;
+                }
+            }
+        }
         const sg_pass pass = registerOffscreenRenderPass(ownerEffect, *option);
+        if (!prefix.empty() && sg::is_valid(pass)) {
+            setRenderPassName(pass, name.c_str());
+        }
         if (!sg::is_valid(pass)) {
             continue;
         }

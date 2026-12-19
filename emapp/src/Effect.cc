@@ -4598,7 +4598,9 @@ Effect::handleOffscreenRenderTargetSemantic(
         Project *project = self->m_project;
         RenderTargetColorImageContainer *sharedContainer = project->findSharedRenderTargetImageContainer(name, nullptr);
         OffscreenRenderTargetImageContainer *container = nanoem_new(OffscreenRenderTargetImageContainer(name));
-        if (sharedContainer) {
+        // An unqualified declaration owns its target even when a parent
+        // exports a shared texture with the same name (e.g. cascaded shadows).
+        if (parameter.m_shared && sharedContainer) {
             container->share(sharedContainer);
         }
         else {
@@ -5812,6 +5814,11 @@ tinystl::pair<const Model *, const Accessory *>
 Effect::findOffscreenOwnerObject(const IDrawable *ownerDrawable, const Project *project) const NANOEM_DECL_NOEXCEPT
 {
     tinystl::pair<const Model *, const Accessory *> pair(nullptr, nullptr);
+    if (const IDrawable *owner = project->nestedOffscreenOwner()) {
+        pair.first = project->findModelByHandle(owner->handle());
+        pair.second = project->findAccessoryByHandle(owner->handle());
+        return pair;
+    }
     const IEffect *ownerEffect = ownerDrawable->activeEffect();
     const Project::ModelList *models = project->allModels();
     for (Project::ModelList::const_iterator it = models->begin(), end = models->end(); it != end; ++it) {

@@ -76,6 +76,8 @@ struct PMM::Context {
 
         void load(const ByteArray &bytes, const Context *parent);
         void attachEffect(IDrawable *drawable, Progress &progress, Error &error);
+        void attachNestedEffects(Progress &progress, Error &error);
+        void attachSection(Effect *effect, const String &name, const StringMap &properties, Progress &progress, Error &error);
         void attachAllOffscreenRenderTargetAttachmentEffects(Effect *effect, Progress &progress, Error &error);
         void attachAllOffscreenOwnerMainAttachmentEffects(Progress &progress, Error &error);
         void reportCompilationFailures() const;
@@ -256,36 +258,89 @@ PMM::Context::EffectMap::attachAllOffscreenRenderTargetAttachmentEffects(
     effect->getAllOffscreenRenderTargetOptions(options);
     for (const auto &option : options) {
         const String &name = option.m_name;
-        TreeMap::const_iterator it = m_offscreenEffectProperties.find(name);
-        if (it == m_offscreenEffectProperties.end()) {
+        const StringMap *selected = nullptr;
+        for (const auto &entry : m_offscreenEffectProperties) {
+            const char *section = entry.first.c_str();
+            const char *suffix = StringUtils::indexOf(section, '(');
+            if (!(entry.first == name) && (!suffix || !(String(section, suffix - section) == name))) {
+                continue;
+            }
+            const auto owner = entry.second.find("Owner");
+            if (owner == entry.second.end()) {
+                if (entry.first == name) {
+                    selected = &entry.second;
+                }
+            }
+            else if (IDrawable *drawable = findDrawable(owner->second)) {
+                if (drawable->activeEffect() == effect) {
+                    selected = &entry.second;
+                    break;
+                }
+            }
+        }
+        if (selected) {
+            attachSection(effect, name, *selected, progress, error);
+            if (error.hasReason() || error.isCancelled()) {
+                return;
+            }
+        }
+    }
+}
+
+void
+PMM::Context::EffectMap::attachNestedEffects(Progress &progress, Error &error)
+{
+    // EMM identifies a passive owner as e.g. Pmd8@LightMap. Resolve it
+    // only after all top-level assignments (including overrides) are final.
+    for (const auto &entry : m_offscreenEffectProperties) {
+        const auto owner = entry.second.find("Owner");
+        if (owner == entry.second.end()) {
             continue;
         }
-        const StringMap &properties = it->second;
-        // Owner identifies the declaring effect. It must not replace another
-        // drawable's active program when several effects expose the same name.
-        const auto owner = properties.find("Owner");
-        if (owner != properties.end()) {
-            const auto file = m_effectPropertyKey2FilePaths.find(owner->second);
-            if (file != m_effectPropertyKey2FilePaths.end()) {
-                IDrawable *drawable = findDrawable(file->first);
-                if (!drawable || drawable->activeEffect() != effect) {
-                    continue;
+        const char *key = owner->second.c_str();
+        const char *at = StringUtils::indexOf(key, '@');
+        IDrawable *drawable = at ? findDrawable(String(key, at - key)) : nullptr;
+        if (!drawable) {
+            continue;
+        }
+        const String parent(at + 1);
+        Effect *effect = m_project->upcastEffect(drawable->findOffscreenPassiveRenderTargetEffect(parent));
+        if (!effect || !effect->hasOffscreenTargets()) {
+            continue;
+        }
+        effect::OffscreenRenderTargetOptionList options;
+        effect->getAllOffscreenRenderTargetOptions(options);
+        for (const auto &option : options) {
+            const char *section = entry.first.c_str();
+            const char *suffix = StringUtils::indexOf(section, '(');
+            if (entry.first == option.m_name || (suffix && String(section, suffix - section) == option.m_name)) {
+                String target = Project::nestedOffscreenPrefix(drawable, parent);
+                target.append(option.m_name.c_str());
+                attachSection(effect, target, entry.second, progress, error);
+                if (error.hasReason() || error.isCancelled()) {
+                    return;
                 }
             }
         }
-        for (const auto &property : properties) {
-            const auto file = m_effectPropertyKey2FilePaths.find(property.first);
-            if (file != m_effectPropertyKey2FilePaths.end()) {
-                if (IDrawable *drawable = findDrawable(file->first)) {
-                    attachOffscreenRenderTargetEffect(effect, name, property.second, drawable, progress, error);
-                    if (error.isCancelled() || error.hasReason()) {
-                        return;
-                    }
-                }
-            }
-        }
-        applyMaterialAndVisibilityProperties(name, properties, progress, error);
     }
+}
+
+void
+PMM::Context::EffectMap::attachSection(
+    Effect *effect, const String &name, const StringMap &properties, Progress &progress, Error &error)
+{
+    for (const auto &property : properties) {
+        const auto file = m_effectPropertyKey2FilePaths.find(property.first);
+        if (file != m_effectPropertyKey2FilePaths.end()) {
+            if (IDrawable *drawable = findDrawable(file->first)) {
+                attachOffscreenRenderTargetEffect(effect, name, property.second, drawable, progress, error);
+                if (error.isCancelled() || error.hasReason()) {
+                    return;
+                }
+            }
+        }
+    }
+    applyMaterialAndVisibilityProperties(name, properties, progress, error);
 }
 
 void
@@ -678,6 +733,7 @@ PMM::Context::load(const nanoem_u8_t *data, size_t size, Error &error, Project::
                 effectMap.attachAllOffscreenRenderTargetAttachmentEffects(effect, progress, error);
             }
         }
+        effectMap.attachNestedEffects(progress, error);
         switch (nanoemDocumentGetPhysicsSimulationMode(document)) {
         case NANOEM_DOCUMENT_PHYSICS_SIMULATION_MODE_DISABLE:
         default:

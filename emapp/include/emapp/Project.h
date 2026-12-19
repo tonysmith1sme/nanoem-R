@@ -622,6 +622,8 @@ public:
     void overrideOffscreenRenderPass(const sg_pass_desc &desc, const PixelFormat &format);
     sg_pass currentRenderPass() const NANOEM_DECL_NOEXCEPT;
     sg_pass currentOffscreenRenderPass() const NANOEM_DECL_NOEXCEPT;
+    static String nestedOffscreenPrefix(const IDrawable *owner, const String &parent);
+    const IDrawable *nestedOffscreenOwner() const NANOEM_DECL_NOEXCEPT { return m_nestedOffscreenOwner; }
     const String &currentMaterialEffectTarget() const NANOEM_DECL_NOEXCEPT;
     sg_pass lastDrawnRenderPass() const NANOEM_DECL_NOEXCEPT;
     sg_pass scriptExternalRenderPass() const NANOEM_DECL_NOEXCEPT;
@@ -903,7 +905,7 @@ private:
     nanoem_u32_t resolveRenderPassKey(const sg_pass_desc &desc) const;
     sg_pass registerRenderPass(const sg_pass_desc &desc, const PixelFormat &format, bool initialize);
     void resetOffscreenRenderTarget(const Effect *ownerEffect, const effect::OffscreenRenderTargetOption &option);
-    void drawOffscreenRenderTarget(Effect *ownerEffect);
+    void drawOffscreenRenderTarget(Effect *ownerEffect, const String &prefix = String());
     void drawObjectToOffscreenRenderTarget(IDrawable *drawable, Effect *ownerEffect, const String &name);
     void drawAllEffectsDependsOnScriptExternal();
     void getAllOffscreenRenderTargetOptions(const Effect *ownerEffect, effect::OffscreenRenderTargetOptionList &value,
@@ -978,6 +980,7 @@ private:
     sg_pass m_currentRenderPass;
     sg_pass m_lastDrawnRenderPass;
     sg_pass m_currentOffscreenRenderPass;
+    const IDrawable *m_nestedOffscreenOwner = nullptr;
     String m_currentMaterialEffectTarget;
     StringList m_effectErrors;
     bool m_effectLogVisible = false;

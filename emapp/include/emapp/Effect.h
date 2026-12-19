@@ -129,6 +129,7 @@ public:
         const IDrawable *drawable, sg_image value) const NANOEM_DECL_NOEXCEPT;
     const effect::RenderTargetColorImageContainer *searchRenderTargetColorImageContainer(
         const IDrawable *drawable, sg_image value) const NANOEM_DECL_NOEXCEPT;
+    bool hasOffscreenTargets() const NANOEM_DECL_NOEXCEPT { return !m_offscreenRenderTargetOptions.empty(); }
     void getAllOffscreenRenderTargetOptions(effect::OffscreenRenderTargetOptionList &value) const;
     void getAllRenderTargetImageContainers(NamedRenderTargetColorImageContainerMap &value) const;
     void getAllUIWidgetParameters(effect::UIWidgetParameterList &value);
