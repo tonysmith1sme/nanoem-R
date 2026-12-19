@@ -265,6 +265,13 @@ struct FFmpegEncoder {
         else if (m_videoCodecID == AV_CODEC_ID_H264 || m_videoCodecID == AV_CODEC_ID_HEVC) {
             if (isSoftwareEncoder(codec)) {
                 av_dict_set(&options, "preset", "medium", 0);
+                // Bound full-resolution frames retained alongside the project's render targets.
+                if (strcmp(codec->name, "libx264") == 0) {
+                    av_dict_set(&options, "x264-params", "threads=4:sync-lookahead=0:rc-lookahead=6", 0);
+                }
+                else if (strcmp(codec->name, "libx265") == 0) {
+                    av_dict_set(&options, "x265-params", "frame-threads=2:rc-lookahead=6", 0);
+                }
             }
             if (m_videoBitrateMode == kVideoBitrateModeVBR) {
                 char crf[16];
