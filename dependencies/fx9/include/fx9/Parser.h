@@ -382,20 +382,20 @@ private:
         glslang::TFunction *function, glslang::TIntermAggregate *entryPointArguments);
     glslang::TIntermAggregate *createPixelShaderEntryPoint(glslang::TIntermAggregate *unitNode,
         glslang::TFunction *function, glslang::TIntermAggregate *entryPointArguments);
-    void addExtraEntryPointFunctionArguments(glslang::TFunction *declaration,
-        glslang::TIntermAggregate *entryPointArguments, glslang::TIntermTyped *&argumentsNode);
+    void addEntryPointConstant(glslang::TFunction *declaration, TIntermNode *argument,
+        glslang::TIntermTyped *&argumentsNode);
     glslang::TIntermAggregate *createMainFunction(
         glslang::TIntermAggregate *statement, glslang::TIntermAggregate *unitNode);
-    glslang::TFunction *createVertexShaderEntryPointFunction(
-        const glslang::TFunction *base, glslang::TIntermTyped *&arguments);
+    glslang::TFunction *createVertexShaderEntryPointFunction(const glslang::TFunction *base,
+        glslang::TIntermAggregate *entryPointArguments, glslang::TIntermTyped *&arguments);
     void addVertexShaderEntryPointFunctionArgument(const glslang::TType &inputType, glslang::TBuiltInVariable builtIn,
         glslang::TFunction *declaration, glslang::TIntermTyped *&argumentsNode);
     TIntermNode *addBuiltInVertexShaderOutputAssignment(
         const glslang::TType &outputType, glslang::TBuiltInVariable builtIn, glslang::TIntermTyped *valueNode);
     TIntermNode *addVertexShaderOutputAssignment(
         const glslang::TType &outputType, glslang::TBuiltInVariable builtIn, glslang::TIntermTyped *callerNode);
-    glslang::TFunction *createPixelShaderEntryPointFunction(
-        const glslang::TFunction *base, glslang::TIntermTyped *&arguments);
+    glslang::TFunction *createPixelShaderEntryPointFunction(const glslang::TFunction *base,
+        glslang::TIntermAggregate *entryPointArguments, glslang::TIntermTyped *&arguments);
     void traverseAllPixelShaderInputStructFields(const glslang::TType &inputType, const glslang::TTypeList *fields,
         glslang::TFunction *constructor, glslang::TIntermTyped *&arguments);
     void addPixelShaderEntryPointFunctionArgument(const glslang::TType &inputType, glslang::TBuiltInVariable builtIn,

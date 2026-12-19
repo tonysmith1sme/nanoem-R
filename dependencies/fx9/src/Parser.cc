@@ -3545,8 +3545,7 @@ ParserContext::createVertexShaderEntryPoint(
     TIntermAggregate *unitNode, TFunction *function, TIntermAggregate *entryPointArguments)
 {
     TIntermTyped *argumentsNode = nullptr;
-    TFunction *declaration = createVertexShaderEntryPointFunction(function, argumentsNode);
-    addExtraEntryPointFunctionArguments(declaration, entryPointArguments, argumentsNode);
+    TFunction *declaration = createVertexShaderEntryPointFunction(function, entryPointArguments, argumentsNode);
     TIntermTyped *callEntryPointNode = m_context->handleFunctionCall(TSourceLoc(), declaration, argumentsNode);
     TIntermAggregate *bodyNode = createGlobalVariableInitializers();
     if (callEntryPointNode->getType().getBasicType() == EbtVoid) {
@@ -3568,8 +3567,7 @@ ParserContext::createPixelShaderEntryPoint(
     TIntermAggregate *unitNode, TFunction *function, TIntermAggregate *entryPointArguments)
 {
     TIntermTyped *argumentsNode = nullptr;
-    TFunction *declaration = createPixelShaderEntryPointFunction(function, argumentsNode);
-    addExtraEntryPointFunctionArguments(declaration, entryPointArguments, argumentsNode);
+    TFunction *declaration = createPixelShaderEntryPointFunction(function, entryPointArguments, argumentsNode);
     TIntermTyped *callEntryPointNode = m_context->handleFunctionCall(TSourceLoc(), declaration, argumentsNode);
     TIntermAggregate *bodyNode = createGlobalVariableInitializers();
     const TType &outputCallNodeType = callEntryPointNode->getType();
@@ -3612,27 +3610,19 @@ ParserContext::createPixelShaderEntryPoint(
 }
 
 void
-ParserContext::addExtraEntryPointFunctionArguments(
-    TFunction *declaration, TIntermAggregate *entryPointArguments, TIntermTyped *&argumentsNode)
+ParserContext::addEntryPointConstant(TFunction *declaration, TIntermNode *argument, TIntermTyped *&argumentsNode)
 {
-    if (entryPointArguments) {
-        const TIntermSequence &sequence = entryPointArguments->getSequence();
-        for (const auto &it : sequence) {
-            TIntermNode *argumentNode = it;
-            if (TIntermTyped *typedArgument = argumentNode->getAsTyped()) {
-                TIntermSymbol *symbol = typedArgument->getAsSymbolNode();
-                TParameter parameter = { symbol ? newTString(symbol->getName()) : nullptr, new TType(), nullptr };
-                parameter.type->shallowCopy(typedArgument->getType());
-                if (const TIntermConstantUnion *constantUnionNode = typedArgument->getAsConstantUnion()) {
-                    if (constantUnionNode->isLiteral()) {
-                        parameter.type->getQualifier().makeSpecConstant();
-                    }
-                }
-                declaration->addParameter(parameter);
-                argumentsNode =
-                    argumentsNode ? m_intermediate.growAggregate(argumentsNode, typedArgument) : typedArgument;
+    if (TIntermTyped *typedArgument = argument->getAsTyped()) {
+        TIntermSymbol *symbol = typedArgument->getAsSymbolNode();
+        TParameter parameter = { symbol ? newTString(symbol->getName()) : nullptr, new TType(), nullptr };
+        parameter.type->shallowCopy(typedArgument->getType());
+        if (const TIntermConstantUnion *constant = typedArgument->getAsConstantUnion()) {
+            if (constant->isLiteral()) {
+                parameter.type->getQualifier().makeSpecConstant();
             }
         }
+        declaration->addParameter(parameter);
+        argumentsNode = argumentsNode ? m_intermediate.growAggregate(argumentsNode, typedArgument) : typedArgument;
     }
 }
 
@@ -3652,18 +3642,28 @@ ParserContext::createMainFunction(TIntermAggregate *unitNode, TIntermAggregate *
 }
 
 TFunction *
-ParserContext::createVertexShaderEntryPointFunction(const TFunction *base, TIntermTyped *&argumentsNode)
+ParserContext::createVertexShaderEntryPointFunction(
+    const TFunction *base, TIntermAggregate *entryPointArguments, TIntermTyped *&argumentsNode)
 {
     TString *callerName = newTString(base->getName());
     TType *returnType = new TType(EbtVoid);
     TFunction *declaration = new TFunction(callerName, *returnType);
     auto it = m_builtInVariables.find(base->getMangledName().c_str());
     auto builtInArguments = it != m_builtInVariables.end() ? it->second : TVector<TBuiltInVariable>();
+    size_t nextConstant = 0;
+    const size_t numConstants = entryPointArguments ? entryPointArguments->getSequence().size() : 0;
     for (int i = 0, numParameters = base->getParamCount(); i < numParameters; i++) {
         const TParameter &parameter = (*base)[i];
         const TType &inputType = *parameter.type;
         TIntermTyped *arguments = nullptr;
-        if (inputType.isStruct()) {
+        // Compile arguments occupy the non-semantic input slots in the signature.
+        // An out parameter can follow a uniform (e.g. a cascade index).
+        const TBuiltInVariable builtIn = i < int(builtInArguments.size()) ? builtInArguments[i] : EbvNone;
+        if (builtIn == EbvNone && !inputType.isStruct() && !inputType.getQualifier().isParamOutput() &&
+            nextConstant < numConstants) {
+            addEntryPointConstant(declaration, entryPointArguments->getSequence()[nextConstant++], argumentsNode);
+        }
+        else if (inputType.isStruct()) {
             const TTypeList *fields = inputType.getStruct();
             if (TFunction *constructor = m_context->makeConstructorCall(TSourceLoc(), inputType)) {
                 for (auto it = fields->begin(), end = fields->end(); it != end; ++it) {
@@ -3673,7 +3673,7 @@ ParserContext::createVertexShaderEntryPointFunction(const TFunction *base, TInte
                 }
                 TIntermTyped *constructorNode = m_context->handleFunctionCall(TSourceLoc(), constructor, arguments);
                 argumentsNode =
-                    argumentsNode ? m_intermediate.growAggregate(arguments, constructorNode) : constructorNode;
+                    argumentsNode ? m_intermediate.growAggregate(argumentsNode, constructorNode) : constructorNode;
                 TParameter argumentParameter = { nullptr, new TType(), nullptr };
                 argumentParameter.type->shallowCopy(inputType);
                 declaration->addParameter(argumentParameter);
@@ -3691,10 +3691,9 @@ ParserContext::createVertexShaderEntryPointFunction(const TFunction *base, TInte
                 found = traverser.hasFound();
             }
             if (found) {
-                const TBuiltInVariable &variable = builtInArguments[i];
                 TType newInputType;
                 newInputType.shallowCopy(inputType);
-                addVertexShaderEntryPointFunctionArgument(newInputType, variable, declaration, argumentsNode);
+                addVertexShaderEntryPointFunctionArgument(newInputType, builtIn, declaration, argumentsNode);
             }
             else {
                 /* add dummy stub for unused output variable */
@@ -3706,6 +3705,9 @@ ParserContext::createVertexShaderEntryPointFunction(const TFunction *base, TInte
                     declaration, argumentsNode, swizzleVectorNode(stubVariableNode, inputType));
             }
         }
+    }
+    while (nextConstant < numConstants) {
+        addEntryPointConstant(declaration, entryPointArguments->getSequence()[nextConstant++], argumentsNode);
     }
     return declaration;
 }
@@ -3827,24 +3829,34 @@ ParserContext::addVertexShaderOutputAssignment(
 }
 
 TFunction *
-ParserContext::createPixelShaderEntryPointFunction(const TFunction *base, TIntermTyped *&argumentsNode)
+ParserContext::createPixelShaderEntryPointFunction(
+    const TFunction *base, TIntermAggregate *entryPointArguments, TIntermTyped *&argumentsNode)
 {
     TString *callerName = newTString(base->getName());
     TFunction *declaration = new TFunction(callerName, base->getType());
     argumentsNode = nullptr;
     auto it = m_builtInVariables.find(base->getMangledName().c_str());
     auto builtInArguments = it != m_builtInVariables.end() ? it->second : TVector<TBuiltInVariable>();
+    size_t nextConstant = 0;
+    const size_t numConstants = entryPointArguments ? entryPointArguments->getSequence().size() : 0;
     for (int i = 0, numParameters = base->getParamCount(); i < numParameters; i++) {
         const TParameter &parameter = (*base)[i];
         const TType &inputType = *parameter.type;
         TIntermTyped *arguments = nullptr;
-        if (inputType.isStruct()) {
+        // Compile arguments occupy the non-semantic input slots in the signature.
+        // An out parameter can follow a uniform (e.g. a cascade index).
+        const TBuiltInVariable builtIn = i < int(builtInArguments.size()) ? builtInArguments[i] : EbvNone;
+        if (builtIn == EbvNone && !inputType.isStruct() && !inputType.getQualifier().isParamOutput() &&
+            nextConstant < numConstants) {
+            addEntryPointConstant(declaration, entryPointArguments->getSequence()[nextConstant++], argumentsNode);
+        }
+        else if (inputType.isStruct()) {
             const TTypeList *fields = inputType.getStruct();
             if (TFunction *constructor = m_context->makeConstructorCall(TSourceLoc(), inputType)) {
                 traverseAllPixelShaderInputStructFields(inputType, fields, constructor, arguments);
                 TIntermTyped *constructorNode = m_context->handleFunctionCall(TSourceLoc(), constructor, arguments);
                 argumentsNode =
-                    argumentsNode ? m_intermediate.growAggregate(arguments, constructorNode) : constructorNode;
+                    argumentsNode ? m_intermediate.growAggregate(argumentsNode, constructorNode) : constructorNode;
                 TParameter argumentParameter = { nullptr, new TType(), nullptr };
                 argumentParameter.type->shallowCopy(inputType);
                 declaration->addParameter(argumentParameter);
@@ -3853,8 +3865,11 @@ ParserContext::createPixelShaderEntryPointFunction(const TFunction *base, TInter
         else if (inputType.isMatrix() || inputType.isVector() || inputType.isScalar()) {
             TType newInputType;
             newInputType.shallowCopy(inputType);
-            addPixelShaderEntryPointFunctionArgument(newInputType, builtInArguments[i], declaration, argumentsNode);
+            addPixelShaderEntryPointFunctionArgument(newInputType, builtIn, declaration, argumentsNode);
         }
+    }
+    while (nextConstant < numConstants) {
+        addEntryPointConstant(declaration, entryPointArguments->getSequence()[nextConstant++], argumentsNode);
     }
     return declaration;
 }

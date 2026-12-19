@@ -234,6 +234,35 @@ technique Main {
     }
 }
 
+TEST_CASE("fx9 binds pass constants before following shader outputs", "[fx9][entrypoint]")
+{
+    const char *source = R"(
+void vs(in float4 p : POSITION, uniform int layer, out float2 uv : TEXCOORD0, out float4 pos : POSITION) {
+    uv = p.xy;
+    pos = p + float4(layer, 0, 0, 0);
+}
+void ps(in float2 uv : TEXCOORD0, uniform float weight, out float4 color : COLOR0) {
+    color = float4(uv * weight, 0, 1);
+}
+technique T {
+    pass A { VertexShader = compile vs_3_0 vs(0); PixelShader = compile ps_3_0 ps(0.5); }
+    pass B { VertexShader = compile vs_3_0 vs(3); PixelShader = compile ps_3_0 ps(1.5); }
+}
+)";
+    Compiler::initialize();
+    Compiler::EffectProduct product;
+    bool compiled = false;
+    {
+        Compiler compiler(ECoreProfile, EShMsgDefault);
+        compiler.setTargetLanguage(Compiler::kLanguageTypeHLSL);
+        compiled = compiler.compile(source, "cascade.fx", product);
+    }
+    Compiler::terminate();
+    INFO(product.sink.info);
+    REQUIRE(compiled);
+    CHECK(product.numCompiledPasses == 2);
+}
+
 TEST_CASE("fx9 resolves scalar and vector reciprocal intrinsics in lighting passes", "[fx9][intrinsic]")
 {
     const char *source = R"(
