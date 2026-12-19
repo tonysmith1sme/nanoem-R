@@ -639,6 +639,8 @@ private:
     bool m_reloadLayout;
     bool m_enableVideoRecorder;
     bool m_exportSSAA = false;
+    int m_fpsIndex = 1;
+    int selectedFPS() const { return 30 << m_fpsIndex; }
 };
 
 CapturingPassAsVideoState::ModalDialog::ModalDialog(CapturingPassAsVideoState *parent)
@@ -707,7 +709,7 @@ CapturingPassAsVideoState::ModalDialog::selectPlugin(plugin::EncoderPlugin *plug
     const Vector2UI16 size(resolutionSize(project));
     const nanoem_frame_index_t duration = m_exportFrameIndexRange.second - m_exportFrameIndexRange.first;
     Error error;
-    plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_FPS, 60, error);
+    plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_FPS, selectedFPS(), error);
     plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_VIDEO_WIDTH, size.x, error);
     plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_VIDEO_HEIGHT, size.y, error);
     plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_DURATION, duration, error);
@@ -747,16 +749,26 @@ CapturingPassAsVideoState::ModalDialog::draw(const Project *project)
     ImGui::NextColumn();
     ImGui::PushItemWidth(-1);
     ImGui::TextUnformatted(translator->translate("nanoem.window.dialog.export.video.range"));
-    if (ImGui::DragIntRange2("##range", &m_exportFrameIndexRange.first, &m_exportFrameIndexRange.second, 1.0f, 0,
-            project->duration(), "%dF", nullptr, ImGuiSliderFlags_AlwaysClamp) &&
-        m_plugin) {
-        const nanoem_frame_index_t duration = m_exportFrameIndexRange.second - m_exportFrameIndexRange.first;
-        Error error;
-        m_plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_DURATION, duration, error);
-        m_reloadLayout = true;
-    }
+    int range[] = { m_exportFrameIndexRange.first, m_exportFrameIndexRange.second };
+    const bool rangeChanged = ImGui::InputInt2("##range", range);
+    const int last = static_cast<int>(project->duration());
+    m_exportFrameIndexRange.first = glm::clamp(range[0], 0, last);
+    m_exportFrameIndexRange.second = glm::clamp(range[1], 0, last);
+    const int duration = glm::abs(m_exportFrameIndexRange.second - m_exportFrameIndexRange.first);
     ImGui::PopItemWidth();
     ImGui::Columns(1);
+    if (m_plugin && !m_enableVideoRecorder) {
+        ImGui::SetNextItemWidth(110);
+        const bool fpsChanged = ImGui::Combo("FPS", &m_fpsIndex, "30\00060\000120\000");
+        ImGui::SameLine();
+        ImGui::Text("%d F  (%.3f s)", (duration + 1) * (selectedFPS() / 30), (duration + 1) / 30.0);
+        if (rangeChanged || fpsChanged) {
+            Error error;
+            m_plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_FPS, selectedFPS(), error);
+            m_plugin->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_DURATION, duration, error);
+            m_reloadLayout = true;
+        }
+    }
     if (project->isSSAAEnabled()) {
         ImGui::Checkbox("1.5x SSAA", &m_exportSSAA);
     }
@@ -875,6 +887,7 @@ CapturingPassAsVideoState::ModalDialog::onAccepted(Project *project)
         m_parent->setPreventFrameMisalighmentEnabled(m_preventFrameMisalighmentEnabled);
         m_parent->setSampleLevel(sampleLevel());
         m_parent->setExportSSAAEnabled(m_exportSSAA);
+        m_parent->setExportFPS(selectedFPS());
         if (m_plugin) {
             m_parent->setEncoderPlugin(m_plugin);
             PluginFactory::EncoderPluginProxy proxy(m_plugin);
@@ -1018,7 +1031,7 @@ CapturingPassState::save(Project *project)
         project->physicsEngine()->simulationMode() != PhysicsEngine::kSimulationModeDisable
             ? PhysicsEngine::kSimulationModeEnableTracing
             : PhysicsEngine::kSimulationModeDisable);
-    project->setPreferredMotionFPS(60, m_preventFrameMisalighmentEnabled ? false : true);
+    project->setPreferredMotionFPS(exportFPS(), m_preventFrameMisalighmentEnabled ? false : true);
     project->seek(m_startFrameIndex, true);
     project->restart(m_startFrameIndex);
 }
@@ -1428,7 +1441,7 @@ CapturingPassAsVideoState::start(Error &error)
     }
     else if (m_encoderPluginPtr) {
         const sg_image_desc desc(outputImageDescription());
-        const nanoem_u32_t fps = 60;
+        const nanoem_u32_t fps = exportFPS();
         const bool topLeft = sg::query_features().origin_top_left;
         Project *project = stateController()->currentProject();
         m_encoderPluginPtr->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_FPS, fps, error);
@@ -1695,12 +1708,16 @@ CapturingPassAsVideoState::encodeVideoFrame(
         const IAudioPlayer *audioPlayer = project->audioPlayer();
         const ByteArray *samplesPtr = audioPlayer->linearPCMSamples();
         if (audioPlayer->isLoaded() && !samplesPtr->empty()) {
-            const size_t bufferSize = size_t(audioPlayer->numChannels() * audioPlayer->sampleRate() *
-                (audioPlayer->bitsPerSample() / 8) * project->invertedPreferredMotionFPS());
-            const size_t offset = size_t(audioPTS * bufferSize),
-                         rest = samplesPtr->size() >= offset ? samplesPtr->size() - offset : 0;
+            const size_t stride = audioPlayer->numChannels() * (audioPlayer->bitsPerSample() / 8);
+            const nanoem_u64_t rate = audioPlayer->sampleRate();
+            const nanoem_u64_t first = rate * audioPTS / exportFPS();
+            const size_t offset = size_t(first * stride);
+            const size_t bufferSize = size_t((rate * (audioPTS + 1) / exportFPS() - first) * stride);
             ByteArray slice(bufferSize);
-            memcpy(slice.data(), samplesPtr->data() + offset, glm::min(rest, bufferSize));
+            memset(slice.data(), 0, bufferSize);
+            if (offset < samplesPtr->size()) {
+                memcpy(slice.data(), samplesPtr->data() + offset, glm::min(samplesPtr->size() - offset, bufferSize));
+            }
             continuable &=
                 m_encoderPluginPtr->encodeAudioFrame(nanoem_frame_index_t(videoPTS), slice.data(), slice.size(), error);
         }

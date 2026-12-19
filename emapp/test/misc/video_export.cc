@@ -202,6 +202,8 @@ TEST_CASE("video_export_selects_an_installed_encoder_without_ffmpeg", "[emapp][v
 #if defined(_WIN32) && defined(CMAKE_INTDIR)
 TEST_CASE("video_export_prefers_bundled_ffmpeg_and_writes_h264", "[emapp][video]")
 {
+    const int fps = GENERATE(30, 60, 120);
+    CAPTURE(fps);
     const URI ffmpeg = URI::createFromFilePath(
         NANOEM_TEST_FIXTURE_PATH "/../../../win32/" CMAKE_INTDIR "/plugins/plugin_ffmpeg.dll");
     if (!FileUtils::exists(ffmpeg)) {
@@ -239,6 +241,7 @@ TEST_CASE("video_export_prefers_bundled_ffmpeg_and_writes_h264", "[emapp][video]
     INFO(text);
     REQUIRE(text.find("FFmpeg") != std::string::npos);
     REQUIRE(text.find("H.264") != std::string::npos);
+    CHECK(text.find("FPS") != std::string::npos);
     project->setSSAAEnabled(true);
     dialog->onAccepted(project);
     scope.application()->clearAllModalDialog();
@@ -247,7 +250,9 @@ TEST_CASE("video_export_prefers_bundled_ffmpeg_and_writes_h264", "[emapp][video]
     video.setOutputImageSize(Vector2UI16(96, 64));
     video.setStartFrameIndex(10);
     video.setEndFrameIndex(15);
+    video.setExportFPS(fps);
     video.save(project);
+    CHECK(project->preferredMotionFPS() == fps);
     CHECK_FALSE(project->isSSAAEnabled());
     Error error;
     REQUIRE(video.start(error));
@@ -265,6 +270,11 @@ TEST_CASE("video_export_prefers_bundled_ffmpeg_and_writes_h264", "[emapp][video]
         const std::string data(bytes.begin(), bytes.end());
         CHECK(data.find("ftyp") != std::string::npos);
         CHECK(data.find("avcC") != std::string::npos);
+        // The MP4 sample size box stores the number of encoded frames after flags and default size.
+        const size_t stsz = data.find("stsz");
+        REQUIRE(stsz != std::string::npos);
+        REQUIRE(stsz + 16 <= bytes.size());
+        CHECK(bytes[stsz + 15] == 6 * fps / 30);
     }
     scope.deleteFile(movie.absolutePathConstString());
     finishVideoExport(video, project);

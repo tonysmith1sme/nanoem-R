@@ -63,6 +63,7 @@ public:
     void setOutputImageSize(const Vector2UI16 &value);
     void setPixelFormat(sg_pixel_format value);
     void setStartFrameIndex(nanoem_frame_index_t value);
+    void setExportFPS(nanoem_u32_t value) { m_exportFPS = value == 30 || value == 120 ? value : 60; }
     void setSampleLevel(nanoem_u32_t value);
     void setExportSSAAEnabled(bool value) { m_exportSSAA = value; }
     void setViewportAspectRatioEnabled(bool value);
@@ -106,6 +107,7 @@ protected:
     sg_pass outputPass() const;
     sg_buffer frameStagingBuffer() const;
     nanoem_frame_index_t startFrameIndex() const;
+    nanoem_u32_t exportFPS() const { return m_exportFPS; }
     nanoem_frame_index_t lastVideoPTS() const;
     void setLastVideoPTS(nanoem_frame_index_t value);
     bool hasSaveState() const;
@@ -126,6 +128,7 @@ private:
     sg_image_desc m_outputImageDescription;
     nanoem_f32_t m_lastViewportDevicePixelRatio;
     nanoem_u32_t m_lastPreferredMotionFPS;
+    nanoem_u32_t m_exportFPS = 60;
     nanoem_u32_t m_lastSampleLevel;
     nanoem_u32_t m_sampleLevel;
     nanoem_frame_index_t m_lastVideoPTS;
