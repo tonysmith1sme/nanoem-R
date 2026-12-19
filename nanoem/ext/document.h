@@ -841,6 +841,10 @@ nanoemDocumentModelGetName(const nanoem_document_model_t *model, nanoem_language
 NANOEM_DECL_API const nanoem_unicode_string_t *APIENTRY
 nanoemDocumentModelGetPath(const nanoem_document_model_t *model);
 
+/** Original encoded path bytes read from the PMM, before Shift-JIS conversion. */
+NANOEM_DECL_API const char *APIENTRY
+nanoemDocumentModelGetOriginalPath(const nanoem_document_model_t *model);
+
 /**
  * \brief Get the selected bone name from the given opaque document model object
  *
@@ -978,6 +982,10 @@ nanoemDocumentAccessoryGetName(const nanoem_document_accessory_t *accessory);
  */
 NANOEM_DECL_API const nanoem_unicode_string_t *APIENTRY
 nanoemDocumentAccessoryGetPath(const nanoem_document_accessory_t *accessory);
+
+/** Original encoded path bytes read from the PMM, before Shift-JIS conversion. */
+NANOEM_DECL_API const char *APIENTRY
+nanoemDocumentAccessoryGetOriginalPath(const nanoem_document_accessory_t *accessory);
 
 /**
  * \brief Get the opaque parent document model object from the given opaque document accessory object

@@ -149,6 +149,7 @@ struct nanoem_document_model_t {
     nanoem_unicode_string_factory_t *factory;
     nanoem_unicode_string_t *name_ja;
     nanoem_unicode_string_t *name_en;
+    char original_path[NANOEM_PMM_PATH_MAX + 1];
     nanoem_unicode_string_t *path;
     nanoem_u8_t num_fixed_tracks;
     nanoem_rsize_t num_bones;
@@ -225,6 +226,7 @@ struct nanoem_document_accessory_t {
     nanoem_document_object_t base;
     nanoem_unicode_string_factory_t *factory;
     nanoem_unicode_string_t *name;
+    char original_path[NANOEM_PMM_PATH_MAX + 1];
     nanoem_unicode_string_t *path;
     int draw_order_index;
     nanoem_document_accessory_keyframe_t *initial_accessory_keyframe;

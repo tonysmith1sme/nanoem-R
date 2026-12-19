@@ -122,7 +122,7 @@ struct PMM::Context {
     void setFileURI(const URI &value);
 
     URI relativeFileURI() const;
-    URI resolveFileURI(const nanoem_unicode_string_t *path) const;
+    URI resolveFileURI(const nanoem_unicode_string_t *path, const char *original = nullptr) const;
     URI resolveFileURI(const String &filePath) const;
     URI resolveEffectMetadataURI(const char *value, String &decoded) const;
     bool loadEffectMetadata(Error &error, EffectMap &effectMap);
@@ -942,12 +942,21 @@ PMM::Context::relativeFileURI() const
 }
 
 URI
-PMM::Context::resolveFileURI(const nanoem_unicode_string_t *path) const
+PMM::Context::resolveFileURI(const nanoem_unicode_string_t *path, const char *original) const
 {
+    BX_UNUSED_1(original);
     String filePath;
     StringUtils::getUtf8String(path, m_project->unicodeStringFactory(), filePath);
     const URI resolved = resolveFileURI(filePath);
 #if BX_PLATFORM_WINDOWS
+    // Invalid Shift-JIS sequences cannot be recovered by re-encoding the decoded string.
+    if (original && *original && !FileUtils::exists(resolved)) {
+        String decoded;
+        const URI candidate = resolveEffectMetadataURI(original, decoded);
+        if (FileUtils::exists(candidate)) {
+            return candidate;
+        }
+    }
     // PMM paths are decoded as Shift-JIS by the document reader. Recover
     // round-trippable bytes for files saved by Chinese MMD installations.
     if (path && !filePath.empty() && !FileUtils::exists(resolved)) {
@@ -1071,7 +1080,7 @@ PMM::Context::loadAllAccessories(const nanoem_document_t *document, OrderedDrawa
     const int accessoryIndexAfterModel = nanoemDocumentGetAccessoryIndexAfterModel(document);
     for (nanoem_rsize_t i = 0; i < numAccessories; i++) {
         const nanoem_document_accessory_t *ao = accessories[i];
-        const URI &fileURI = resolveFileURI(nanoemDocumentAccessoryGetPath(ao));
+        const URI &fileURI = resolveFileURI(nanoemDocumentAccessoryGetPath(ao), nanoemDocumentAccessoryGetOriginalPath(ao));
         Error innerError;
         if (fileURI.isEmpty()) {
             /* do nothing */
@@ -1173,7 +1182,7 @@ PMM::Context::loadAllModels(const nanoem_document_t *document, OrderedDrawableLi
         : static_cast<nanoem_rsize_t>(nanoemDocumentGetSelectedModelIndex(document));
     for (nanoem_rsize_t i = 0; i < numModels; i++) {
         const nanoem_document_model_t *mo = modelItems[i];
-        const URI &fileURI = resolveFileURI(nanoemDocumentModelGetPath(mo));
+        const URI &fileURI = resolveFileURI(nanoemDocumentModelGetPath(mo), nanoemDocumentModelGetOriginalPath(mo));
         Error innerError;
         if (fileURI.isEmpty()) {
         }

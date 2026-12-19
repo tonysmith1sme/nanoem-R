@@ -236,11 +236,11 @@ nanoemDocumentAccessoryParse(nanoem_document_accessory_t *accessory, nanoem_buff
     const nanoem_document_t *parent_document;
     nanoem_document_accessory_keyframe_t *keyframe;
     nanoem_rsize_t i, num_objects;
-    char name[NANOEM_PMM_ACCESSORY_NAME_MAX], path[NANOEM_PMM_PATH_MAX];
+    char name[NANOEM_PMM_ACCESSORY_NAME_MAX];
     parent_document = nanoemDocumentAccessoryGetParentDocument(accessory);
     accessory->base.index = nanoemBufferReadByte(buffer, status);
     accessory->name = nanoemDocumentReadFixedStringPMM(parent_document, buffer, name, NANOEM_PMM_ACCESSORY_NAME_MAX, status);
-    accessory->path = nanoemDocumentReadFixedStringPMM(parent_document, buffer, path, NANOEM_PMM_PATH_MAX, status);
+    accessory->path = nanoemDocumentReadFixedStringPMM(parent_document, buffer, accessory->original_path, NANOEM_PMM_PATH_MAX, status);
     accessory->draw_order_index = nanoemBufferReadByte(buffer, status);
     accessory->initial_accessory_keyframe = nanoemDocumentAccessoryKeyframeCreate(accessory, status);
     nanoemDocumentAccessoryKeyframeParse(accessory->initial_accessory_keyframe, buffer, nanoem_false, status);
@@ -306,6 +306,12 @@ const nanoem_unicode_string_t *APIENTRY
 nanoemDocumentAccessoryGetPath(const nanoem_document_accessory_t *accessory)
 {
     return nanoem_is_not_null(accessory) ? accessory->path : NULL;
+}
+
+const char *APIENTRY
+nanoemDocumentAccessoryGetOriginalPath(const nanoem_document_accessory_t *accessory)
+{
+    return nanoem_is_not_null(accessory) ? accessory->original_path : NULL;
 }
 
 const nanoem_document_model_t *APIENTRY
@@ -1897,11 +1903,11 @@ nanoemDocumentModelParsePMMv1(nanoem_document_model_t *model, nanoem_buffer_t *b
     nanoem_model_bone_t *const *bones, *bone;
     nanoem_model_morph_t *const *morphs, *morph;
     nanoem_model_constraint_t *const *constraints;
-    char name[NANOEM_PMMV1_MODEL_NAME_MAX], path[NANOEM_PMM_PATH_MAX];
+    char name[NANOEM_PMMV1_MODEL_NAME_MAX];
     /* PMM v1 has no per-model outline scale field. */
     model->edge_width = 1.0f;
     model->name_ja = nanoemDocumentReadFixedStringPMM(document, buffer, name, NANOEM_PMMV1_MODEL_NAME_MAX, status);
-    model->path = nanoemDocumentReadFixedStringPMM(document, buffer, path, NANOEM_PMM_PATH_MAX, status);
+    model->path = nanoemDocumentReadFixedStringPMM(document, buffer, model->original_path, NANOEM_PMM_PATH_MAX, status);
     model->draw_order_index = nanoemBufferReadByte(buffer, status);
     model->visible = nanoemBufferReadByte(buffer, status) != 0;
     model->selected_bone_index = nanoemBufferReadInt32LittleEndian(buffer, status);
@@ -1990,10 +1996,9 @@ void
 nanoemDocumentModelParsePMMv2(nanoem_document_model_t *model, nanoem_buffer_t *buffer, nanoem_status_t *status)
 {
     const nanoem_document_t *document = nanoemDocumentModelGetParentDocument(model);
-    char path[NANOEM_PMM_PATH_MAX];
     model->name_ja = nanoemDocumentReadVariableStringPMM(document, buffer, status);
     model->name_en = nanoemDocumentReadVariableStringPMM(document, buffer, status);
-    model->path = nanoemDocumentReadFixedStringPMM(document, buffer, path, NANOEM_PMM_PATH_MAX, status);
+    model->path = nanoemDocumentReadFixedStringPMM(document, buffer, model->original_path, NANOEM_PMM_PATH_MAX, status);
     model->num_fixed_tracks = nanoemBufferReadByte(buffer, status);
     model->num_bones = nanoemBufferReadInt32LittleEndian(buffer, status);
     nanoemDocumentReadAllStringsPMM(document, buffer, &model->bone_names, &model->num_bones, status);
@@ -2214,6 +2219,12 @@ const nanoem_unicode_string_t *APIENTRY
 nanoemDocumentModelGetPath(const nanoem_document_model_t *model)
 {
     return nanoem_is_not_null(model) ? model->path : NULL;
+}
+
+const char *APIENTRY
+nanoemDocumentModelGetOriginalPath(const nanoem_document_model_t *model)
+{
+    return nanoem_is_not_null(model) ? model->original_path : NULL;
 }
 
 const nanoem_unicode_string_t *APIENTRY
