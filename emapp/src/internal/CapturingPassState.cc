@@ -850,6 +850,8 @@ CapturingPassAsVideoState::ModalDialog::onAccepted(Project *project)
     else {
         rangeTo = glm::min(rangeTo, project->duration());
     }
+    m_parent->setStartFrameIndex(rangeFrom);
+    m_parent->setEndFrameIndex(rangeTo);
     if (m_enableVideoRecorder && m_parent->m_videoRecorder) {
         IVideoRecorder *videoRecorder = m_parent->m_videoRecorder;
         videoRecorder->setAudioCodec(m_audioCodec);
@@ -866,8 +868,6 @@ CapturingPassAsVideoState::ModalDialog::onAccepted(Project *project)
     else {
         m_parent->setViewportAspectRatioEnabled(m_viewportAspectRatioEnabled);
         m_parent->setPreventFrameMisalighmentEnabled(m_preventFrameMisalighmentEnabled);
-        m_parent->setStartFrameIndex(rangeFrom);
-        m_parent->setEndFrameIndex(rangeTo);
         m_parent->setSampleLevel(sampleLevel());
         if (m_plugin) {
             m_parent->setEncoderPlugin(m_plugin);
@@ -1407,6 +1407,12 @@ CapturingPassAsVideoState::start(Error &error)
     if (m_videoRecorder) {
         m_videoRecorder->setFileURI(fileURI());
         state = m_videoRecorder->start(error) ? kInitialized : kCancelled;
+        if (state == kInitialized) {
+            Project *project = stateController()->currentProject();
+            if (project->currentLocalFrameIndex() != startFrameIndex()) {
+                project->seek(startFrameIndex(), true);
+            }
+        }
         setStateTransition(state);
     }
     else if (m_encoderPluginPtr) {
@@ -1552,32 +1558,16 @@ CapturingPassAsVideoState::handleCaptureViaVideoRecorder(Project *project, nanoe
     nanoem_f32_t deltaScaleFactor)
 {
     BX_UNUSED_1(audioPTS);
-    if (m_videoRecorder->isCancelled()) {
+    if (m_videoRecorder->isCancelled() || frameIndex > m_endFrameIndex) {
         finishEncoding();
     }
-    else if (m_videoRecorder->isStarted()) {
-        if (frameIndex > durationFrameIndices) {
+    else if (m_videoRecorder->isStarted() && m_videoRecorder->capture(videoPTS)) {
+        calculateFrameIndex(deltaScaleFactor, m_amount, frameIndex);
+        if (frameIndex > m_endFrameIndex) {
             finishEncoding();
         }
-        else if (m_videoRecorder->capture(videoPTS)) {
-            if (IModalDialog *dialog = stateController()->application()->currentModalDialog()) {
-                const ITranslator *translator = project->translator();
-                char message[Inline::kLongNameStackBufferSize];
-                nanoem_f32_t percentage =
-                    nanoem_f32_t((frameIndex - startFrameIndex()) / nanoem_f64_t(durationFrameIndices));
-                StringUtils::format(message, sizeof(message),
-                    translator->translate("nanoem.window.progress.capture-video"),
-                    fileURI().lastPathComponentConstString(), project->actualFPS());
-                dialog->setProgress(percentage);
-                dialog->setText(message);
-            }
-            calculateFrameIndex(deltaScaleFactor, m_amount, frameIndex);
-            if (frameIndex > durationFrameIndices) {
-                finishEncoding();
-            }
-            else {
-                project->seek(frameIndex, m_amount, true);
-            }
+        else {
+            seekAndProgress(project, frameIndex, durationFrameIndices);
         }
     }
 }

@@ -8,6 +8,7 @@
 #include "emapp/FileUtils.h"
 #include "emapp/IModalDialog.h"
 #include "emapp/ITranslator.h"
+#include "emapp/IVideoRecorder.h"
 #include "emapp/Project.h"
 #include "emapp/StateController.h"
 #include "emapp/internal/CapturingPassState.h"
@@ -18,6 +19,46 @@
 
 using namespace nanoem;
 using internal::CapturingPassAsVideoState;
+
+namespace {
+
+struct VideoExportSession {
+    explicit VideoExportSession(test::TestScope::Object &context)
+        : controller(context.m_applicationPtr, context.m_project->fileManager())
+    {
+        controller.setProject(context.m_project);
+        context.m_project = nullptr;
+    }
+    ~VideoExportSession()
+    {
+        // Detach the shared debug drawer before the controller destroys its project.
+        controller.setProject(nullptr);
+    }
+    StateController controller;
+};
+
+void
+prepareVideoDialog()
+{
+    ImGuiIO &io = ImGui::GetIO();
+    io.DisplaySize = ImVec2(1280, 720);
+    io.IniFilename = nullptr;
+    unsigned char *pixels = nullptr;
+    int width, height;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+}
+
+void
+finishVideoExport(CapturingPassAsVideoState &video, Project *project)
+{
+    bool destroyed = false;
+    for (int step = 0; step < 5 && !destroyed; ++step) {
+        destroyed = video.transitDestruction(project);
+    }
+    CHECK(destroyed);
+}
+
+} /* namespace anonymous */
 
 TEST_CASE("video_export_encoder_names_own_their_text", "[emapp][video]")
 {
@@ -40,8 +81,7 @@ TEST_CASE("video_export_selects_an_installed_encoder_without_ffmpeg", "[emapp][v
     auto context = scope.createProject();
     Project *project = context->m_project;
     DefaultFileManager &manager = *static_cast<DefaultFileManager *>(project->fileManager());
-    StateController controller(scope.application(), &manager);
-    controller.setProject(project);
+    VideoExportSession session(*context);
     ITranslator *translator = scope.application()->translator();
     for (auto language : { ITranslator::kLanguageTypeEnglish, ITranslator::kLanguageTypeJapanese,
              ITranslator::kLanguageTypeChineseSimplified }) {
@@ -67,18 +107,13 @@ TEST_CASE("video_export_selects_an_installed_encoder_without_ffmpeg", "[emapp][v
     REQUIRE(encoders.size() == 1);
     CHECK(CapturingPassAsVideoState::encoderPluginDisplayName(encoders[0]->name()) == String("L-SMASH"));
     {
-        CapturingPassAsVideoState video(&controller, project);
+        CapturingPassAsVideoState video(&session.controller, project);
         video.addExportVideoDialog(project);
         IModalDialog *dialog = scope.application()->currentModalDialog();
         REQUIRE(dialog);
         CHECK(String(dialog->title()) == String(u8"\u89c6\u9891\u5bfc\u51fa\u8bbe\u7f6e"));
         CHECK(dialog->isButtonEnabled(IModalDialog::kButtonTypeOk));
-        ImGuiIO &io = ImGui::GetIO();
-        io.DisplaySize = ImVec2(1280, 720);
-        io.IniFilename = nullptr;
-        unsigned char *pixels = nullptr;
-        int width, height;
-        io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+        prepareVideoDialog();
         for (int frame = 0; frame < 3; ++frame) {
             ImGui::NewFrame();
             ImGui::SetNextWindowSize(ImVec2(880, 560));
@@ -129,7 +164,7 @@ TEST_CASE("video_export_selects_an_installed_encoder_without_ffmpeg", "[emapp][v
     for (const nanoem_frame_index_t first : { 0u, 10u, 15u }) {
         const nanoem_frame_index_t last = 15;
         CAPTURE(first, last);
-        CapturingPassAsVideoState video(&controller, project);
+        CapturingPassAsVideoState video(&session.controller, project);
         video.addExportVideoDialog(project);
         IModalDialog *dialog = scope.application()->currentModalDialog();
         REQUIRE(dialog);
@@ -160,10 +195,134 @@ TEST_CASE("video_export_selects_an_installed_encoder_without_ffmpeg", "[emapp][v
             CHECK(reader.reader()->size() / bytesPerFrame == 2 * (last - first + 1));
         }
         scope.deleteFile(movie.absolutePathConstString());
-        bool destroyed = false;
-        for (int step = 0; step < 5 && !destroyed; ++step) {
-            destroyed = video.transitDestruction(project);
+        finishVideoExport(video, project);
+    }
+}
+
+namespace {
+
+class TestVideoRecorder : public IVideoRecorder {
+public:
+    bool isStarted() const noexcept override { return started; }
+    bool start(Error &) override
+    {
+        // Like the Windows recorder, reset the playhead on startup.
+        project->seek(0, true);
+        started = true;
+        return true;
+    }
+    bool capture(nanoem_frame_index_t pts) override
+    {
+        CHECK(pts == frames);
+        CHECK(project->currentLocalFrameIndex() == 10 + frames / 2);
+        ++frames;
+        return true;
+    }
+    bool finish(Error &) override
+    {
+        started = false;
+        return true;
+    }
+    void setAudioCodec(const String &) override {}
+    void setVideoCodec(const String &) override {}
+    void setVideoProfile(const String &) override {}
+    void setVideoPixelFormat(sg_pixel_format) override {}
+    void setViewportAspectRatioEnabled(bool) override {}
+    void getAllAvailableAudioCodecs(StringPairList &) const override {}
+    void getAllAvailableVideoCodecs(StringPairList &) const override {}
+    void getAllAvailableVideoProfiles(StringPairList &) const override {}
+    void getAllAvailableVideoPixelFormats(FormatPairList &) const override {}
+    void getAllAvailableExtensions(StringList &items) const override { items.push_back(String("mp4")); }
+    bool isCancelled() const noexcept override { return false; }
+    void cancel() override {}
+    bool isConfigured() const noexcept override { return true; }
+    void makeConfigured() override {}
+    void setSize(const Vector2UI16 &) override {}
+    void setFileURI(const URI &) override {}
+    sg_pixel_format pixelFormat() const noexcept override { return SG_PIXELFORMAT_RGBA8; }
+    nanoem_frame_index_t duration() const noexcept override { return project->duration(); }
+
+    Project *project = nullptr;
+    nanoem_frame_index_t frames = 0;
+    bool started = false;
+};
+
+class VideoRecorderApplication : public test::Application {
+public:
+    explicit VideoRecorderApplication(const JSON_Value *config)
+        : test::Application(config)
+    {
+        initialize(1.0f, 1.0f);
+    }
+    ~VideoRecorderApplication() override { destroy(); }
+    bool hasVideoRecorder() const noexcept override { return true; }
+    IVideoRecorder *createVideoRecorder() override
+    {
+        ++created;
+        return &recorder;
+    }
+    void destroyVideoRecorder(IVideoRecorder *value) override
+    {
+        CHECK(value == &recorder);
+        ++released;
+    }
+
+    TestVideoRecorder recorder;
+    int created = 0, released = 0;
+};
+
+} /* namespace anonymous */
+
+TEST_CASE("video_export_reuses_native_recorder_and_preserves_selected_range", "[emapp][video]")
+{
+    std::unique_ptr<JSON_Value, decltype(&json_value_free)> config(json_value_init_object(), json_value_free);
+    VideoRecorderApplication application(config.get());
+    test::TestScope::Object context(&application);
+    Project *project = context.m_project;
+    project->setBaseDuration(300);
+    project->resizeUniformedViewportLayout(Vector4UI16(0, 0, 96, 64));
+    project->resizeUniformedViewportImage(Vector2UI16(96, 64));
+    project->resetAllPasses();
+    application.recorder.project = project;
+    VideoExportSession session(context);
+    prepareVideoDialog();
+    for (int attempt = 1; attempt <= 2; ++attempt) {
+        CapturingPassAsVideoState video(&session.controller, project);
+        video.addExportVideoDialog(project);
+        IModalDialog *dialog = application.currentModalDialog();
+        REQUIRE(dialog);
+        for (int frame = 0; frame < 3; ++frame) {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowSize(ImVec2(880, 560));
+            ImGui::Begin("Video Export");
+            dialog->draw(project);
+            ImGui::End();
+            ImGui::EndFrame();
+            CHECK(application.created == attempt);
         }
-        CHECK(destroyed);
+        REQUIRE(dialog->isButtonEnabled(IModalDialog::kButtonTypeOk));
+        if (attempt == 1) {
+            dialog->onCancelled(project);
+        }
+        else {
+            dialog->onAccepted(project);
+            application.clearAllModalDialog();
+            video.setFileURI(URI::createFromFilePath(NANOEM_TEST_OUTPUT_PATH "/test-recorder.mp4"));
+            video.setStartFrameIndex(10);
+            video.setEndFrameIndex(15);
+            video.save(project);
+            Error error;
+            REQUIRE(video.start(error));
+            bool finished = false;
+            for (int step = 0; step < 25 && !finished; ++step) {
+                finished = video.capture(project, error);
+            }
+            CHECK(finished);
+            CHECK_FALSE(error.hasReason());
+            CHECK(application.recorder.frames == 12);
+            CHECK_FALSE(application.recorder.isStarted());
+            finishVideoExport(video, project);
+        }
+        CHECK(application.released == attempt);
     }
 }
