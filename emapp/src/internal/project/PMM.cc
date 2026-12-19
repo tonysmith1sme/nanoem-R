@@ -75,28 +75,26 @@ struct PMM::Context {
         ~EffectMap() NANOEM_DECL_NOEXCEPT;
 
         void load(const ByteArray &bytes, const Context *parent);
-        bool attachEffect(IDrawable *drawable, const String &filePath, Progress &progress, Error &error);
+        void attachEffect(IDrawable *drawable, Progress &progress, Error &error);
         void attachAllOffscreenRenderTargetAttachmentEffects(Effect *effect, Progress &progress, Error &error);
         void attachAllOffscreenOwnerMainAttachmentEffects(Progress &progress, Error &error);
-        String resolveFilePath(const String &filePath) const;
-        String findByName(const String &name, const String &offscreenOwnerName) const;
-        TreeMap dump() const;
-        bool compileSource(const URI &fileURI, ByteArray &bytes, Progress &progress, Error &error);
         void reportCompilationFailures() const;
 
     private:
+        String resolveFilePath(const String &filePath) const;
+        String findByName(const String &name, const String &offscreenOwnerName) const;
+        bool compileSource(const URI &fileURI, ByteArray &bytes, Progress &progress, Error &error);
         Effect *compileEffect(const String &filePath, effect::AttachmentType type, Progress &progress, Error &error);
         void loadAllObjectFilePaths(const ini_t *ini, const Context *parent);
         void loadAllOffscreenEffectsProperties(const ini_t *ini, const Context *parent);
         void loadOffscreenEffectProperties(
             const ini_t *ini, int sectionIndex, const String &offscreenOwnerName, const Context *parent);
         void attachOffscreenRenderTargetEffect(Effect *effect, const String &offscreenOwnerName, const String &filePath,
-            const URI &fileURI, Progress &progress, Error &error);
-        void resetOffscreenOwner(Effect *effect, const String &key);
+            IDrawable *drawable, Progress &progress, Error &error);
+        IDrawable *findDrawable(const String &filePath) const;
         void setOffscreenEffectProperty(const String &offscreenOwnerName, const String &key, const char *p,
             const String &value, Progress &progress, Error &error);
 
-        typedef tinystl::unordered_map<String, Effect *, TinySTLAllocator> CacheMap;
         Project *m_project;
         StringMap m_effectPropertyKey2FilePaths;
         StringMap m_filePath2EffectPropertyKeys;
@@ -123,14 +121,13 @@ struct PMM::Context {
     URI relativeFileURI() const;
     URI resolveFileURI(const nanoem_unicode_string_t *path) const;
     bool loadEffectMetadata(Error &error, EffectMap &effectMap);
-    void loadDefaultEffect(Progress &progress, Error &error, EffectMap &effectMap);
     void loadAllAccessories(const nanoem_document_t *document, OrderedDrawableList &drawables,
-        PMMAccessoryHandleMap &accessoryHandles, EffectMap &effectMap, Progress &progress, StringSet &reservedNameSet,
+        PMMAccessoryHandleMap &accessoryHandles, Progress &progress, StringSet &reservedNameSet,
         Error &error, Project::IDiagnostics *diagnostics);
     void loadAccessory(const nanoem_document_accessory_t *ao, Accessory *accessory, StringSet &reservedNameSet,
         nanoem_status_t *mutableStatus);
     void loadAllModels(const nanoem_document_t *document, OrderedDrawableList &drawables,
-        PMMModelHandleMap &modelHandles, EffectMap &effectMap, Progress &progress, StringSet &reservedNameSet,
+        PMMModelHandleMap &modelHandles, Progress &progress, StringSet &reservedNameSet,
         Error &error, Project::IDiagnostics *diagnostics);
     void loadModel(
         const nanoem_document_model_t *mo, Model *model, StringSet &reservedNameSet, nanoem_status_t *mutableStatus);
@@ -233,18 +230,18 @@ PMM::Context::EffectMap::load(const ByteArray &bytes, const Context *parent)
     ini_destroy(ini);
 }
 
-bool
-PMM::Context::EffectMap::attachEffect(IDrawable *drawable, const String &filePath, Progress &progress, Error &error)
+void
+PMM::Context::EffectMap::attachEffect(IDrawable *drawable, Progress &progress, Error &error)
 {
-    const String &effectFilePath = resolveFilePath(filePath);
-    bool succeeded = false;
-    if (!effectFilePath.empty()) {
-        if (Effect *effect = compileEffect(effectFilePath, effect::kAttachmentTypeNone, progress, error)) {
+    const String &path = resolveFilePath(drawable->fileURI().absolutePath());
+    if (StringUtils::equalsIgnoreCase(path.c_str(), "hide")) {
+        drawable->setOffscreenPassiveRenderTargetEffectEnabled(Effect::kOffscreenOwnerNameMain, false);
+    }
+    else if (!path.empty() && !StringUtils::equalsIgnoreCase(path.c_str(), "none")) {
+        if (Effect *effect = compileEffect(path, effect::kAttachmentTypeNone, progress, error)) {
             m_project->attachActiveEffect(drawable, effect, progress, error);
-            succeeded = !error.hasReason();
         }
     }
-    return succeeded;
 }
 
 void
@@ -253,34 +250,42 @@ PMM::Context::EffectMap::attachAllOffscreenRenderTargetAttachmentEffects(
 {
     effect::OffscreenRenderTargetOptionList options;
     effect->getAllOffscreenRenderTargetOptions(options);
-    bool continueable = true;
-    for (effect::OffscreenRenderTargetOptionList::const_iterator it = options.begin(), end = options.end();
-         continueable && it != end; ++it) {
-        const String &offscreenOwnerName = it->m_name;
-        TreeMap::const_iterator it2 = m_offscreenEffectProperties.find(offscreenOwnerName);
-        if (it2 != m_offscreenEffectProperties.end()) {
-            const StringMap &effectProperties = it2->second;
-            for (StringMap::const_iterator it3 = effectProperties.begin(), end3 = effectProperties.end(); it3 != end3;
-                 ++it3) {
-                const String &key = it3->first;
-                StringMap::const_iterator it4 = m_effectPropertyKey2FilePaths.find(key);
-                if (it4 != m_effectPropertyKey2FilePaths.end()) {
-                    const String &value = it3->second;
-                    const URI &fileURI = URI::createFromFilePath(it4->second);
-                    if (!StringUtils::equalsIgnoreCase(value.c_str(), "hide")) {
-                        attachOffscreenRenderTargetEffect(effect, offscreenOwnerName, value, fileURI, progress, error);
-                        if (error.hasReason()) {
-                            continueable = false;
-                            break;
-                        }
+    for (const auto &option : options) {
+        const String &name = option.m_name;
+        TreeMap::const_iterator it = m_offscreenEffectProperties.find(name);
+        if (it == m_offscreenEffectProperties.end()) {
+            continue;
+        }
+        const StringMap &properties = it->second;
+        // Owner identifies the declaring effect. It must not replace another
+        // drawable's active program when several effects expose the same name.
+        const auto owner = properties.find("Owner");
+        if (owner != properties.end()) {
+            const auto file = m_effectPropertyKey2FilePaths.find(owner->second);
+            if (file != m_effectPropertyKey2FilePaths.end()) {
+                IDrawable *drawable = findDrawable(file->second);
+                if (!drawable || drawable->activeEffect() != effect) {
+                    continue;
+                }
+            }
+        }
+        for (const auto &property : properties) {
+            const auto file = m_effectPropertyKey2FilePaths.find(property.first);
+            if (file != m_effectPropertyKey2FilePaths.end()) {
+                if (IDrawable *drawable = findDrawable(file->second)) {
+                    attachOffscreenRenderTargetEffect(effect, name, property.second, drawable, progress, error);
+                    if (error.isCancelled() || error.hasReason()) {
+                        return;
                     }
                 }
-                else if (StringUtils::equalsIgnoreCase(key.c_str(), "owner")) {
-                    resetOffscreenOwner(effect, it3->second);
-                }
-                else if (const char *p = StringUtils::indexOf(key, '.')) {
-                    setOffscreenEffectProperty(offscreenOwnerName, key, p, it3->second, progress, error);
-                }
+            }
+        }
+        // Apply visibility after assignments. A "none" binding creates a
+        // built-in slot and must not undo an earlier .show=false.
+        for (const auto &property : properties) {
+            const String &key = property.first;
+            if (const char *dot = StringUtils::indexOf(key, '.')) {
+                setOffscreenEffectProperty(name, key, dot, property.second, progress, error);
             }
         }
     }
@@ -289,24 +294,13 @@ PMM::Context::EffectMap::attachAllOffscreenRenderTargetAttachmentEffects(
 void
 PMM::Context::EffectMap::attachAllOffscreenOwnerMainAttachmentEffects(Progress &progress, Error &error)
 {
-    TreeMap::const_iterator it2 = m_offscreenEffectProperties.find(Effect::kOffscreenOwnerNameMain);
-    if (it2 != m_offscreenEffectProperties.end()) {
-        const StringMap &effectProperties = it2->second;
-        for (StringMap::const_iterator it3 = effectProperties.begin(), end3 = effectProperties.end(); it3 != end3;
-             ++it3) {
-            const String &key = it3->first;
-            StringMap::const_iterator it4 = m_effectPropertyKey2FilePaths.find(key);
-            if (it4 != m_effectPropertyKey2FilePaths.end()) {
-                const String &value = it3->second;
-                const URI &fileURI = URI::createFromFilePath(it4->second);
-                if (!StringUtils::equalsIgnoreCase(value.c_str(), "hide")) {
-                    attachOffscreenRenderTargetEffect(
-                        nullptr, Effect::kOffscreenOwnerNameMain, value, fileURI, progress, error);
-                }
-            }
-            else {
-                const char *name = StringUtils::indexOf(key, '.');
-                setOffscreenEffectProperty(Effect::kOffscreenOwnerNameMain, key, name, it3->second, progress, error);
+    const auto it = m_offscreenEffectProperties.find(Effect::kOffscreenOwnerNameMain);
+    if (it != m_offscreenEffectProperties.end()) {
+        for (const auto &property : it->second) {
+            const String &key = property.first;
+            if (m_effectPropertyKey2FilePaths.find(key) == m_effectPropertyKey2FilePaths.end()) {
+                setOffscreenEffectProperty(Effect::kOffscreenOwnerNameMain, key, StringUtils::indexOf(key, '.'),
+                    property.second, progress, error);
             }
         }
     }
@@ -315,20 +309,18 @@ PMM::Context::EffectMap::attachAllOffscreenOwnerMainAttachmentEffects(Progress &
 String
 PMM::Context::EffectMap::resolveFilePath(const String &filePath) const
 {
-    StringMap::const_iterator it = m_filePath2EffectPropertyKeys.find(filePath);
-    String effectPath;
-    if (it != m_filePath2EffectPropertyKeys.end()) {
-        const String &value = findByName(it->second, String());
-        if (value.empty() || StringUtils::equalsIgnoreCase(value.c_str(), "none")) {
-            effectPath = URI::stringByDeletingPathExtension(filePath);
-            effectPath.append(".");
-            effectPath.append(Effect::kSourceFileExtension);
-        }
-        else {
-            effectPath = value;
-        }
+    const auto it = m_filePath2EffectPropertyKeys.find(filePath);
+    if (it == m_filePath2EffectPropertyKeys.end()) {
+        return String();
     }
-    return effectPath;
+    const String &name = Effect::kOffscreenOwnerNameMain;
+    const String &explicitPath = findByName(it->second, name);
+    if (!explicitPath.empty()) {
+        return explicitPath;
+    }
+    // Accessories omitted from [Effect] commonly supply their own sibling .fx.
+    const URI &source = Effect::resolveSourceURI(m_project->fileManager(), URI::createFromFilePath(filePath));
+    return source.isEmpty() ? findByName("Default", name) : source.absolutePath();
 }
 
 String
@@ -344,12 +336,6 @@ PMM::Context::EffectMap::findByName(const String &name, const String &offscreenO
         }
     }
     return value;
-}
-
-PMM::Context::EffectMap::TreeMap
-PMM::Context::EffectMap::dump() const
-{
-    return m_offscreenEffectProperties;
 }
 
 bool
@@ -495,48 +481,39 @@ PMM::Context::EffectMap::loadOffscreenEffectProperties(
     }
 }
 
-void
-PMM::Context::EffectMap::attachOffscreenRenderTargetEffect(Effect *effect, const String &offscreenOwnerName,
-    const String &filePath, const URI &fileURI, Progress &progress, Error &error)
+IDrawable *
+PMM::Context::EffectMap::findDrawable(const String &filePath) const
 {
-    Error innerError;
-    IDrawable *drawable = nullptr;
+    const URI &fileURI = URI::createFromFilePath(filePath);
     if (Accessory *accessory = m_project->findAccessoryByURI(fileURI)) {
-        drawable = accessory;
+        return accessory;
     }
-    else if (Model *model = m_project->findModelByURI(fileURI)) {
-        drawable = model;
-    }
-    if (drawable) {
-        Effect *innerEffect = compileEffect(filePath, effect::kAttachmentTypeOffscreenPassive, progress, innerError);
-        if (innerEffect || filePath.empty() || StringUtils::equalsIgnoreCase(filePath.c_str(), "none")) {
-            m_project->setOffscreenPassiveRenderTargetEffect(offscreenOwnerName, drawable, innerEffect);
-        }
-    }
-    if (innerError.isCancelled()) {
-        error = innerError;
-    }
-    else if (effect && innerError.hasReason()) {
-        effect->setEnabled(false);
-        error = innerError;
-    }
+    return m_project->findModelByURI(fileURI);
 }
 
 void
-PMM::Context::EffectMap::resetOffscreenOwner(Effect *effect, const String &key)
+PMM::Context::EffectMap::attachOffscreenRenderTargetEffect(Effect *effect, const String &offscreenOwnerName,
+    const String &filePath, IDrawable *drawable, Progress &progress, Error &error)
 {
-    StringMap::const_iterator it = m_effectPropertyKey2FilePaths.find(key);
-    if (it != m_effectPropertyKey2FilePaths.end()) {
-        const URI &fileURI = URI::createFromFilePath(it->second);
-        IDrawable *drawable = nullptr;
-        if (Accessory *accessory = m_project->findAccessoryByURI(fileURI)) {
-            drawable = accessory;
+    if (StringUtils::equalsIgnoreCase(filePath.c_str(), "hide")) {
+        drawable->setOffscreenPassiveRenderTargetEffectEnabled(offscreenOwnerName, false);
+    }
+    else if (filePath.empty() || StringUtils::equalsIgnoreCase(filePath.c_str(), "none")) {
+        m_project->setOffscreenDefaultRenderTargetEffect(offscreenOwnerName, drawable, true);
+    }
+    else {
+        Error innerError;
+        if (Effect *innerEffect =
+                compileEffect(filePath, effect::kAttachmentTypeOffscreenPassive, progress, innerError)) {
+            m_project->setOffscreenPassiveRenderTargetEffect(offscreenOwnerName, drawable, innerEffect);
+            drawable->setOffscreenPassiveRenderTargetEffectEnabled(offscreenOwnerName, true);
         }
-        else if (Model *model = m_project->findModelByURI(fileURI)) {
-            drawable = model;
+        if (innerError.isCancelled()) {
+            error = innerError;
         }
-        if (drawable) {
-            drawable->setActiveEffect(effect);
+        else if (innerError.hasReason()) {
+            effect->setEnabled(false);
+            error = innerError;
         }
     }
 }
@@ -655,10 +632,17 @@ PMM::Context::load(const nanoem_u8_t *data, size_t size, Error &error, Project::
             m_project, Inline::saturateInt32U(numAccessories + numModels + kAdditionalProgressLoadingItems));
         Context::EffectMap effectMap(m_project);
         isEffectPluginEnabled |= loadEffectMetadata(error, effectMap);
-        loadAllAccessories(
-            document, drawables, accessoryHandles, effectMap, progress, reservedNameSet, error, diagnostics);
-        loadAllModels(document, drawables, modelHandles, effectMap, progress, reservedNameSet, error, diagnostics);
-        loadDefaultEffect(progress, error, effectMap);
+        loadAllAccessories(document, drawables, accessoryHandles, progress, reservedNameSet, error, diagnostics);
+        loadAllModels(document, drawables, modelHandles, progress, reservedNameSet, error, diagnostics);
+        // Suppress automatic sibling loading only while constructing drawables.
+        // Offscreen DefaultEffect sources require the compiler when Main is attached.
+        m_project->setEffectPluginEnabled(isEffectPluginEnabled);
+        for (const auto &item : drawables) {
+            if (error.isCancelled()) {
+                break;
+            }
+            effectMap.attachEffect(item.m_drawable, progress, error);
+        }
         loadCamera(document, modelHandles, &status);
         loadLight(document, &status);
         loadSelfShadow(document, &status);
@@ -735,7 +719,6 @@ PMM::Context::load(const nanoem_u8_t *data, size_t size, Error &error, Project::
             m_project->setEditingMode(Project::kEditingModeSelect);
             break;
         }
-        m_project->setEffectPluginEnabled(isEffectPluginEnabled);
         const nanoem_frame_index_t currentLocalFrameIndex(nanoemDocumentGetCurrentFrameIndex(document));
         TimelineSegment segment;
         segment.m_enableFrom = nanoemDocumentIsBeginFrameIndexEnabled(document) != 0;
@@ -967,50 +950,8 @@ PMM::Context::loadEffectMetadata(Error &error, EffectMap &effectMap)
 }
 
 void
-PMM::Context::loadDefaultEffect(Progress &progress, Error &error, EffectMap &effectMap)
-{
-    const String &value = effectMap.findByName("Default", String());
-    if (!value.empty()) {
-        IFileManager *fileManager = m_project->fileManager();
-        const URI &fileURI = URI::createFromFilePath(value),
-                  &resolvedURI = Effect::resolveSourceURI(fileManager, fileURI);
-        if (!resolvedURI.isEmpty()) {
-            ByteArray bytes;
-            if (effectMap.compileSource(resolvedURI, bytes, progress, error)) {
-                Effect *effect = m_project->createEffect();
-                bool attached = false;
-                effect->setName(resolvedURI.lastPathComponent());
-                if (effect->load(bytes, progress, error)) {
-                    effect->setFileURI(resolvedURI);
-                    if (effect->upload(effect::kAttachmentTypeMaterial, progress, error)) {
-                        Project::ISharedResourceRepository *sharedResourceRepository =
-                            m_project->sharedResourceRepository();
-                        IEffect *defaultModelEffect = sharedResourceRepository->modelProgramBundle(),
-                                *defaultAccessoryEffect = sharedResourceRepository->accessoryProgramBundle();
-                        const Project::DrawableList *allDrawables = m_project->drawableOrderList();
-                        for (Project::DrawableList::const_iterator it = allDrawables->begin(),
-                                                                   end = allDrawables->end();
-                             it != end; ++it) {
-                            IDrawable *drawable = *it;
-                            IEffect *activeEffect = drawable->activeEffect();
-                            if (activeEffect == defaultModelEffect || activeEffect == defaultAccessoryEffect) {
-                                m_project->attachActiveEffect(drawable, effect, progress, error);
-                                attached = !error.isCancelled() && !error.hasReason();
-                            }
-                        }
-                    }
-                }
-                if (!attached) {
-                    m_project->destroyEffect(effect);
-                }
-            }
-        }
-    }
-}
-
-void
 PMM::Context::loadAllAccessories(const nanoem_document_t *document, OrderedDrawableList &drawables,
-    PMMAccessoryHandleMap &accessoryHandles, EffectMap &effectMap, Progress &progress, StringSet &reservedNameSet,
+    PMMAccessoryHandleMap &accessoryHandles, Progress &progress, StringSet &reservedNameSet,
     Error &error, Project::IDiagnostics *diagnostics)
 {
     nanoem_rsize_t numAccessories;
@@ -1043,7 +984,6 @@ PMM::Context::loadAllAccessories(const nanoem_document_t *document, OrderedDrawa
                 nanoem_status_t status = NANOEM_STATUS_SUCCESS;
                 loadAccessory(ao, accessory, reservedNameSet, &status);
                 if (status == NANOEM_STATUS_SUCCESS) {
-                    effectMap.attachEffect(accessory, fileURI.absolutePath(), progress, innerError);
                     OrderedDrawable ordered(accessory, ao);
                     if (accessoryIndexAfterModel >= 0) {
                         ordered.m_drawGroup = ordered.m_drawIndex < accessoryIndexAfterModel ? 0 : 2;
@@ -1113,7 +1053,7 @@ PMM::Context::loadAccessory(
 
 void
 PMM::Context::loadAllModels(const nanoem_document_t *document, OrderedDrawableList &drawables,
-    PMMModelHandleMap &modelHandles, EffectMap &effectMap, Progress &progress, StringSet &reservedNameSet, Error &error,
+    PMMModelHandleMap &modelHandles, Progress &progress, StringSet &reservedNameSet, Error &error,
     Project::IDiagnostics *diagnostics)
 {
     nanoem_rsize_t numModels;
@@ -1145,7 +1085,6 @@ PMM::Context::loadAllModels(const nanoem_document_t *document, OrderedDrawableLi
                 nanoem_status_t status = NANOEM_STATUS_SUCCESS;
                 loadModel(mo, model, reservedNameSet, &status);
                 if (status == NANOEM_STATUS_SUCCESS) {
-                    effectMap.attachEffect(model, fileURI.absolutePath(), progress, innerError);
                     drawables.push_back(OrderedDrawable(model, mo));
                     if (selectedModelIndex == i) {
                         activeModel = model;

@@ -9,6 +9,7 @@
 #include "emapp/Accessory.h"
 #include "emapp/Effect.h"
 #include "emapp/FileUtils.h"
+#include "emapp/Model.h"
 #include "emapp/internal/project/PMM.h"
 
 using namespace nanoem;
@@ -41,6 +42,106 @@ TEST_CASE("project_load_pmm", "[emapp][project][test]")
     }
     internal::project::PMM pmm(project);
     pmm.load(bytes.data(), bytes.size(), error, nullptr);
+}
+
+TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[emapp][project][effect]")
+{
+    TestScope scope;
+    Error error;
+    const URI uri = URI::createFromFilePath(NANOEM_TEST_OUTPUT_PATH "/import-layers.pmm");
+    ByteArray bytes;
+    StringList files;
+    auto write = [&](const char *name, const void *data, size_t size) {
+        String path(NANOEM_TEST_OUTPUT_PATH "/");
+        path.append(name);
+        FileWriterScope writer;
+        REQUIRE(writer.open(URI::createFromFilePath(path), error));
+        FileUtils::write(writer.writer(), data, size, error);
+        writer.commit(error);
+        REQUIRE_FALSE(error.hasReason());
+        files.push_back(path);
+        return URI::createFromFilePath(path);
+    };
+    auto read = [&](const char *name, Project *project) {
+        ByteArray data;
+        FileReaderScope reader(project->translator());
+        String path(NANOEM_TEST_FIXTURE_PATH "/");
+        path.append(name);
+        REQUIRE(reader.open(URI::createFromFilePath(path), error));
+        FileUtils::read(reader, data, error);
+        return data;
+    };
+    {
+        ProjectPtr context = scope.createProject();
+        Project *project = context->m_project;
+        project->setFileURI(uri);
+        const ByteArray accessoryBytes = read("test.x", project);
+        for (const char *name : { "owner.x", "stock.x", "unassigned.x" }) {
+            Accessory *accessory = context->createAccessory();
+            accessory->setFileURI(write(name, accessoryBytes.data(), accessoryBytes.size()));
+            project->addAccessory(accessory);
+        }
+        const ByteArray modelBytes = read("test.pmx", project);
+        Model *model = context->createModel();
+        model->setFileURI(write("layer.pmx", modelBytes.data(), modelBytes.size()));
+        project->addModel(model);
+        const char emm[] = "[Object]\nAcs1 = owner.x\nAcs2 = stock.x\nAcs3 = unassigned.x\nPmd4 = layer.pmx\n"
+                           "[Effect]\nDefault = import-default.fx\nAcs1 = import-owner.fx\nAcs2 = none\n"
+                           "Pmd4 = none\nPmd4.show = false\n"
+                           "[Effect@Mask]\nOwner = Acs1\nAcs2 = hide\nAcs3.show = false\nAcs3 = none\n";
+        write("import-layers.emm", emm, sizeof(emm) - 1);
+        const char valid[] = "float4 vs(float4 p:POSITION):POSITION{return p;}\n"
+                             "float4 ps():COLOR0{return 1;}\n"
+                             "technique T{pass P{VertexShader=compile vs_3_0 vs();PixelShader=compile ps_3_0 ps();}}";
+        const char owner[] = "texture2D Mask: OFFSCREENRENDERTARGET <\n"
+                             "string DefaultEffect = \"self = hide; * = import-passive.fx;\"; >;\n"
+                             "sampler2D MaskSampler = sampler_state { Texture = <Mask>; };\n"
+                             "float4 vs(float4 p:POSITION):POSITION{return p;}\n"
+                             "float4 ps():COLOR0{return tex2D(MaskSampler, float2(0,0));}\n"
+                             "technique T{pass P{VertexShader=compile vs_3_0 vs();PixelShader=compile ps_3_0 ps();}}";
+        write("import-owner.fx", owner, sizeof(owner) - 1);
+        for (const char *name : { "stock.fx", "import-default.fx", "import-passive.fx" }) {
+            write(name, valid, sizeof(valid) - 1);
+        }
+        internal::project::PMM pmm(project);
+        REQUIRE(pmm.save(bytes, error));
+    }
+    {
+        ProjectPtr context = scope.createProject();
+        Project *project = context->m_project;
+        project->setFileURI(uri);
+        internal::project::PMM pmm(project);
+        const bool loaded = pmm.load(bytes.data(), bytes.size(), error, nullptr);
+        INFO(error.reasonConstString());
+        REQUIRE(loaded);
+        REQUIRE(project->allAccessories()->size() == 3);
+        REQUIRE(project->allModels()->size() == 1);
+        Accessory *owner = project->findAccessoryByURI(URI::createFromFilePath(files[0]));
+        Accessory *stock = project->findAccessoryByURI(URI::createFromFilePath(files[1]));
+        Accessory *unassigned = project->findAccessoryByURI(URI::createFromFilePath(files[2]));
+        Model *model = project->allModels()->front();
+        REQUIRE(owner);
+        REQUIRE(stock);
+        REQUIRE(unassigned);
+        auto name = [&](IEffect *fx) {
+            Effect *effect = project->upcastEffect(fx);
+            return effect ? effect->fileURI().lastPathComponent() : String();
+        };
+        CHECK(name(owner->activeEffect()) == String("import-owner.fx"));
+        CHECK(name(stock->activeEffect()).empty());
+        CHECK(name(unassigned->activeEffect()) == String("import-default.fx"));
+        CHECK(name(model->activeEffect()).empty());
+        CHECK_FALSE(model->isOffscreenPassiveRenderTargetEffectEnabled("Main"));
+        CHECK_FALSE(owner->isOffscreenPassiveRenderTargetEffectEnabled("Mask"));
+        CHECK_FALSE(stock->isOffscreenPassiveRenderTargetEffectEnabled("Mask"));
+        CHECK_FALSE(unassigned->isOffscreenPassiveRenderTargetEffectEnabled("Mask"));
+        CHECK(unassigned->findOffscreenPassiveRenderTargetEffect("Mask"));
+        CHECK(model->isOffscreenPassiveRenderTargetEffectEnabled("Mask"));
+        CHECK(name(model->findOffscreenPassiveRenderTargetEffect("Mask")) == String("import-passive.fx"));
+    }
+    for (const String &file : files) {
+        scope.deleteFile(file.c_str());
+    }
 }
 
 TEST_CASE("project_load_pmm_continues_after_an_invalid_effect_constructor", "[emapp][project][effect]")
