@@ -81,7 +81,7 @@ struct PMM::Context {
         void reportCompilationFailures() const;
 
     private:
-        String resolveFilePath(const String &filePath) const;
+        String resolveFilePath(IDrawable *drawable);
         String findByName(const String &name, const String &offscreenOwnerName) const;
         Effect *compileEffect(const String &filePath, effect::AttachmentType type, Progress &progress, Error &error);
         void loadAllObjectFilePaths(const ini_t *ini, const Context *parent);
@@ -90,13 +90,14 @@ struct PMM::Context {
             const ini_t *ini, int sectionIndex, const String &offscreenOwnerName, const Context *parent);
         void attachOffscreenRenderTargetEffect(Effect *effect, const String &offscreenOwnerName, const String &filePath,
             IDrawable *drawable, Progress &progress, Error &error);
-        IDrawable *findDrawable(const String &filePath) const;
+        IDrawable *findDrawable(const String &key) const;
         void applyMaterialAndVisibilityProperties(const String &target, const StringMap &properties,
             Progress &progress, Error &error);
 
         Project *m_project;
         StringMap m_effectPropertyKey2FilePaths;
-        StringMap m_filePath2EffectPropertyKeys;
+        tinystl::unordered_map<String, StringList, TinySTLAllocator> m_filePath2EffectPropertyKeys;
+        tinystl::unordered_map<String, IDrawable *, TinySTLAllocator> m_drawablesByKey;
         Project::IDiagnostics *m_diagnostics = nullptr;
         StringSet m_failedSources;
         String m_compilationFailures;
@@ -236,7 +237,7 @@ PMM::Context::EffectMap::load(const ByteArray &bytes, const Context *parent)
 void
 PMM::Context::EffectMap::attachEffect(IDrawable *drawable, Progress &progress, Error &error)
 {
-    const String &path = resolveFilePath(drawable->fileURI().absolutePath());
+    const String &path = resolveFilePath(drawable);
     if (StringUtils::equalsIgnoreCase(path.c_str(), "hide")) {
         drawable->setOffscreenPassiveRenderTargetEffectEnabled(Effect::kOffscreenOwnerNameMain, false);
     }
@@ -266,7 +267,7 @@ PMM::Context::EffectMap::attachAllOffscreenRenderTargetAttachmentEffects(
         if (owner != properties.end()) {
             const auto file = m_effectPropertyKey2FilePaths.find(owner->second);
             if (file != m_effectPropertyKey2FilePaths.end()) {
-                IDrawable *drawable = findDrawable(file->second);
+                IDrawable *drawable = findDrawable(file->first);
                 if (!drawable || drawable->activeEffect() != effect) {
                     continue;
                 }
@@ -275,7 +276,7 @@ PMM::Context::EffectMap::attachAllOffscreenRenderTargetAttachmentEffects(
         for (const auto &property : properties) {
             const auto file = m_effectPropertyKey2FilePaths.find(property.first);
             if (file != m_effectPropertyKey2FilePaths.end()) {
-                if (IDrawable *drawable = findDrawable(file->second)) {
+                if (IDrawable *drawable = findDrawable(file->first)) {
                     attachOffscreenRenderTargetEffect(effect, name, property.second, drawable, progress, error);
                     if (error.isCancelled() || error.hasReason()) {
                         return;
@@ -298,14 +299,28 @@ PMM::Context::EffectMap::attachAllOffscreenOwnerMainAttachmentEffects(Progress &
 }
 
 String
-PMM::Context::EffectMap::resolveFilePath(const String &filePath) const
+PMM::Context::EffectMap::resolveFilePath(IDrawable *drawable)
 {
+    // PMM loads instances in document order before sorting by draw order.
+    // Match repeated paths to successive EMM object keys, even for hidden lights.
+    const String &filePath = drawable->fileURI().absolutePath();
     const auto it = m_filePath2EffectPropertyKeys.find(filePath);
     if (it == m_filePath2EffectPropertyKeys.end()) {
         return String();
     }
+    String objectKey;
+    for (const String &key : it->second) {
+        if (m_drawablesByKey.find(key) == m_drawablesByKey.end()) {
+            m_drawablesByKey.insert(tinystl::make_pair(key, drawable));
+            objectKey = key;
+            break;
+        }
+    }
+    if (objectKey.empty()) {
+        return String();
+    }
     const String &name = Effect::kOffscreenOwnerNameMain;
-    const String &explicitPath = findByName(it->second, name);
+    const String &explicitPath = findByName(objectKey, name);
     if (!explicitPath.empty()) {
         return explicitPath;
     }
@@ -402,7 +417,7 @@ PMM::Context::EffectMap::loadAllObjectFilePaths(const ini_t *ini, const Context 
             const URI &fileURI = parent->resolveEffectMetadataURI(filePath, utf8FilePath);
             if (!fileURI.isEmpty()) {
                 const String &path = fileURI.absolutePath();
-                m_filePath2EffectPropertyKeys.insert(tinystl::make_pair(path, effectPropertyKey));
+                m_filePath2EffectPropertyKeys[path].push_back(effectPropertyKey);
                 m_effectPropertyKey2FilePaths.insert(tinystl::make_pair(effectPropertyKey, path));
             }
         }
@@ -446,13 +461,10 @@ PMM::Context::EffectMap::loadOffscreenEffectProperties(
 }
 
 IDrawable *
-PMM::Context::EffectMap::findDrawable(const String &filePath) const
+PMM::Context::EffectMap::findDrawable(const String &key) const
 {
-    const URI &fileURI = URI::createFromFilePath(filePath);
-    if (Accessory *accessory = m_project->findAccessoryByURI(fileURI)) {
-        return accessory;
-    }
-    return m_project->findModelByURI(fileURI);
+    const auto it = m_drawablesByKey.find(key);
+    return it != m_drawablesByKey.end() ? it->second : nullptr;
 }
 
 void
@@ -501,7 +513,7 @@ PMM::Context::EffectMap::applyMaterialAndVisibilityProperties(
             if (file == m_effectPropertyKey2FilePaths.end()) {
                 continue;
             }
-            IDrawable *drawable = findDrawable(file->second);
+            IDrawable *drawable = findDrawable(file->first);
             if (!drawable) {
                 continue;
             }
