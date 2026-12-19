@@ -1458,7 +1458,7 @@ Project::loadResolvedEffectFromSource(const URI &resolvedURI, Effect *effect, ef
     bool succeeded = false;
     ByteArray output;
     if (!resolvedURI.isEmpty()) {
-        bool hitCache = enableCache && findSourceEffectCache(resolvedURI, output, error);
+        bool hitCache = enableCache && findSourceEffectCache(resolvedURI, output);
         if (hitCache ||
             Effect::compileFromSource(resolvedURI, m_fileManager, isMipmapEnabled(), output, progress, error)) {
             effect->setName(resolvedURI.lastPathComponent());
@@ -1467,7 +1467,7 @@ Project::loadResolvedEffectFromSource(const URI &resolvedURI, Effect *effect, ef
                 succeeded = effect->upload(type, progress, error);
             }
             if (succeeded && enableCache && !hitCache) {
-                setSourceEffectCache(resolvedURI, output, error);
+                setSourceEffectCache(resolvedURI, output);
             }
         }
     }
@@ -6733,7 +6733,7 @@ Project::loadOffscreenRenderTargetEffect(Effect *ownerEffect, const Archiver *ar
                     }
                 }
                 else {
-                    bool hitCache = enableSourceCache && findSourceEffectCache(resolvedURI, output, error);
+                    bool hitCache = enableSourceCache && findSourceEffectCache(resolvedURI, output);
                     if (hitCache ||
                         Effect::compileFromSource(
                             resolvedURI, m_fileManager, isMipmapEnabled(), output, progress, error)) {
@@ -6750,7 +6750,7 @@ Project::loadOffscreenRenderTargetEffect(Effect *ownerEffect, const Archiver *ar
                                 addLoadedEffectSet(targetEffect);
                             }
                             if (enableSourceCache && !hitCache) {
-                                setSourceEffectCache(resolvedURI, output, error);
+                                setSourceEffectCache(resolvedURI, output);
                             }
                         }
                         else {
@@ -7709,6 +7709,11 @@ Project::applyDrawableToOffscreenRenderTargetEffect(
 URI
 Project::resolveSourceEffectCachePath(const URI &fileURI)
 {
+    const String &extension = fileURI.pathExtension();
+    const URI directoryURI(m_fileManager->sharedSourceEffectCacheDirectory());
+    if (directoryURI.isEmpty() || Accessory::isLoadableExtension(extension) || Model::isLoadableExtension(extension)) {
+        return URI();
+    }
     nanoem_u8_t digest[SHA256_BLOCK_SIZE];
     char buffer[sizeof(digest) * 2 + 1];
     const String &filePath = fileURI.absolutePath();
@@ -7723,6 +7728,8 @@ Project::resolveSourceEffectCachePath(const URI &fileURI)
     sha256_update(&ctx, reinterpret_cast<const nanoem_u8_t *>(kEffectCacheVersion), sizeof(kEffectCacheVersion));
     nanoem_u32_t renderer = static_cast<nanoem_u32_t>(sg::query_backend());
     sha256_update(&ctx, reinterpret_cast<const nanoem_u8_t *>(&renderer), sizeof(renderer));
+    const nanoem_u8_t mipmap = isMipmapEnabled() ? 1 : 0;
+    sha256_update(&ctx, &mipmap, sizeof(mipmap));
     sha256_update(
         &ctx, reinterpret_cast<const nanoem_u8_t *>(filePath.c_str()), Inline::saturateInt32(filePath.size()));
     sha256_final(&ctx, digest);
@@ -7730,7 +7737,6 @@ Project::resolveSourceEffectCachePath(const URI &fileURI)
         nanoem_rsize_t offset = 2 * i;
         StringUtils::format(buffer + offset, Inline::saturateInt32(sizeof(buffer) - offset), "%02x", digest[i]);
     }
-    const URI &directoryURI = m_fileManager->sharedSourceEffectCacheDirectory();
     String cachePath(directoryURI.absolutePath());
     cachePath.append("/");
     cachePath.append(buffer);
@@ -7738,73 +7744,88 @@ Project::resolveSourceEffectCachePath(const URI &fileURI)
 }
 
 bool
-Project::findSourceEffectCache(const URI &fileURI, ByteArray &cache, Error &error)
+Project::findSourceEffectCache(const URI &fileURI, ByteArray &cache)
 {
-    const String &extension = fileURI.pathExtension();
-    if (!Accessory::isLoadableExtension(extension) && !Model::isLoadableExtension(extension)) {
-        const URI &cacheURI = resolveSourceEffectCachePath(fileURI);
-        FileReaderScope scope(m_translator);
-        if (scope.open(cacheURI, error)) {
-            ByteArray deflated;
-            nanoem_u32_t signature, inflatedSize, deflatedSize;
-            IFileReader *reader = scope.reader();
-            FileUtils::readTyped(reader, signature, error);
-            if (signature == nanoem_fourcc('n', 'm', 'C', 'E')) {
-                FileUtils::readTyped(reader, inflatedSize, error);
-                FileUtils::readTyped(reader, deflatedSize, error);
-                deflated.resize(deflatedSize);
-                cache.resize(inflatedSize);
-                nanoem_u8_t expectedDigest[SHA256_BLOCK_SIZE];
-                FileUtils::readTyped(reader, expectedDigest, error);
-                FileUtils::read(reader, deflated.data(), deflatedSize, error);
-                SHA256_CTX ctx;
-                sha256_init(&ctx);
-                nanoem_u64_t timestamp = FileUtils::timestamp(fileURI);
-                sha256_update(&ctx, reinterpret_cast<const nanoem_u8_t *>(&timestamp), sizeof(timestamp));
-                sha256_update(&ctx, deflated.data(), deflatedSize);
-                nanoem_u8_t actualDigest[SHA256_BLOCK_SIZE];
-                sha256_final(&ctx, actualDigest);
-                if (memcmp(actualDigest, expectedDigest, BX_COUNTOF(actualDigest)) == 0) {
-                    int actualSize = LZ4_decompress_safe(reinterpret_cast<const char *>(deflated.data()),
-                        reinterpret_cast<char *>(cache.data()), deflatedSize, inflatedSize);
-                    if (actualSize < 0 || Inline::saturateInt32U(actualSize) != inflatedSize) {
-                        cache.resize(0);
-                    }
-                }
-            }
-        }
+    // The cache is optional. A cache miss must leave both the compiler output and its error untouched.
+    const URI cacheURI(resolveSourceEffectCachePath(fileURI));
+    Error error;
+    FileReaderScope scope(m_translator);
+    if (cacheURI.isEmpty() || !scope.open(cacheURI, error)) {
+        return false;
     }
-    return !error.hasReason() && !cache.empty();
+    IFileReader *reader = scope.reader();
+    nanoem_u32_t signature = 0, inflatedSize = 0, deflatedSize = 0;
+    nanoem_u8_t expectedDigest[SHA256_BLOCK_SIZE];
+    const size_t headerSize = sizeof(signature) + sizeof(inflatedSize) + sizeof(deflatedSize) + sizeof(expectedDigest);
+    if (reader->size() < headerSize || FileUtils::readTyped(reader, signature, error) != sizeof(signature) ||
+        signature != nanoem_fourcc('n', 'm', 'C', 'E') ||
+        FileUtils::readTyped(reader, inflatedSize, error) != sizeof(inflatedSize) ||
+        FileUtils::readTyped(reader, deflatedSize, error) != sizeof(deflatedSize) ||
+        FileUtils::readTyped(reader, expectedDigest, error) != sizeof(expectedDigest) || !inflatedSize ||
+        inflatedSize > LZ4_MAX_INPUT_SIZE || !deflatedSize ||
+        deflatedSize > nanoem_u32_t(LZ4_compressBound(int(inflatedSize))) ||
+        deflatedSize != reader->size() - headerSize) {
+        return false;
+    }
+    ByteArray deflated;
+    deflated.resize(deflatedSize);
+    if (FileUtils::read(reader, deflated.data(), deflatedSize, error) != int(deflatedSize) || error.hasReason()) {
+        return false;
+    }
+    SHA256_CTX ctx;
+    sha256_init(&ctx);
+    nanoem_u64_t timestamp = FileUtils::timestamp(fileURI);
+    sha256_update(&ctx, reinterpret_cast<const nanoem_u8_t *>(&timestamp), sizeof(timestamp));
+    sha256_update(&ctx, deflated.data(), deflatedSize);
+    nanoem_u8_t actualDigest[SHA256_BLOCK_SIZE];
+    sha256_final(&ctx, actualDigest);
+    if (memcmp(actualDigest, expectedDigest, sizeof(actualDigest)) != 0) {
+        return false;
+    }
+    cache.resize(inflatedSize);
+    const int actualSize = LZ4_decompress_safe(reinterpret_cast<const char *>(deflated.data()),
+        reinterpret_cast<char *>(cache.data()), int(deflatedSize), int(inflatedSize));
+    if (actualSize != int(inflatedSize)) {
+        cache.clear();
+        return false;
+    }
+    return true;
 }
 
 void
-Project::setSourceEffectCache(const URI &fileURI, const ByteArray &cache, Error &error)
+Project::setSourceEffectCache(const URI &fileURI, const ByteArray &cache)
 {
-    const String &extension = fileURI.pathExtension();
-    if (!Accessory::isLoadableExtension(extension) && !Model::isLoadableExtension(extension)) {
-        FileWriterScope scope;
-        if (scope.open(resolveSourceEffectCachePath(fileURI), error)) {
-            ByteArray deflated;
-            int inflatedSize = Inline::saturateInt32(cache.size());
-            deflated.reserve(LZ4_compressBound(inflatedSize));
-            int deflatedSize = LZ4_compress_fast(reinterpret_cast<const char *>(cache.data()),
-                reinterpret_cast<char *>(deflated.data()), inflatedSize, Inline::saturateInt32(deflated.capacity()), 1);
-            if (deflatedSize > 0) {
-                SHA256_CTX ctx;
-                sha256_init(&ctx);
-                nanoem_u64_t timestamp = FileUtils::timestamp(fileURI);
-                sha256_update(&ctx, reinterpret_cast<const nanoem_u8_t *>(&timestamp), sizeof(timestamp));
-                sha256_update(&ctx, deflated.data(), deflatedSize);
-                nanoem_u8_t digest[SHA256_BLOCK_SIZE];
-                sha256_final(&ctx, digest);
-                ISeekableWriter *writer = scope.writer();
-                FileUtils::write(writer, nanoem_fourcc('n', 'm', 'C', 'E'), error);
-                FileUtils::write(writer, Inline::saturateInt32U(inflatedSize), error);
-                FileUtils::write(writer, Inline::saturateInt32U(deflatedSize), error);
-                FileUtils::write(writer, digest, BX_COUNTOF(digest), error);
-                FileUtils::write(writer, deflated.data(), deflatedSize, error);
-                scope.commit(error);
-            }
+    const URI cacheURI(resolveSourceEffectCachePath(fileURI));
+    if (cacheURI.isEmpty() || cache.empty() || cache.size() > LZ4_MAX_INPUT_SIZE) {
+        return;
+    }
+    const int inflatedSize = int(cache.size());
+    ByteArray deflated;
+    deflated.resize(LZ4_compressBound(inflatedSize));
+    const int deflatedSize = LZ4_compress_fast(reinterpret_cast<const char *>(cache.data()),
+        reinterpret_cast<char *>(deflated.data()), inflatedSize, int(deflated.size()), 1);
+    if (deflatedSize <= 0) {
+        return;
+    }
+    // Cache writes must never invalidate a successfully uploaded effect.
+    Error error;
+    FileWriterScope scope;
+    if (scope.open(cacheURI, error)) {
+        SHA256_CTX ctx;
+        sha256_init(&ctx);
+        nanoem_u64_t timestamp = FileUtils::timestamp(fileURI);
+        sha256_update(&ctx, reinterpret_cast<const nanoem_u8_t *>(&timestamp), sizeof(timestamp));
+        sha256_update(&ctx, deflated.data(), deflatedSize);
+        nanoem_u8_t digest[SHA256_BLOCK_SIZE];
+        sha256_final(&ctx, digest);
+        ISeekableWriter *writer = scope.writer();
+        FileUtils::writeTyped(writer, nanoem_u32_t(nanoem_fourcc('n', 'm', 'C', 'E')), error);
+        FileUtils::writeTyped(writer, nanoem_u32_t(inflatedSize), error);
+        FileUtils::writeTyped(writer, nanoem_u32_t(deflatedSize), error);
+        FileUtils::write(writer, digest, BX_COUNTOF(digest), error);
+        FileUtils::write(writer, deflated.data(), deflatedSize, error);
+        if (!error.hasReason()) {
+            scope.commit(error);
         }
     }
 }

@@ -9,8 +9,13 @@
 #include "emapp/Accessory.h"
 #include "emapp/Effect.h"
 #include "emapp/FileUtils.h"
+#include "emapp/Model.h"
 #include "emapp/Progress.h"
 #include "emapp/Project.h"
+#include "emapp/StringUtils.h"
+
+#include "bx/file.h"
+#include "bx/timer.h"
 
 using namespace nanoem;
 
@@ -23,6 +28,82 @@ TEST_CASE("effect_is_loadable", "[emapp][effect]")
     CHECK(Effect::isLoadableExtension("FxSub"));
     CHECK(Effect::isLoadableExtension("FXSUB"));
 }
+
+TEST_CASE("effect_loads_main_and_offscreen_sources_when_the_cache_is_unavailable", "[emapp][effect]")
+{
+    test::TestScope scope;
+    // Use an existing file as the cache directory so reads and writes both fail on every platform.
+    json_object_dotset_string(json_object(scope.application()->applicationConfiguration()), "plugin.effect.cache.path",
+        NANOEM_TEST_FIXTURE_PATH "/test.x");
+    auto context = scope.createProject();
+    Project *project = context->m_project;
+    project->setEffectPluginEnabled(true);
+    project->setCompiledEffectCacheEnabled(true);
+    Accessory *accessory = context->createAccessory();
+    accessory->setFileURI(URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/effects/offscreen.x"));
+    project->addAccessory(accessory);
+    Progress progress(project, 0);
+    Error error;
+    const bool loaded = project->loadAttachedDrawableEffect(accessory, progress, error);
+    INFO(error.reasonConstString());
+    REQUIRE_FALSE(error.hasReason());
+    REQUIRE(loaded);
+    REQUIRE(project->upcastEffect(accessory->activeEffect()));
+    CHECK(project->upcastEffect(accessory->activeEffect())->fileURI().lastPathComponent() == String("offscreen.fx"));
+    auto model = context->createModel();
+    project->addModel(model);
+    const Effect *passive =
+        project->upcastEffect(model->findOffscreenPassiveRenderTargetEffect("s_normalMapRenderTarget"));
+    REQUIRE(passive);
+    CHECK(passive->fileURI().lastPathComponent() == String("main.fx"));
+}
+
+#if BX_PLATFORM_OS_DESKTOP
+TEST_CASE("effect_cache_stores_a_compact_typed_header_and_a_compressed_program", "[emapp][effect]")
+{
+    test::TestScope scope;
+    String directory;
+    StringUtils::format(
+        directory, NANOEM_TEST_OUTPUT_PATH "/effect-cache-%lld", static_cast<long long>(bx::getHPCounter()));
+    REQUIRE(bx::make(directory.c_str()));
+    json_object_dotset_string(
+        json_object(scope.application()->applicationConfiguration()), "plugin.effect.cache.path", directory.c_str());
+    auto context = scope.createProject();
+    Project *project = context->m_project;
+    project->setEffectPluginEnabled(true);
+    project->setCompiledEffectCacheEnabled(true);
+    Progress progress(project, 0);
+    Error error;
+    const URI source = URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/effects/main.fx");
+    URI resolved;
+    Effect *effect = project->createEffect();
+    REQUIRE(project->loadEffectFromSource(source, effect, resolved, progress, error));
+    REQUIRE_FALSE(error.hasReason());
+    project->destroyEffect(effect);
+    bx::FilePath path(directory.c_str());
+    {
+        bx::DirectoryReader reader;
+        REQUIRE(bx::open(&reader, path));
+        bx::FileInfo entry;
+        do {
+            REQUIRE(bx::read(&reader, &entry, sizeof(entry)) == sizeof(entry));
+        } while (entry.type != bx::FileType::File);
+        path.join(entry.filePath);
+    }
+    {
+        FileReaderScope reader(project->translator());
+        REQUIRE(reader.open(URI::createFromFilePath(path.getCPtr()), error));
+        nanoem_u32_t header[3] = {};
+        REQUIRE(FileUtils::readTyped(reader.reader(), header, error) == sizeof(header));
+        CHECK(header[0] == nanoem_fourcc('n', 'm', 'C', 'E'));
+        CHECK(header[1] > 0);
+        CHECK(header[2] > 0);
+        CHECK(reader.reader()->size() == sizeof(header) + 32 + header[2]);
+    }
+    scope.deleteFile(path.getCPtr());
+    CHECK(bx::remove(directory.c_str()));
+}
+#endif
 
 TEST_CASE("effect_attached_source_takes_precedence_over_binary", "[emapp][effect]")
 {
