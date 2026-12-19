@@ -965,12 +965,16 @@ CapturingPassState::CapturingPassState(StateController *stateControllerPtr, Proj
     m_outputImageDescription.pixel_format = SG_PIXELFORMAT_RGBA8;
     m_outputImageDescription.render_target = true;
     m_outputPass = { SG_INVALID_ID };
+    m_frameStagingBuffer = { SG_INVALID_ID };
     m_asyncCount = 0;
     m_blitter = nanoem_new(ImageBlitter(m_project, false));
 }
 
 CapturingPassState::~CapturingPassState() NANOEM_DECL_NOEXCEPT
 {
+    if (sg::is_valid(m_frameStagingBuffer)) {
+        sg::destroy_buffer(m_frameStagingBuffer);
+    }
     nanoem_delete_safe(m_blitter);
 }
 
@@ -1085,6 +1089,9 @@ CapturingPassState::setOutputImageSize(const Vector2UI16 &value)
     desc.usage = SG_USAGE_STREAM;
     if (Inline::isDebugLabelEnabled()) {
         desc.label = "@nanoem/CapturingPassState/FrameStagingBuffer";
+    }
+    if (sg::is_valid(m_frameStagingBuffer)) {
+        sg::destroy_buffer(m_frameStagingBuffer);
     }
     m_frameStagingBuffer = sg::make_buffer(&desc);
     nanoem_assert(
