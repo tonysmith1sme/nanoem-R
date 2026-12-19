@@ -288,7 +288,7 @@ TEST_CASE("project_load_pmm_resolves_mixed_encodings_per_emm_material_path", "[e
     const char *models[] = { "eye-gbk.pmx", "eye-sjis.pmx", "eye-utf8.pmx" };
     const char *sources[] = { "\xe6\x9e\x9c\xe5\x86\xbb\xe7\x9c\xbcMME.fx", "\xe7\x9e\xb3.fx",
         "\xe7\x9c\xbc\xe7\x99\xbd.fx" };
-    const char emm[] = "[Object]\nPmd1=eye-gbk.pmx\nPmd2=eye-sjis.pmx\nPmd3=eye-utf8.pmx\n"
+    const char emm[] = "[Object]\nPmd1=\xce\xd2\xcf\xeb\xca\xbd" "1.pmx\nPmd2=eye-sjis.pmx\nPmd3=eye-utf8.pmx\n"
                        "[Effect]\nPmd1[0]=\xb9\xfb\xb6\xb3\xd1\xdbMME.fx\nPmd2[0]=\x93\xb5.fx\n"
                        "Pmd3[0]=\xe7\x9c\xbc\xe7\x99\xbd.fx\n";
     const char fx[] = "float4 vs(float4 p:POSITION):POSITION{return p;}\n"
@@ -325,6 +325,19 @@ TEST_CASE("project_load_pmm_resolves_mixed_encodings_per_emm_material_path", "[e
         write("mixed-encodings.emm", emm, sizeof(emm) - 1);
         internal::project::PMM pmm(project);
         REQUIRE(pmm.save(bytes, error));
+        // Simulate a GBK writer. This byte sequence cannot round-trip through CP932.
+        const char encoded[] = "\xce\xd2\xcf\xeb\xca\xbd" "1.pmx";
+        const char original[] = "eye-gbk.pmx";
+        bool replaced = false;
+        for (size_t i = 0; i + sizeof(original) <= bytes.size(); ++i) {
+            if (memcmp(bytes.data() + i, original, sizeof(original)) == 0) {
+                memcpy(bytes.data() + i, encoded, sizeof(encoded));
+                replaced = true;
+                break;
+            }
+        }
+        REQUIRE(replaced);
+        write("\xe6\x88\x91\xe6\x83\xb3\xe5\xbc\x8f" "1.pmx", data.data(), data.size());
     }
     {
         ProjectPtr context = scope.createProject();
@@ -335,7 +348,7 @@ TEST_CASE("project_load_pmm_resolves_mixed_encodings_per_emm_material_path", "[e
         REQUIRE(project->allModels()->size() == BX_COUNTOF(models));
         for (size_t i = 0; i < BX_COUNTOF(models); i++) {
             INFO(models[i]);
-            Model *model = project->findModelByURI(URI::createFromFilePath(files[i * 2]));
+            Model *model = project->findModelByURI(URI::createFromFilePath(files[i == 0 ? files.size() - 1 : i * 2]));
             REQUIRE(model);
             nanoem_rsize_t numMaterials;
             auto materials = nanoemModelGetAllMaterialObjects(model->data(), &numMaterials);
