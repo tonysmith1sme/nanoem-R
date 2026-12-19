@@ -2081,7 +2081,19 @@ Model::deformAllMorphs(bool checkDirty)
     }
     for (nanoem_rsize_t i = 0; i < numObjects; i++) {
         const nanoem_model_morph_t *morphPtr = morphs[i];
-        deformMorph(morphPtr, checkDirty);
+        if (nanoemModelMorphGetType(morphPtr) != NANOEM_MODEL_MORPH_TYPE_MATERIAL) {
+            deformMorph(morphPtr, checkDirty);
+        }
+    }
+    // The prepass reset every affected material, including those whose keyed
+    // weights are clean. Rebuild the result once, after group weights settle.
+    for (nanoem_rsize_t i = 0; i < numObjects; i++) {
+        if (nanoemModelMorphGetType(morphs[i]) == NANOEM_MODEL_MORPH_TYPE_MATERIAL) {
+            const model::Morph *morph = model::Morph::cast(morphs[i]);
+            if (morph && morph->weight() != 0.0f) {
+                deformMorph(morphs[i], false);
+            }
+        }
     }
 }
 
@@ -3811,7 +3823,9 @@ Model::deformMorph(const nanoem_model_morph_t *morphPtr, bool checkDirty)
                     nanoemModelMorphGetType(targetMorphPtr) != NANOEM_MODEL_MORPH_TYPE_FLIP) {
                     if (model::Morph *targetMorph = model::Morph::cast(targetMorphPtr)) {
                         targetMorph->setForcedWeight(weight * nanoemModelMorphGroupGetWeight(child));
-                        deformMorph(targetMorphPtr, false);
+                        if (nanoemModelMorphGetType(targetMorphPtr) != NANOEM_MODEL_MORPH_TYPE_MATERIAL) {
+                            deformMorph(targetMorphPtr, false);
+                        }
                     }
                 }
             }
