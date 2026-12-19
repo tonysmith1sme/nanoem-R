@@ -4872,6 +4872,10 @@ Effect::internalFindTechnique(
             if (matchSubset && technique->match(material)) {
                 sg_pipeline_desc &desc = technique->mutablePipelineDescription();
                 const bool isEdge = passType == kPassTypeEdge;
+                // MME model color passes inherit source-alpha blending even for opaque PMX
+                // materials: their diffuse texture may mask a second, coplanar layer.
+                desc.colors[0].blend.enabled = (passType == kPassTypeObject || passType == kPassTypeObjectSelfShadow) &&
+                    !m_project->isOffscreenRenderPassActive() && !m_diffuseImageUniforms.empty();
                 if (isEdge) {
                     Model::setEdgePipelineDescription(desc);
                     desc.cull_mode = SG_CULLMODE_FRONT;
