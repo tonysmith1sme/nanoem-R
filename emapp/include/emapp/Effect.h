@@ -349,6 +349,8 @@ private:
     sg_image createOverrideImage(const String &name, const IImageView *image, bool mipmap);
     sg_pixel_format determinePixelFormat(
         const effect::AnnotationMap &annotations, sg_pixel_format defaultFormat) const NANOEM_DECL_NOEXCEPT;
+    sg_pixel_format determineColorTargetFormat(
+        const effect::AnnotationMap &annotations, sg_pixel_format defaultFormat) const NANOEM_DECL_NOEXCEPT;
     sg_pixel_format determineDepthStencilPixelFormat(
         const effect::AnnotationMap &annotations, sg_pixel_format defaultFormat) const NANOEM_DECL_NOEXCEPT;
     Vector4 scaledViewportImageSize(const Vector2 &scaleFactor) const NANOEM_DECL_NOEXCEPT;

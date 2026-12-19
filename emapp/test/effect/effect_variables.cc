@@ -308,6 +308,24 @@ TEST_CASE("effect_dialog_widget_types_and_ranges_follow_annotations", "[emapp][e
     CHECK_FALSE(spinner.m_visible);
 }
 
+TEST_CASE("effect_alpha_masks_preserve_the_alpha_channel_of_offscreen_targets", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Accessory *source = context->createAccessory();
+    context->m_project->addAccessory(source);
+    Effect *owner = context->createSourceEffect(source, "effects/alpha-target.fx", true);
+    REQUIRE(owner);
+    effect::OffscreenRenderTargetOptionList targets;
+    owner->getAllOffscreenRenderTargetOptions(targets);
+    REQUIRE(targets.size() == 3);
+    for (const auto &target : targets) {
+        INFO(target.m_name.c_str());
+        const auto expected = target.m_name == String("Luminance") ? SG_PIXELFORMAT_R8 : SG_PIXELFORMAT_RGBA8;
+        CHECK(target.m_colorImageDescription.pixel_format == expected);
+    }
+}
+
 TEST_CASE("effect_dialog_reload_preserves_main_and_offscreen_overrides", "[emapp][effect]")
 {
     TestScope scope;

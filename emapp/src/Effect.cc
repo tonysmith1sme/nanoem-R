@@ -4474,7 +4474,7 @@ Effect::handleRenderColorTargetSemantic(
             const Vector4 size(constrainMetalEffectRenderTargetSize(
                 self->determineImageSize(annotations, self->scaledViewportImageSize(Vector2(1)), scaleFactor)));
             const sg_pixel_format format =
-                self->determinePixelFormat(annotations, self->m_project->viewportPixelFormat());
+                self->determineColorTargetFormat(annotations, self->m_project->viewportPixelFormat());
             const int numMipLevels =
                 constrainMetalEffectRenderTargetMipLevels(self->determineMipLevels(annotations, 1), format);
             // Shared attachments can switch between MRT slots and RT0 in an offscreen pass.
@@ -4608,7 +4608,7 @@ Effect::handleOffscreenRenderTargetSemantic(
             const AnnotationMap &annotations = parameter.m_annotations;
             const Vector4 size(constrainMetalEffectRenderTargetSize(
                 self->determineImageSize(annotations, self->scaledViewportImageSize(Vector2(1)), scaleFactor)));
-            const sg_pixel_format format = self->determinePixelFormat(annotations, SG_PIXELFORMAT_RGBA8);
+            const sg_pixel_format format = self->determineColorTargetFormat(annotations, SG_PIXELFORMAT_RGBA8);
             const int numMipLevels =
                 constrainMetalEffectRenderTargetMipLevels(self->determineMipLevels(annotations, 1), format);
             AnnotationMap::const_iterator it;
@@ -5144,6 +5144,29 @@ Effect::determinePixelFormat(const AnnotationMap &annotations, sg_pixel_format d
         }
     }
     return choosedFormat;
+}
+
+sg_pixel_format
+Effect::determineColorTargetFormat(const AnnotationMap &annotations, sg_pixel_format defaultFormat) const NANOEM_DECL_NOEXCEPT
+{
+    // A red-only render target drops COLOR.a on write and reads back 1 for .a.
+    // Keep an alpha channel for D3D9 alpha masks. Uploaded image data retains
+    // its original byte layout and luminance-only targets stay single channel.
+    const auto it = annotations.findAnnotation(kFormatKeyLiteral);
+    if (it != annotations.end()) {
+        const char *name = it->second.m_string.c_str();
+        if (StringUtils::hasPrefix(name, "D3DFMT_")) {
+            name += sizeof("D3DFMT_") - 1;
+        }
+        else if (StringUtils::hasPrefix(name, "FMT_")) {
+            name += sizeof("FMT_") - 1;
+        }
+        if (StringUtils::equalsIgnoreCase(name, "A8") || StringUtils::equalsIgnoreCase(name, "A1") ||
+            StringUtils::equalsIgnoreCase(name, "A8L8")) {
+            return SG_PIXELFORMAT_RGBA8;
+        }
+    }
+    return determinePixelFormat(annotations, defaultFormat);
 }
 
 sg_pixel_format
