@@ -1676,7 +1676,13 @@ CapturingPassAsVideoState::handleCaptureViaEncoderPlugin(Project *project, nanoe
                 project->viewportOutputPass(), frameStagingBuffer(), &AsyncReadHandler::handleReadPassAsync, handler);
         }
         else {
-            readPassImage();
+            // color_transform already wrote BGRA bytes for FFmpeg. Only image writers need RGBA.
+            if (m_encoderPluginPtr && strstr(StringUtils::toLowerCase(m_encoderPluginPtr->name()).c_str(), "ffmpeg")) {
+                sg::read_pass(outputPass(), frameStagingBuffer(), mutableFrameImageDataPtr(), frameImageData().size());
+            }
+            else {
+                readPassImage();
+            }
             if (!encodeVideoFrame(frameImageData(), audioPTS, videoPTS, error)) {
                 setStateTransition(kCancelled);
             }
