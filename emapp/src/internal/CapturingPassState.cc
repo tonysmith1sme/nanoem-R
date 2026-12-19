@@ -1672,7 +1672,7 @@ CapturingPassAsVideoState::handleCaptureViaEncoderPlugin(Project *project, nanoe
         }
         calculateFrameIndex(deltaScaleFactor, m_amount, frameIndex);
         seekAndProgress(project, frameIndex, durationFrameIndices);
-        if (frameIndex > durationFrameIndices) {
+        if (frameIndex > m_endFrameIndex) {
             if (m_encoderPluginPtr) {
                 Error finishError;
                 stopEncoding(finishError);
@@ -1723,8 +1723,9 @@ CapturingPassAsVideoState::seekAndProgress(
         if (IModalDialog *dialog = stateController()->application()->currentModalDialog()) {
             const ITranslator *translator = project->translator();
             char message[Inline::kLongNameStackBufferSize];
-            nanoem_f32_t percentage =
-                nanoem_f32_t((frameIndex - startFrameIndex()) / nanoem_f64_t(durationFrameIndices));
+            const nanoem_f32_t percentage = durationFrameIndices > 0
+                ? nanoem_f32_t((frameIndex - startFrameIndex()) / nanoem_f64_t(durationFrameIndices))
+                : 1.0f;
             StringUtils::format(message, sizeof(message), translator->translate("nanoem.window.progress.capture-video"),
                 fileURI().lastPathComponentConstString(), project->actualFPS());
             dialog->setProgress(percentage);

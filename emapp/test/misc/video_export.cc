@@ -125,8 +125,10 @@ TEST_CASE("video_export_selects_an_installed_encoder_without_ffmpeg", "[emapp][v
         scope.deleteFile(log.absolutePathConstString());
         dialog->onCancelled(project);
     }
-    {
-        // Cancelling must leave the encoder reusable by the next dialog.
+    // Reopen the dialog after cancellation, including a clip away from frame zero.
+    for (const nanoem_frame_index_t first : { 0u, 10u, 15u }) {
+        const nanoem_frame_index_t last = 15;
+        CAPTURE(first, last);
         CapturingPassAsVideoState video(&controller, project);
         video.addExportVideoDialog(project);
         IModalDialog *dialog = scope.application()->currentModalDialog();
@@ -136,18 +138,26 @@ TEST_CASE("video_export_selects_an_installed_encoder_without_ffmpeg", "[emapp][v
         scope.application()->clearAllModalDialog();
         const URI movie = URI::createFromFilePath(NANOEM_TEST_OUTPUT_PATH "/video-encoder-export.mov");
         video.setFileURI(movie);
+        const Vector2UI16 size(96, 64);
+        video.setOutputImageSize(size);
+        video.setStartFrameIndex(first);
+        video.setEndFrameIndex(last);
+        video.save(project);
         Error error;
         REQUIRE(video.start(error));
-        const Vector2UI16 size(project->viewportImageSize());
-        ByteArray frame(size.x * size.y * 4);
-        REQUIRE(encoders[0]->encodeVideoFrame(0, frame.data(), frame.size(), error));
-        REQUIRE(encoders[0]->encodeVideoFrame(1, frame.data(), frame.size(), error));
-        video.setEncoderPlugin(nullptr);
+        bool finished = false;
+        for (int step = 0; step < 50 && !finished; ++step) {
+            finished = video.capture(project, error);
+        }
+        CHECK(finished);
+        CHECK(project->currentLocalFrameIndex() == last);
         CHECK_FALSE(error.hasReason());
         {
             FileReaderScope reader(project->translator());
             REQUIRE(reader.open(movie, error));
-            CHECK(reader.reader()->size() >= size_t(size.x) * size.y * 3 * 2);
+            // At 60 fps each inclusive 30 fps timeline frame yields two RGB frames.
+            const size_t bytesPerFrame = size_t(size.x) * size.y * 3;
+            CHECK(reader.reader()->size() / bytesPerFrame == 2 * (last - first + 1));
         }
         scope.deleteFile(movie.absolutePathConstString());
         bool destroyed = false;
