@@ -95,6 +95,65 @@ TEST_CASE("video_export_selects_an_installed_encoder_without_ffmpeg", "[emapp][v
             CHECK(text.find("Estimated export video size") != std::string::npos);
             CHECK(text.find("nanoem.window.dialog.export.video.plugin") == std::string::npos);
         }
+        // Exercise the popup as well as the preview. EndCombo closes ImGui's
+        // in-memory log, so capture the popup's text to a temporary test file.
+        const URI log = URI::createFromFilePath(NANOEM_TEST_OUTPUT_PATH "/video-encoder-popup.txt");
+        if (FileUtils::exists(log)) {
+            scope.deleteFile(log.absolutePathConstString());
+        }
+        ImGui::NewFrame();
+        ImGui::Begin("Video Export");
+        ImGui::OpenPopupEx(ImHashStr("##ComboPopup", 0, ImGui::GetID("##plugin")), ImGuiPopupFlags_None);
+        ImGui::LogToFile(-1, log.absolutePathConstString());
+        dialog->draw(project);
+        ImGui::LogFinish();
+        ImGui::End();
+        ImGui::EndFrame();
+        Error error;
+        {
+            FileReaderScope reader(project->translator());
+            REQUIRE(reader.open(log, error));
+            ByteArray bytes;
+            FileUtils::read(reader, bytes, error);
+            const std::string text(bytes.begin(), bytes.end());
+            INFO(text);
+            const auto preview = text.find("L-SMASH");
+            REQUIRE(preview != std::string::npos);
+            CHECK(text.find("L-SMASH", preview + 1) != std::string::npos);
+            CHECK(text.find("???") == std::string::npos);
+        }
+        scope.deleteFile(log.absolutePathConstString());
+        dialog->onCancelled(project);
+    }
+    {
+        // Cancelling must leave the encoder reusable by the next dialog.
+        CapturingPassAsVideoState video(&controller, project);
+        video.addExportVideoDialog(project);
+        IModalDialog *dialog = scope.application()->currentModalDialog();
+        REQUIRE(dialog);
+        REQUIRE(dialog->isButtonEnabled(IModalDialog::kButtonTypeOk));
+        dialog->onAccepted(project);
         scope.application()->clearAllModalDialog();
+        const URI movie = URI::createFromFilePath(NANOEM_TEST_OUTPUT_PATH "/video-encoder-export.mov");
+        video.setFileURI(movie);
+        Error error;
+        REQUIRE(video.start(error));
+        const Vector2UI16 size(project->viewportImageSize());
+        ByteArray frame(size.x * size.y * 4);
+        REQUIRE(encoders[0]->encodeVideoFrame(0, frame.data(), frame.size(), error));
+        REQUIRE(encoders[0]->encodeVideoFrame(1, frame.data(), frame.size(), error));
+        video.setEncoderPlugin(nullptr);
+        CHECK_FALSE(error.hasReason());
+        {
+            FileReaderScope reader(project->translator());
+            REQUIRE(reader.open(movie, error));
+            CHECK(reader.reader()->size() >= size_t(size.x) * size.y * 3 * 2);
+        }
+        scope.deleteFile(movie.absolutePathConstString());
+        bool destroyed = false;
+        for (int step = 0; step < 5 && !destroyed; ++step) {
+            destroyed = video.transitDestruction(project);
+        }
+        CHECK(destroyed);
     }
 }
