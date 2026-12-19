@@ -49,7 +49,7 @@ Morph::resetLanguage(
 void
 Morph::reset() NANOEM_DECL_NOEXCEPT
 {
-    m_weight = 0;
+    m_effectiveWeight = m_weight = 0;
     m_dirty = false;
 }
 
@@ -153,18 +153,30 @@ Morph::weight() const NANOEM_DECL_NOEXCEPT
     return m_weight;
 }
 
+nanoem_f32_t
+Morph::effectiveWeight() const NANOEM_DECL_NOEXCEPT
+{
+    return m_effectiveWeight;
+}
+
+void
+Morph::setEffectiveWeight(nanoem_f32_t value)
+{
+    m_effectiveWeight = value;
+}
+
 void
 Morph::setWeight(nanoem_f32_t value)
 {
     m_dirty = glm::abs(m_weight) > Constants::kEpsilon || glm::abs(value) > Constants::kEpsilon;
-    m_weight = value;
+    m_effectiveWeight = m_weight = value;
 }
 
 void
 Morph::setForcedWeight(nanoem_f32_t value)
 {
     m_dirty = false;
-    m_weight = value;
+    m_effectiveWeight = m_weight = value;
 }
 
 void
@@ -197,7 +209,10 @@ Morph::synchronizeWeight(
     }
 }
 
-Morph::Morph(const PlaceHolder & /* holder */) NANOEM_DECL_NOEXCEPT : m_weight(0), m_dirty(false)
+Morph::Morph(const PlaceHolder & /* holder */) NANOEM_DECL_NOEXCEPT
+    : m_weight(0)
+    , m_effectiveWeight(0)
+    , m_dirty(false)
 {
 }
 

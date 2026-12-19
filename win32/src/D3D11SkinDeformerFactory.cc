@@ -99,13 +99,13 @@ struct BatchUpdateMorphWeightBufferRunner {
                 [this, weights](const tbb::blocked_range<nanoem_rsize_t> &range) {
                     for (nanoem_rsize_t i = range.begin(), end = range.end(); i != end; i++) {
                         const model::Morph *morph = m_morphs[i];
-                        weights[i + 1] = morph->weight();
+                        weights[i + 1] = morph->effectiveWeight();
                     }
                 });
 #else
             for (nanoem_rsize_t i = 0; i < numMorphs; i++) {
                 const model::Morph *morph = m_morphs[i];
-                weights[i + 1] = morph->weight();
+                weights[i + 1] = morph->effectiveWeight();
             }
 #endif /* NANOEM_ENABLE_TBB */
             m_context->Unmap(m_buffer, 0);

@@ -527,7 +527,7 @@ private:
     void setAllPhysicsObjectsEnabled(bool value);
     void predeformMorph(const nanoem_model_morph_t *morphPtr);
     bool needsCPUVertexMorphs() const NANOEM_DECL_NOEXCEPT;
-    void deformMorph(const nanoem_model_morph_t *morphPtr, bool checkDirty);
+    void deformMorph(const nanoem_model_morph_t *morphPtr);
     void solveConstraint(
         const nanoem_model_constraint_t *constraintPtr, int numIterations, nanoem_unicode_string_factory_t *factory);
     void synchronizeBoneMotion(const Motion *motion, nanoem_frame_index_t frameIndex, nanoem_f32_t amount,
@@ -599,6 +599,7 @@ private:
     const nanoem_model_bone_t *m_hoveredBonePtr;
     ByteArray m_vertexBufferData;
     VertexIndexList m_faceStates;
+    VertexIndexList m_deformedVertexIndices;
     tinystl::pair<const nanoem_model_bone_t *, const nanoem_model_bone_t *> m_activeBonePairPtr;
     tinystl::pair<IEffect *, IEffect *> m_activeEffectPtrPair;
     Image *m_screenImage;

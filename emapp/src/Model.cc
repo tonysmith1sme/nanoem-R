@@ -97,6 +97,86 @@ enum PrivateStateFlags {
 };
 static const nanoem_u32_t kPrivateStateInitialValue = kPrivateStatePhysicsSimulation | kPrivateStateEnableGroundShadow;
 
+// Evaluate group/flip links before applying any offsets. An item can have
+// parents on either side of it in the PMX, and more than one parent.
+static void
+resolveMorphWeights(nanoem_model_morph_t *const *morphs, nanoem_rsize_t count)
+{
+    model::Morph::List controllers;
+    bool active = false;
+    for (nanoem_rsize_t i = 0; i < count; ++i) {
+        auto *ptr = morphs[i];
+        if (model::Morph *morph = model::Morph::cast(ptr)) {
+            morph->setEffectiveWeight(morph->weight());
+            const auto type = nanoemModelMorphGetType(ptr);
+            if (type == NANOEM_MODEL_MORPH_TYPE_GROUP || type == NANOEM_MODEL_MORPH_TYPE_FLIP) {
+                controllers.push_back(ptr);
+                active |= morph->weight() != 0;
+            }
+        }
+    }
+    if (!active) {
+        return;
+    }
+    // Count dependencies once, including unselected flip options. Releasing
+    // every dependency keeps selection independent of the document order.
+    tinystl::vector<nanoem_rsize_t, TinySTLAllocator> pending(count, 0);
+    auto visit = [&](const nanoem_model_morph_t *ptr, bool apply) {
+        const float weight = model::Morph::cast(ptr)->effectiveWeight();
+        auto link = [&](const nanoem_model_morph_t *child, float amount) {
+            const int index = model::Morph::index(child);
+            if (index < 0 || nanoem_rsize_t(index) >= count || child == ptr || morphs[index] != child) {
+                return;
+            }
+            if (!apply) {
+                ++pending[index];
+            }
+            else if (model::Morph *target = model::Morph::cast(child)) {
+                target->setEffectiveWeight(target->effectiveWeight() + amount);
+                const auto type = nanoemModelMorphGetType(child);
+                if (--pending[index] == 0 &&
+                    (type == NANOEM_MODEL_MORPH_TYPE_GROUP || type == NANOEM_MODEL_MORPH_TYPE_FLIP)) {
+                    controllers.push_back(child);
+                }
+            }
+        };
+        nanoem_rsize_t size;
+        if (nanoemModelMorphGetType(ptr) == NANOEM_MODEL_MORPH_TYPE_GROUP) {
+            const auto *items = nanoemModelMorphGetAllGroupMorphObjects(ptr, &size);
+            for (nanoem_rsize_t i = 0; i < size; ++i) {
+                link(nanoemModelMorphGroupGetMorphObject(items[i]), weight * nanoemModelMorphGroupGetWeight(items[i]));
+            }
+        }
+        else {
+            const auto *items = nanoemModelMorphGetAllFlipMorphObjects(ptr, &size);
+            const int selected = weight > 0 && size > 0
+                ? glm::clamp(int(Inline::saturateInt32(size + 1) * glm::min(weight, 1.0f)) - 1, 0,
+                      Inline::saturateInt32(size) - 1)
+                : -1;
+            for (nanoem_rsize_t i = 0; i < size; ++i) {
+                link(nanoemModelMorphFlipGetMorphObject(items[i]),
+                    int(i) == selected ? nanoemModelMorphFlipGetWeight(items[i]) : 0);
+            }
+        }
+    };
+    for (const auto *ptr : controllers) {
+        visit(ptr, false);
+    }
+    size_t ready = 0;
+    for (const auto *ptr : controllers) {
+        const int index = model::Morph::index(ptr);
+        if (index >= 0 && nanoem_rsize_t(index) < count && !pending[index]) {
+            controllers[ready++] = ptr;
+        }
+    }
+    controllers.resize(ready);
+    // Cyclic controllers never become ready. Valid independent branches and
+    // direct leaf inputs still work without recursing through malformed PMX.
+    for (size_t i = 0; i < controllers.size(); ++i) {
+        visit(controllers[i], true);
+    }
+}
+
 struct PrivateModelUtils : private NonCopyable {
     static void
     bindVertexMaterials(const nanoem_model_t *modelPtr)
@@ -1889,10 +1969,8 @@ Model::updatePhysicsSimulationInEditMode()
         return;
     }
     synchronizeAllRigidBodiesTransformFeedbackFromSimulation(PhysicsEngine::kRigidBodyFollowBoneSkip);
-    // CPU skinning consumes and clears vertex deltas. Compute skinning reads the
-    // PMX offsets and morph weights directly, even when only a bone moved.
+    // CPU skinning consumes vertex deltas. Only reapply the affected vertices.
     if (needsCPUVertexMorphs()) {
-        resetAllVertices();
         deformAllMorphs(false);
     }
     else {
@@ -1901,7 +1979,7 @@ Model::updatePhysicsSimulationInEditMode()
         const auto *morphs = nanoemModelGetAllMorphObjects(m_opaque, &numMorphs);
         for (nanoem_rsize_t i = 0; i < numMorphs; ++i) {
             if (nanoemModelMorphGetType(morphs[i]) == NANOEM_MODEL_MORPH_TYPE_IMPULUSE) {
-                deformMorph(morphs[i], false);
+                deformMorph(morphs[i]);
             }
         }
     }
@@ -1911,6 +1989,7 @@ Model::updatePhysicsSimulationInEditMode()
 void
 Model::rebuildAllVertexBuffers(bool enableSkinFactory)
 {
+    m_deformedVertexIndices.clear();
     if (m_skinDeformer) {
         m_skinDeformer->destroy(m_vertexBuffers[0], 0);
         m_skinDeformer->destroy(m_vertexBuffers[1], 1);
@@ -1995,10 +2074,6 @@ Model::resetAllMorphDeformStates()
     nanoem_model_morph_t *const *morphs = nanoemModelGetAllMorphObjects(m_opaque, &numObjects);
     const Motion *motion = m_project->resolveMotion(this);
     nanoem_frame_index_t currentFrameIndex = m_project->currentLocalFrameIndex();
-    model::Morph::Set activeMorphs;
-    for (int i = NANOEM_MODEL_MORPH_CATEGORY_FIRST_ENUM; i < NANOEM_MODEL_MORPH_CATEGORY_MAX_ENUM; i++) {
-        activeMorphs.insert(activeMorph(static_cast<nanoem_model_morph_category_t>(i)));
-    }
     for (nanoem_rsize_t i = 0; i < numObjects; i++) {
         const nanoem_model_morph_t *morphPtr = morphs[i];
         switch (nanoemModelMorphGetType(morphPtr)) {
@@ -2016,38 +2091,6 @@ Model::resetAllMorphDeformStates()
                     }
                     bone->resetMorphTransform();
                     bone->synchronizeMotion(motion, targetBonePtr, rigidBodyPtr, currentFrameIndex, 0);
-                }
-            }
-            break;
-        }
-        case NANOEM_MODEL_MORPH_TYPE_FLIP: {
-            const nanoem_model_morph_flip_t *const *children =
-                nanoemModelMorphGetAllFlipMorphObjects(morphPtr, &numChildren);
-            for (nanoem_rsize_t i = 0; i < numChildren; i++) {
-                const nanoem_model_morph_flip_t *child = children[i];
-                const nanoem_model_morph_t *targetMorphPtr = nanoemModelMorphFlipGetMorphObject(child);
-                if (activeMorphs.find(targetMorphPtr) == activeMorphs.end()) {
-                    if (model::Morph *morph = model::Morph::cast(targetMorphPtr)) {
-                        const nanoem_unicode_string_t *name =
-                            nanoemModelMorphGetName(targetMorphPtr, NANOEM_LANGUAGE_TYPE_FIRST_ENUM);
-                        morph->synchronizeMotion(motion, name, currentFrameIndex, 0);
-                    }
-                }
-            }
-            break;
-        }
-        case NANOEM_MODEL_MORPH_TYPE_GROUP: {
-            const nanoem_model_morph_group_t *const *children =
-                nanoemModelMorphGetAllGroupMorphObjects(morphPtr, &numChildren);
-            for (nanoem_rsize_t i = 0; i < numChildren; i++) {
-                const nanoem_model_morph_group_t *child = children[i];
-                const nanoem_model_morph_t *targetMorphPtr = nanoemModelMorphGroupGetMorphObject(child);
-                if (activeMorphs.find(targetMorphPtr) == activeMorphs.end()) {
-                    if (model::Morph *morph = model::Morph::cast(targetMorphPtr)) {
-                        const nanoem_unicode_string_t *name =
-                            nanoemModelMorphGetName(targetMorphPtr, NANOEM_LANGUAGE_TYPE_FIRST_ENUM);
-                        morph->synchronizeMotion(motion, name, currentFrameIndex, 0);
-                    }
                 }
             }
             break;
@@ -2075,23 +2118,32 @@ Model::deformAllMorphs(bool checkDirty)
 {
     nanoem_rsize_t numObjects;
     nanoem_model_morph_t *const *morphs = nanoemModelGetAllMorphObjects(data(), &numObjects);
-    for (nanoem_rsize_t i = 0; i < numObjects; i++) {
-        const nanoem_model_morph_t *morphPtr = morphs[i];
-        predeformMorph(morphPtr);
-    }
-    for (nanoem_rsize_t i = 0; i < numObjects; i++) {
-        const nanoem_model_morph_t *morphPtr = morphs[i];
-        if (nanoemModelMorphGetType(morphPtr) != NANOEM_MODEL_MORPH_TYPE_MATERIAL) {
-            deformMorph(morphPtr, checkDirty);
+    // A slider can be sampled several times between uploads. Clear just
+    // the previous CPU offsets, without scanning a whole high-poly model.
+    if (!m_deformedVertexIndices.empty()) {
+        nanoem_rsize_t numVertices;
+        const auto *vertices = nanoemModelGetAllVertexObjects(m_opaque, &numVertices);
+        for (const auto index : m_deformedVertexIndices) {
+            if (index < numVertices) {
+                if (auto *vertex = model::Vertex::cast(vertices[index])) {
+                    vertex->reset();
+                }
+            }
         }
+        m_deformedVertexIndices.clear();
     }
-    // The prepass reset every affected material, including those whose keyed
-    // weights are clean. Rebuild the result once, after group weights settle.
-    for (nanoem_rsize_t i = 0; i < numObjects; i++) {
-        if (nanoemModelMorphGetType(morphs[i]) == NANOEM_MODEL_MORPH_TYPE_MATERIAL) {
-            const model::Morph *morph = model::Morph::cast(morphs[i]);
-            if (morph && morph->weight() != 0.0f) {
-                deformMorph(morphs[i], false);
+    resolveMorphWeights(morphs, numObjects);
+    for (nanoem_rsize_t i = 0; i < numObjects; ++i) {
+        predeformMorph(morphs[i]);
+    }
+    // All offsets have been reset. Rebuild even clean keyed morphs.
+    for (nanoem_rsize_t i = 0; i < numObjects; ++i) {
+        const auto *ptr = morphs[i];
+        if (const auto *morph = model::Morph::cast(ptr)) {
+            // An explicit zero impulse may request a reset of accumulated forces.
+            const bool impulse = nanoemModelMorphGetType(ptr) == NANOEM_MODEL_MORPH_TYPE_IMPULUSE;
+            if (morph->effectiveWeight() != 0 || (impulse && (!checkDirty || morph->isDirty()))) {
+                deformMorph(ptr);
             }
         }
     }
@@ -2904,6 +2956,7 @@ Model::resetAllMorphs()
 void
 Model::resetAllVertices()
 {
+    m_deformedVertexIndices.clear();
     nanoem_rsize_t numObjects;
     nanoem_model_vertex_t *const *vertices = nanoemModelGetAllVertexObjects(m_opaque, &numObjects);
     for (nanoem_rsize_t i = 0; i < numObjects; i++) {
@@ -3726,36 +3779,13 @@ void
 Model::predeformMorph(const nanoem_model_morph_t *morphPtr)
 {
     nanoem_parameter_assert(morphPtr, "must not be nullptr");
-    const model::Morph *morph = model::Morph::cast(morphPtr);
-    nanoem_f32_t weight = morph ? morph->weight() : 0;
     switch (nanoemModelMorphGetType(morphPtr)) {
-    case NANOEM_MODEL_MORPH_TYPE_GROUP: {
+    case NANOEM_MODEL_MORPH_TYPE_BONE: {
         nanoem_rsize_t numChildren;
-        const nanoem_model_morph_group_t *const *children =
-            nanoemModelMorphGetAllGroupMorphObjects(morphPtr, &numChildren);
-        for (nanoem_rsize_t i = 0; i < numChildren; i++) {
-            const nanoem_model_morph_group_t *child = children[i];
-            const nanoem_model_morph_t *targetMorphPtr = nanoemModelMorphGroupGetMorphObject(child);
-            if (nanoemModelMorphGetType(targetMorphPtr) == NANOEM_MODEL_MORPH_TYPE_FLIP) {
-                if (model::Morph *targetMorph = model::Morph::cast(targetMorphPtr)) {
-                    targetMorph->setForcedWeight(weight * nanoemModelMorphGroupGetWeight(child));
-                    predeformMorph(targetMorphPtr);
-                }
-            }
-        }
-        break;
-    }
-    case NANOEM_MODEL_MORPH_TYPE_FLIP: {
-        nanoem_rsize_t numChildren;
-        const nanoem_model_morph_flip_t *const *children =
-            nanoemModelMorphGetAllFlipMorphObjects(morphPtr, &numChildren);
-        if (weight > 0 && numChildren > 0) {
-            int targetIndex = glm::clamp(
-                int(Inline::saturateInt32(numChildren + 1) * weight) - 1, 0, Inline::saturateInt32(numChildren) - 1);
-            const nanoem_model_morph_flip_t *child = children[targetIndex];
-            const nanoem_model_morph_t *targetMorphPtr = nanoemModelMorphFlipGetMorphObject(child);
-            if (model::Morph *targetMorph = model::Morph::cast(targetMorphPtr)) {
-                targetMorph->setWeight(nanoemModelMorphFlipGetWeight(child));
+        const auto *children = nanoemModelMorphGetAllBoneMorphObjects(morphPtr, &numChildren);
+        for (nanoem_rsize_t i = 0; i < numChildren; ++i) {
+            if (auto *bone = model::Bone::cast(nanoemModelMorphBoneGetBoneObject(children[i]))) {
+                bone->resetMorphTransform();
             }
         }
         break;
@@ -3782,14 +3812,6 @@ Model::predeformMorph(const nanoem_model_morph_t *morphPtr)
         }
         break;
     }
-    case NANOEM_MODEL_MORPH_TYPE_IMPULUSE:
-    case NANOEM_MODEL_MORPH_TYPE_BONE:
-    case NANOEM_MODEL_MORPH_TYPE_VERTEX:
-    case NANOEM_MODEL_MORPH_TYPE_TEXTURE:
-    case NANOEM_MODEL_MORPH_TYPE_UVA1:
-    case NANOEM_MODEL_MORPH_TYPE_UVA2:
-    case NANOEM_MODEL_MORPH_TYPE_UVA3:
-    case NANOEM_MODEL_MORPH_TYPE_UVA4:
     default:
         /* do nothing */
         break;
@@ -3804,37 +3826,14 @@ Model::needsCPUVertexMorphs() const NANOEM_DECL_NOEXCEPT
 }
 
 void
-Model::deformMorph(const nanoem_model_morph_t *morphPtr, bool checkDirty)
+Model::deformMorph(const nanoem_model_morph_t *morphPtr)
 {
     nanoem_parameter_assert(morphPtr, "must not be nullptr");
     const model::Morph *morph = model::Morph::cast(morphPtr);
-    if (morph && (!checkDirty || (checkDirty && morph->isDirty()))) {
-        const nanoem_f32_t weight = morph->weight();
+    if (morph) {
+        const nanoem_f32_t weight = morph->effectiveWeight();
         const nanoem_model_morph_type_t type = nanoemModelMorphGetType(morphPtr);
         switch (type) {
-        case NANOEM_MODEL_MORPH_TYPE_GROUP: {
-            nanoem_rsize_t numChildren;
-            const nanoem_model_morph_group_t *const *children =
-                nanoemModelMorphGetAllGroupMorphObjects(morphPtr, &numChildren);
-            for (nanoem_rsize_t i = 0; i < numChildren; i++) {
-                const nanoem_model_morph_group_t *child = children[i];
-                const nanoem_model_morph_t *targetMorphPtr = nanoemModelMorphGroupGetMorphObject(child);
-                if (morphPtr != targetMorphPtr &&
-                    nanoemModelMorphGetType(targetMorphPtr) != NANOEM_MODEL_MORPH_TYPE_FLIP) {
-                    if (model::Morph *targetMorph = model::Morph::cast(targetMorphPtr)) {
-                        targetMorph->setForcedWeight(weight * nanoemModelMorphGroupGetWeight(child));
-                        if (nanoemModelMorphGetType(targetMorphPtr) != NANOEM_MODEL_MORPH_TYPE_MATERIAL) {
-                            deformMorph(targetMorphPtr, false);
-                        }
-                    }
-                }
-            }
-            break;
-        }
-        case NANOEM_MODEL_MORPH_TYPE_FLIP: {
-            /* do nothing */
-            break;
-        }
         case NANOEM_MODEL_MORPH_TYPE_IMPULUSE: {
             nanoem_rsize_t numChildren;
             const nanoem_model_morph_impulse_t *const *children =
@@ -3908,6 +3907,7 @@ Model::deformMorph(const nanoem_model_morph_t *morphPtr, bool checkDirty)
                 const nanoem_model_morph_vertex_t *child = children[i];
                 const nanoem_model_vertex_t *vertexPtr = nanoemModelMorphVertexGetVertexObject(child);
                 if (model::Vertex *vertex = model::Vertex::cast(vertexPtr)) {
+                    m_deformedVertexIndices.push_back(model::Vertex::index(vertexPtr));
                     vertex->deform(child, weight);
                 }
             }
@@ -3927,6 +3927,7 @@ Model::deformMorph(const nanoem_model_morph_t *morphPtr, bool checkDirty)
                 const nanoem_model_morph_uv_t *child = children[i];
                 const nanoem_model_vertex_t *vertexPtr = nanoemModelMorphUVGetVertexObject(child);
                 if (model::Vertex *vertex = model::Vertex::cast(vertexPtr)) {
+                    m_deformedVertexIndices.push_back(model::Vertex::index(vertexPtr));
                     vertex->deform(child, index, weight);
                 }
             }

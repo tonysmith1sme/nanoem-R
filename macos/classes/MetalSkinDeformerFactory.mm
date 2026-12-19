@@ -98,20 +98,21 @@ struct BatchUpdateMorphWeightBufferRunner {
     void
     execute(nanoem_rsize_t numMorphs, dispatch_queue_t queue)
     {
+        m_weights[0] = 0;
 #ifdef NANOEM_ENABLE_TBB
         BX_UNUSED_1(queue);
         tbb::parallel_for(
             tbb::blocked_range<nanoem_rsize_t>(0, numMorphs), [this](const tbb::blocked_range<nanoem_rsize_t> &range) {
                 for (nanoem_rsize_t i = range.begin(), end = range.end(); i != end; i++) {
                     const model::Morph *morph = m_morphs[i];
-                    m_weights[i + 1] = morph->weight();
+                    m_weights[i + 1] = morph->effectiveWeight();
                 }
             });
 #else /* NANOEM_ENABLE_TBB */
         dispatch_apply_f(numMorphs, queue, this, [](void *data, size_t i) {
             auto self = static_cast<BatchUpdateMorphWeightBufferRunner *>(data);
             const model::Morph *morph = self->m_morphs[i];
-            self->m_weights[i] = morph->weight();
+            self->m_weights[i + 1] = morph->effectiveWeight();
         });
 #endif /* NANOEM_ENABLE_TBB */
     }

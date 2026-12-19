@@ -11,6 +11,7 @@
 #include "emapp/StringUtils.h"
 #include "emapp/internal/DraggingMorphState.h"
 #include "emapp/model/Material.h"
+#include "emapp/model/Vertex.h"
 #include "nanoem/ext/mutable.h"
 
 using namespace nanoem;
@@ -146,4 +147,173 @@ TEST_CASE("model_dragging_morph_keeps_keyframed_material_opacity", "[emapp][mode
     CHECK(material->color().m_diffuseOpacity == Approx(base * 0.25f));
     project->handleRedoAction();
     CHECK(material->color().m_diffuseOpacity == Approx(base * 0.25f));
+}
+
+namespace {
+void
+appendMorphLink(nanoem_model_morph_t *parent, const nanoem_model_morph_t *target, float weight)
+{
+    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+    auto *morph = nanoemMutableModelMorphCreateAsReference(parent, &status);
+    if (nanoemModelMorphGetType(parent) == NANOEM_MODEL_MORPH_TYPE_FLIP) {
+        auto *item = nanoemMutableModelMorphFlipCreate(morph, &status);
+        nanoemMutableModelMorphFlipSetMorphObject(item, target);
+        nanoemMutableModelMorphFlipSetWeight(item, weight);
+        nanoemMutableModelMorphInsertFlipMorphObject(morph, item, -1, &status);
+        nanoemMutableModelMorphFlipDestroy(item);
+    }
+    else {
+        auto *item = nanoemMutableModelMorphGroupCreate(morph, &status);
+        nanoemMutableModelMorphGroupSetMorphObject(item, target);
+        nanoemMutableModelMorphGroupSetWeight(item, weight);
+        nanoemMutableModelMorphInsertGroupMorphObject(morph, item, -1, &status);
+        nanoemMutableModelMorphGroupDestroy(item);
+    }
+    nanoemMutableModelMorphDestroy(morph);
+    REQUIRE(status == NANOEM_STATUS_SUCCESS);
+}
+
+model::Vertex *
+appendVertexWithOffsets(Model *model, nanoem_model_morph_t *position, nanoem_model_morph_t *uv)
+{
+    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+    auto *mm = nanoemMutableModelCreateAsReference(model->data(), &status);
+    auto *mv = nanoemMutableModelVertexCreate(model->data(), &status);
+    nanoemMutableModelVertexSetType(mv, NANOEM_MODEL_VERTEX_TYPE_BDEF1);
+    nanoemMutableModelInsertVertexObject(mm, mv, -1, &status);
+    auto *ptr = nanoemMutableModelVertexGetOriginObject(mv);
+    auto *vertex = model::Vertex::create();
+    vertex->bind(ptr);
+    vertex->setupBoneBinding(ptr, model);
+    const float offset[] = { 1, 0, 0, 0 };
+    auto *pm = nanoemMutableModelMorphCreateAsReference(position, &status);
+    auto *p = nanoemMutableModelMorphVertexCreate(pm, &status);
+    nanoemMutableModelMorphVertexSetVertexObject(p, ptr);
+    nanoemMutableModelMorphVertexSetPosition(p, offset);
+    nanoemMutableModelMorphInsertVertexMorphObject(pm, p, -1, &status);
+    nanoemMutableModelMorphVertexDestroy(p);
+    nanoemMutableModelMorphDestroy(pm);
+    auto *um = nanoemMutableModelMorphCreateAsReference(uv, &status);
+    auto *u = nanoemMutableModelMorphUVCreate(um, &status);
+    nanoemMutableModelMorphUVSetVertexObject(u, ptr);
+    nanoemMutableModelMorphUVSetPosition(u, offset);
+    nanoemMutableModelMorphInsertUVMorphObject(um, u, -1, &status);
+    nanoemMutableModelMorphUVDestroy(u);
+    nanoemMutableModelMorphDestroy(um);
+    nanoemMutableModelVertexDestroy(mv);
+    nanoemMutableModelDestroy(mm);
+    REQUIRE(status == NANOEM_STATUS_SUCCESS);
+    model->rebuildAllVertexBuffers(false);
+    return vertex;
+}
+} /* namespace anonymous */
+
+TEST_CASE("model_group_morph_combines_direct_and_shared_weights_once_in_any_order", "[emapp][model][morph]")
+{
+    TestScope scope;
+    auto context = scope.createProject();
+    auto *model = context->createModel();
+    auto *before = appendMorph(model, "Before", NANOEM_MODEL_MORPH_TYPE_GROUP);
+    auto *position = appendMorph(model, "Wink", NANOEM_MODEL_MORPH_TYPE_VERTEX);
+    auto *uv = appendMorph(model, "Highlight", NANOEM_MODEL_MORPH_TYPE_TEXTURE);
+    auto *after = appendMorph(model, "After", NANOEM_MODEL_MORPH_TYPE_GROUP);
+    auto *vertex = appendVertexWithOffsets(model, position, uv);
+    for (auto *child : { position, uv }) {
+        appendMorphLink(before, child, 0.5f);
+        appendMorphLink(after, child, -0.25f);
+        model::Morph::cast(child)->setWeight(0.125f);
+    }
+    model::Morph::cast(before)->setWeight(0.75f);
+    model::Morph::cast(after)->setWeight(0.5f);
+    for (bool checkDirty : { false, true, true }) {
+        model->deformAllMorphs(checkDirty);
+        CHECK(bx::simd_x(vertex->m_simd.m_delta) == Approx(0.375f));
+        CHECK(bx::simd_x(vertex->m_simd.m_deltaUVA[0]) == Approx(0.375f));
+        CHECK(model::Morph::cast(position)->weight() == Approx(0.125f));
+        CHECK(model::Morph::cast(position)->effectiveWeight() == Approx(0.375f));
+        CHECK(model::Morph::cast(uv)->effectiveWeight() == Approx(0.375f));
+        CHECK(model::Morph::cast(uv)->weight() == Approx(0.125f));
+    }
+    model->markStagingVertexBufferDirty();
+    model->updateStagingVertexBuffer();
+    model::Morph::cast(before)->setWeight(0);
+    model::Morph::cast(after)->setWeight(0);
+    model::Morph::cast(uv)->setDirty(false);
+    model::Morph::cast(position)->setDirty(false);
+    model->deformAllMorphs(true);
+    CHECK(bx::simd_x(vertex->m_simd.m_delta) == Approx(0.125f));
+    CHECK(bx::simd_x(vertex->m_simd.m_deltaUVA[0]) == Approx(0.125f));
+}
+
+TEST_CASE("model_group_morph_edit_preserves_manual_child_and_registers_only_its_input", "[emapp][model][morph]")
+{
+    TestScope scope;
+    auto context = scope.createProject();
+    auto *project = context->m_project;
+    Model *model = context->createModel();
+    nanoem_rsize_t count;
+    const auto *materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+    REQUIRE(count > 0);
+    auto *material = model::Material::cast(materials[0]);
+    const float base = material->base().m_diffuseOpacity;
+    auto *opacity = appendOpacityMorph(model, materials[0]);
+    auto *group = appendMorph(model, "Blink", NANOEM_MODEL_MORPH_TYPE_GROUP);
+    auto *disabled = appendMorph(model, "Inactive", NANOEM_MODEL_MORPH_TYPE_GROUP);
+    appendMorphLink(group, opacity, 0.5f);
+    appendMorphLink(disabled, opacity, 1.0f);
+    project->addModel(model);
+    project->setActiveModel(model);
+    auto *child = model::Morph::cast(opacity);
+    child->setWeight(0.25f);
+    DraggingMorphSliderState state(group, model, project, 0);
+    for (float value : { 0.5f, 0.0f, 1.0f }) {
+        state.deform(value);
+        CHECK(child->weight() == Approx(0.25f));
+        CHECK(material->color().m_diffuseOpacity == Approx(base * (0.75f - value * 0.5f)));
+    }
+    state.commit();
+    CommandRegistrator(project).registerAddMorphKeyframesCommandByAllMorphs(model);
+    project->seek(10, true);
+    project->update();
+    project->seek(0, true);
+    project->update();
+    CHECK(child->weight() == Approx(0.25f));
+    CHECK(material->color().m_diffuseOpacity == Approx(base * 0.25f));
+    CHECK_FALSE(child->isDirty());
+}
+
+TEST_CASE("model_group_morph_resolves_nested_flips_and_ignores_cycles", "[emapp][model][morph]")
+{
+    TestScope scope;
+    auto context = scope.createProject();
+    auto *model = context->createModel();
+    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+    auto *mm = nanoemMutableModelCreateAsReference(model->data(), &status);
+    nanoemMutableModelSetFormatType(mm, NANOEM_MODEL_FORMAT_TYPE_PMX_2_1);
+    nanoemMutableModelDestroy(mm);
+    REQUIRE(status == NANOEM_STATUS_SUCCESS);
+    auto *choice = appendMorph(model, "Choice", NANOEM_MODEL_MORPH_TYPE_FLIP);
+    auto *left = appendMorph(model, "Left", NANOEM_MODEL_MORPH_TYPE_VERTEX);
+    auto *right = appendMorph(model, "Right", NANOEM_MODEL_MORPH_TYPE_TEXTURE);
+    auto *nested = appendMorph(model, "Nested", NANOEM_MODEL_MORPH_TYPE_GROUP);
+    auto *group = appendMorph(model, "Blink", NANOEM_MODEL_MORPH_TYPE_GROUP);
+    auto *a = appendMorph(model, "CycleA", NANOEM_MODEL_MORPH_TYPE_GROUP);
+    auto *b = appendMorph(model, "CycleB", NANOEM_MODEL_MORPH_TYPE_GROUP);
+    appendMorphLink(a, b, 1);
+    appendMorphLink(b, a, 1);
+    appendMorphLink(a, left, 1);
+    appendMorphLink(group, choice, 1);
+    appendMorphLink(choice, left, 0.25f);
+    appendMorphLink(choice, nested, 0.75f);
+    appendMorphLink(nested, right, 0.5f);
+    model::Morph::cast(a)->setWeight(1);
+    auto *vertex = appendVertexWithOffsets(model, left, right);
+    for (float value : { 0.5f, 1.0f, 0.0f, 0.5f }) {
+        model::Morph::cast(group)->setWeight(value);
+        model->deformAllMorphs(true);
+        CHECK(model::Morph::cast(choice)->weight() == 0);
+        CHECK(model::Morph::cast(choice)->effectiveWeight() == Approx(value));
+        CHECK(bx::simd_x(vertex->m_simd.m_delta) == Approx(value == 0.5f ? 0.25f : 0));
+        CHECK(bx::simd_x(vertex->m_simd.m_deltaUVA[0]) == Approx(value == 1 ? 0.375f : 0));
+    }
 }

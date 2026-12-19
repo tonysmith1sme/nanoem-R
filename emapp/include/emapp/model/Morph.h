@@ -47,7 +47,10 @@ public:
     bool isDirty() const NANOEM_DECL_NOEXCEPT;
     bool isDirty(const nanoem_model_morph_t *morph) const NANOEM_DECL_NOEXCEPT;
     void setDirty(bool value);
+    // Only the direct weight belongs in the editor, poses and motion tracks.
     nanoem_f32_t weight() const NANOEM_DECL_NOEXCEPT;
+    nanoem_f32_t effectiveWeight() const NANOEM_DECL_NOEXCEPT;
+    void setEffectiveWeight(nanoem_f32_t value);
     void setWeight(nanoem_f32_t value);
     void setForcedWeight(nanoem_f32_t value);
 
@@ -61,6 +64,7 @@ private:
     String m_name;
     String m_canonicalName;
     nanoem_f32_t m_weight;
+    nanoem_f32_t m_effectiveWeight;
     bool m_dirty;
 };
 

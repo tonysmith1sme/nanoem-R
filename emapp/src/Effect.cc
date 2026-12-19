@@ -3451,8 +3451,8 @@ Effect::setModelParameter(const String &name, const Model *model, ControlObjectT
         }
         else if (const model::Morph *morph = model::Morph::cast(model->findMorph(item))) {
             if (target.m_type == kParameterTypeFloat) {
-                const Vector4 weight(morph->weight());
-                writeUniformBuffer(name, pass, morph->weight());
+                const Vector4 weight(morph->effectiveWeight());
+                writeUniformBuffer(name, pass, morph->effectiveWeight());
                 target.m_value = weight;
             }
         }
