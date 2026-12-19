@@ -397,19 +397,21 @@ applyRayMMDLoopHints(const std::string &path, const std::string &source)
     return patched;
 }
 
+static const char kRayMMDBackendConfigurationOverride[] =
+    "\n#if NANOEM_OUTPUT_SHADER_LANGUAGE_HLSL || NANOEM_OUTPUT_SHADER_LANGUAGE_MSL\n"
+    "#if SUN_SHADOW_QUALITY > 3\n"
+    "#undef SUN_SHADOW_QUALITY\n"
+    "#define SUN_SHADOW_QUALITY 3\n"
+    "#endif\n"
+    "#endif\n";
+
 std::string
 injectRayMMDConfigurationOverride(const std::string &source)
 {
-    /* Keep the existing D3D11 compatibility profile local to the main effect.
-       The Metal profile lives in ray.conf so relative includes agree with ray.fx. */
-    static const char *kRayMMDBackendConfigurationOverride =
-        "\n#if NANOEM_OUTPUT_SHADER_LANGUAGE_HLSL\n"
-        "#if SUN_SHADOW_QUALITY > 3\n"
-        "#undef SUN_SHADOW_QUALITY\n"
-        "#define SUN_SHADOW_QUALITY 3\n"
-        "#endif\n"
-        "#endif\n";
-    return std::regex_replace(source, std::regex(R"((#\s*include\s+["<]ray\.conf[">]\s*))", std::regex_constants::icase),
+    /* Also handle in-memory includes supplied under a relative name,
+       where the include path itself carries no ray-mmd profile information. */
+    return std::regex_replace(source,
+        std::regex(R"((#\s*include\s+["<](?:\.{1,2}[/\\])*ray\.conf[">]\s*))", std::regex_constants::icase),
         std::string("$1") + kRayMMDBackendConfigurationOverride);
 }
 
@@ -466,14 +468,9 @@ applyRayMMDCompatibilityRules(const std::string &path, const std::string &source
     }
     std::string patched(source);
     if (endsWithIgnoreCase(path, "ray.conf")) {
-        // Four 8192-square shadow cascades alone can exhaust unified memory.
-        // Cap only oversized cascades and honor the authored Metal lighting passes.
-        patched.append("\n#if NANOEM_OUTPUT_SHADER_LANGUAGE_MSL\n"
-                       "#if SUN_SHADOW_QUALITY > 3\n"
-                       "#undef SUN_SHADOW_QUALITY\n"
-                       "#define SUN_SHADOW_QUALITY 3\n"
-                       "#endif\n"
-                       "#endif\n");
+        // The caster includes ../ray.conf and snaps the light projection to
+        // texels. Its size must match the cascades allocated by the receiver.
+        patched.append(kRayMMDBackendConfigurationOverride);
     }
     if (endsWithIgnoreCase(path, "PostProcessDiffusion.fxsub")) {
         patched = std::string("#if !defined(SSDO_QUALITY) || SSDO_QUALITY == 0\n"

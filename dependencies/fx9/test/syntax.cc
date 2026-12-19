@@ -127,8 +127,11 @@ TEST_CASE("ray-mmd blends emission with decoded transparency", "[fx9][ray-mmd]")
     CHECK(translation::prepareEffectSource("other/ShadingMaterials.fxsub", source) == source);
 }
 
-TEST_CASE("ray-mmd Metal preserves lighting and lower shadow settings in included profiles", "[fx9][ray-mmd]")
+TEST_CASE("ray-mmd shadow casters and receivers share the backend profile", "[fx9][ray-mmd]")
 {
+    using Language = Compiler::LanguageType;
+    const auto language = GENERATE(Language::kLanguageTypeHLSL, Language::kLanguageTypeMSL);
+    const bool caster = GENERATE(false, true);
     const int quality = GENERATE(0, 2, 5);
     const std::string config = "#define SUN_SHADOW_QUALITY " + std::to_string(quality) + R"(
 #define SSDO_QUALITY 5
@@ -161,10 +164,18 @@ technique Main {
     bool compiled;
     {
         Compiler compiler(ECoreProfile, EShMsgDefault);
-        compiler.setTargetLanguage(Compiler::kLanguageTypeMSL);
+        compiler.setTargetLanguage(language);
         compiler.setDefineMacro("EXPECTED_SHADOW", std::to_string(quality > 3 ? 3 : quality));
-        compiler.addIncludeSource("ray-mmd-1.5.2/ray.conf", config);
-        compiled = compiler.compile(source, "ray-mmd-1.5.2/ray.fx", product);
+        std::string program(source);
+        if (caster) {
+            compiler.addIncludeSource("../ray.conf", config);
+            program.insert(program.find("ray.conf"), "../");
+            compiled = compiler.compile(program, "ray-mmd-1.5.2/Shader/PSSM1.fx", product);
+        }
+        else {
+            compiler.addIncludeSource("ray-mmd-1.5.2/ray.conf", config);
+            compiled = compiler.compile(program, "ray-mmd-1.5.2/ray.fx", product);
+        }
     }
     Compiler::terminate();
     INFO(product.sink.info);
