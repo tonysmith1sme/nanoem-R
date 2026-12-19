@@ -20,6 +20,8 @@ TEST_CASE("camera_set_angle", "[emapp][camera]")
         ProjectPtr o = scope.createProject();
         Project *project = o.get()->m_project;
         ICamera *camera = project->globalCamera();
+        PerspectiveCamera initial(project);
+        CHECK_THAT(initial.angle(), Equals(Vector3(0)));
         camera->setAngle(glm::radians(Vector3(71, 135, 42)));
         CHECK(camera->isDirty());
         CHECK_THAT(camera->angle(), Equals(glm::radians(Vector3(71, 135, 42))));
