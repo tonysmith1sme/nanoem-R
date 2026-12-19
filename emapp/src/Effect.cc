@@ -4858,6 +4858,11 @@ Effect::internalFindTechnique(const String &passType, nanoem_rsize_t numMaterial
         Accessory::setStandardPipelineDescription(desc);
         desc.face_winding = SG_FACEWINDING_CCW;
         desc.cull_mode = SG_CULLMODE_NONE;
+        // X files store opacity in the diffuse color. Emissive has only RGB.
+        const bool translucent = nanodxmMaterialGetDiffuse(material).a * accessory->opacity() < 1.0f;
+        desc.colors[0].blend.enabled = translucent && m_scriptOrder == kScriptOrderTypeStandard &&
+            (passType == kPassTypeObject || passType == kPassTypeObjectSelfShadow) &&
+            !m_project->isOffscreenRenderPassActive();
         desc.primitive_type = SG_PRIMITIVETYPE_TRIANGLES;
         if (passType == kPassTypeZplot) {
             m_project->setCurrentRenderPass(m_project->shadowCamera()->pass());
@@ -4865,7 +4870,7 @@ Effect::internalFindTechnique(const String &passType, nanoem_rsize_t numMaterial
         else if (passType == kPassTypeShadow) {
             Project::setShadowDepthStencilState(desc.depth, desc.stencil);
         }
-        else if (!(nanodxmMaterialGetEmissive(material).a < 1.0f)) {
+        else if (!translucent) {
             desc.cull_mode = SG_CULLMODE_BACK;
         }
         resetPassDescription();

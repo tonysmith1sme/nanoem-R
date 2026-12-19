@@ -238,8 +238,7 @@ AccessoryProgramBundle::CommonPass::setMaterialParameters(const nanodxm_material
     }
     switch (m_parentTechnique->techniqueType()) {
     case kTechniqueTypeColor: {
-        const nanodxm_color_t color = nanodxmMaterialGetEmissive(material);
-        m_cullMode = color.a < 1.0 ? SG_CULLMODE_NONE : SG_CULLMODE_BACK;
+        m_cullMode = diffuse.a < 1.0f ? SG_CULLMODE_NONE : SG_CULLMODE_BACK;
         break;
     }
     case kTechniqueTypeEdge: {

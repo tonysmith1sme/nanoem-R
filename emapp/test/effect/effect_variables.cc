@@ -479,6 +479,41 @@ TEST_CASE("effect_main_visibility_survives_offscreen_swaps", "[emapp][effect]")
     }
 }
 
+TEST_CASE("effect_translucent_accessory_uses_diffuse_alpha_for_culling_and_blending", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    Accessory *accessory = project->createAccessory();
+    const char mesh[] = "xof 0303txt 0032\nMesh plane {\n3;\n0;0;0;,\n1;0;0;,\n0;1;0;;\n1;\n3;0,1,2;;\n"
+                        "MeshMaterialList {\n1;\n1;\n0;\nMaterial {\n1;1;1;0;;\n1;\n0;0;0;;\n0;0;0;;\n}\n}\n}\n";
+    Error error;
+    REQUIRE(accessory->load(reinterpret_cast<const nanoem_u8_t *>(mesh), sizeof(mesh) - 1, error));
+    accessory->upload();
+    project->addAccessory(accessory);
+    Effect *fx = context->createSourceEffect(accessory, "effects/particle-accessory.fx");
+    REQUIRE(fx);
+    nanodxm_rsize_t count = 0;
+    auto materials = nanodxmDocumentGetMaterials(accessory->data(), &count);
+    REQUIRE(count == 1);
+    REQUIRE(nanodxmMaterialGetDiffuse(materials[0]).a == 0.0f);
+    REQUIRE(nanodxmMaterialGetEmissive(materials[0]).a == 1.0f);
+    auto *technique = static_cast<effect::Technique *>(
+        fx->findTechnique(Effect::kPassTypeObject, materials[0], 2, 4, accessory));
+    REQUIRE(technique);
+    effect::PipelineDescriptor pd;
+    technique->overrideObjectPipelineDescription(accessory, pd);
+    CHECK(pd.m_body.cull_mode == SG_CULLMODE_NONE);
+    CHECK(pd.m_body.colors[0].blend.enabled);
+    CHECK(pd.m_body.colors[0].blend.src_factor_rgb == SG_BLENDFACTOR_SRC_ALPHA);
+    CHECK(pd.m_body.colors[0].blend.dst_factor_rgb == SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
+    effect::RenderState::convertPipeline(dx9rt::kRenderStateAlphaBlendEnable, 0, pd);
+    effect::RenderState::convertPipeline(dx9rt::kRenderStateCullMode, 2, pd);
+    technique->overrideObjectPipelineDescription(accessory, pd);
+    CHECK_FALSE(pd.m_body.colors[0].blend.enabled);
+    CHECK(pd.m_body.cull_mode == SG_CULLMODE_BACK);
+}
+
 TEST_CASE("effect_accessory_particle_ground_shadow", "[emapp][effect]")
 {
     TestScope scope;
