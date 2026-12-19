@@ -736,7 +736,6 @@ PMM::Context::load(const nanoem_u8_t *data, size_t size, Error &error, Project::
                 const nanoem_document_model_t *mo = models[index];
                 Model *model = it->second;
                 model->setAddBlendEnabled(nanoemDocumentModelIsBlendEnabled(mo));
-                model->setEdgeSizeScaleFactor(nanoemDocumentModelGetEdgeWidth(mo));
                 model->setShadowMapEnabled(nanoemDocumentModelIsSelfShadowEnabled(mo));
             }
         }
@@ -1091,6 +1090,8 @@ PMM::Context::loadModel(
 {
     nanoem_rsize_t numKeyframes;
     model->setName(Project::resolveNameConfliction(model, reservedNameSet));
+    const nanoem_f32_t edgeScale = nanoemDocumentModelGetEdgeWidth(mo);
+    model->setEdgeSizeScaleFactor(edgeScale);
     model->setActiveBone(model->findBone(nanoemDocumentModelGetSelectedBoneName(mo)));
     for (nanoem_rsize_t i = NANOEM_MODEL_MORPH_CATEGORY_FIRST_ENUM; i < NANOEM_MODEL_MORPH_CATEGORY_MAX_ENUM; i++) {
         nanoem_model_morph_category_t category = static_cast<nanoem_model_morph_category_t>(i);
@@ -1144,6 +1145,8 @@ PMM::Context::loadModel(
         if (nanoemDocumentBaseKeyframeIsSelected(base)) {
             selection->add(nanoemMutableMotionModelKeyframeGetOriginObject(keyframe));
         }
+        // PMM stores one scale per model. Seeking in a native motion restores it from each keyframe.
+        nanoemMutableMotionModelKeyframeSetEdgeScaleFactor(keyframe, edgeScale);
         nanoemMutableMotionModelKeyframeSetVisible(keyframe, nanoemDocumentModelKeyframeIsVisible(ko));
         nanoemMutableMotionModelKeyframeDestroy(keyframe);
     }
@@ -1935,7 +1938,7 @@ PMM::Context::saveModel(const Model *model, int drawOrderIndex, int transformOrd
     nanoem_mutable_document_model_t *mo = nanoemMutableDocumentModelCreate(document, status);
     nanoemMutableDocumentModelSetBlendEnabled(mo, model->isAddBlendEnabled());
     nanoemMutableDocumentModelSetDrawOrderIndex(mo, drawOrderIndex);
-    nanoemMutableDocumentModelSetEdgeWidth(mo, model->edgeSize());
+    nanoemMutableDocumentModelSetEdgeWidth(mo, model->edgeSizeScaleFactor());
     nanoemMutableDocumentModelSetLastFrameIndex(mo, m_project->currentLocalFrameIndex());
     nanoemMutableDocumentModelSetSelfShadowEnabled(mo, model->isShadowMapEnabled());
     nanoemMutableDocumentModelSetTransformOrderIndex(mo, transformOrderIndex);

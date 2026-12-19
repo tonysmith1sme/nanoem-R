@@ -142,6 +142,7 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
         Model *model = context->createModel();
         model->setFileURI(write("layer.pmx", modelBytes.data(), modelBytes.size()));
         project->addModel(model);
+        model->setEdgeSizeScaleFactor(0.625f);
         const char emm[] = "[Object]\nAcs1 = owner.x\nAcs2 = stock.x\nAcs3 = unassigned.x\nPmd4 = layer.pmx\n"
                            "[Effect]\nDefault = import-default.fx\nAcs1 = import-owner.fx\nAcs2 = none\n"
                            "Pmd4 = none\nPmd4.show = false\nPmd4[0] = import-face.fx\n"
@@ -184,6 +185,10 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
         REQUIRE(owner);
         REQUIRE(stock);
         REQUIRE(unassigned);
+        CHECK(model->edgeSizeScaleFactor() == Approx(0.625f));
+        project->seek(1, true);
+        project->seek(0, true);
+        CHECK(model->edgeSizeScaleFactor() == Approx(0.625f));
         auto name = [&](IEffect *fx) {
             Effect *effect = project->upcastEffect(fx);
             return effect ? effect->fileURI().lastPathComponent() : String();

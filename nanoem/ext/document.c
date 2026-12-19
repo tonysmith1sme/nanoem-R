@@ -1898,6 +1898,8 @@ nanoemDocumentModelParsePMMv1(nanoem_document_model_t *model, nanoem_buffer_t *b
     nanoem_model_morph_t *const *morphs, *morph;
     nanoem_model_constraint_t *const *constraints;
     char name[NANOEM_PMMV1_MODEL_NAME_MAX], path[NANOEM_PMM_PATH_MAX];
+    /* PMM v1 has no per-model outline scale field. */
+    model->edge_width = 1.0f;
     model->name_ja = nanoemDocumentReadFixedStringPMM(document, buffer, name, NANOEM_PMMV1_MODEL_NAME_MAX, status);
     model->path = nanoemDocumentReadFixedStringPMM(document, buffer, path, NANOEM_PMM_PATH_MAX, status);
     model->draw_order_index = nanoemBufferReadByte(buffer, status);
