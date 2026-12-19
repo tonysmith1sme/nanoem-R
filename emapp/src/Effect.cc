@@ -6138,13 +6138,16 @@ Effect::generateRenderTargetMipmapImagesChain(const IDrawable *drawable, const S
         NamedRenderTargetColorImageContainerMap::const_iterator it = containers->find(colorContainerName);
         RenderTargetDepthStencilImageContainerMap::iterator it2 =
             m_renderTargetDepthStencilImages.find(depthContainerName);
-        if (it != containers->end() && it2 != m_renderTargetDepthStencilImages.end()) {
+        if (it != containers->end()) {
             SG_PUSH_GROUPF("Effect::generateRenderTargetMipmapImagesChain(numImages=%d)", imageDescription.num_mipmaps);
             RenderTargetColorImageContainer *colorImageContainer = it->second;
-            RenderTargetDepthStencilImageContainer *depthStencilImageContainer = it2->second;
+            RenderTargetDepthStencilImageContainer *depthStencilImageContainer =
+                it2 != m_renderTargetDepthStencilImages.end() ? it2->second : nullptr;
             PixelFormat format;
             format.setColorPixelFormat(imageDescription.pixel_format, 0);
-            format.setDepthPixelFormat(depthStencilImageContainer->depthStencilImageDescription().pixel_format);
+            format.setDepthPixelFormat(depthStencilImageContainer
+                    ? depthStencilImageContainer->depthStencilImageDescription().pixel_format
+                    : SG_PIXELFORMAT_DEPTH_STENCIL);
             format.setNumSamples(imageDescription.sample_count);
             RenderTargetMipmapGenerator *generator = colorImageContainer->mipmapGenerator();
             if (!generator) {

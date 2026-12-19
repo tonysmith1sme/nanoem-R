@@ -100,9 +100,11 @@ RenderTargetMipmapGenerator::blitSourceImage(
     SG_PUSH_GROUPF("effect::RenderTargetMipmapGenerator::blitSourceImage(name=%s)", name);
     static const Vector4 kRectCoordinate(0, 0, 1, 1);
     char label[Inline::kMarkerStringLength];
-    const sg::NamedImage source(tinystl::make_pair(color, name));
     sg::PassBlock::IDrawQueue *drawQueue = m_project->sharedSerialDrawQueue();
-    for (int i = 0, numMipmaps = Inline::saturateInt32(m_sourcePasses.size()); i < numMipmaps; i++) {
+    // Downsample the previous single-level copy. Sampling the original at reduced
+    // resolution can select a mip level that has not been written yet.
+    for (int i = 0, numMipmaps = Inline::saturateInt32(m_sourcePasses.size()); i + 1 < numMipmaps; i++) {
+        const sg::NamedImage source(tinystl::make_pair(i == 0 ? color : m_sourceColorImages[i - 1], name));
         StringUtils::format(
             label, sizeof(label), "Effects/%s/%s/Mipmaps/Source/%d", effect->nameConstString(), name, i);
         const char *destNamePtr = label;
@@ -120,14 +122,17 @@ RenderTargetMipmapGenerator::generateAllMipmapImages(const Effect *effect, const
 {
     const sg_image_desc &colorImageDesc = colorImageContainer->colorImageDescription();
     if (m_destPasses.empty()) {
-        const SGImageList *depthImages = depthStencilImageContainer->findMipmapImages(effect, colorImageDesc);
+        const SGImageList *depthImages = depthStencilImageContainer
+            ? depthStencilImageContainer->findMipmapImages(effect, colorImageDesc)
+            : nullptr;
         char label[Inline::kMarkerStringLength];
         for (int i = 1; i < colorImageDesc.num_mipmaps; i++) {
             sg_pass_desc passDesc;
             Inline::clearZeroMemory(passDesc);
             passDesc.color_attachments[0].image = colorImageContainer->colorImageHandle();
             passDesc.color_attachments[0].mip_level = i;
-            passDesc.depth_stencil_attachment.image = depthImages->data()[i - 1];
+            // A post-process pass can have no named depth target after ScriptExternal.
+            passDesc.depth_stencil_attachment.image = depthImages ? depthImages->data()[i - 1] : m_sourceDepthImages[i];
             if (Inline::isDebugLabelEnabled()) {
                 StringUtils::format(label, sizeof(label), "Effects/%s/%s/Mipmaps/%d/Pass", effect->nameConstString(),
                     colorImageContainer->nameConstString(), i);
