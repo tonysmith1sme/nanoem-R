@@ -59,6 +59,7 @@ class ShadowCamera;
 class UUID;
 
 namespace effect {
+enum AttachmentType : int;
 struct GlobalUniform;
 class RenderTargetColorImageContainer;
 } /* namespace effect */
@@ -274,6 +275,8 @@ public:
     bool loadEffectFromSource(const URI &baseURI, Effect *effect, URI &sourceURI, Progress &progress, Error &error);
     bool loadEffectFromSource(
         const URI &baseURI, Effect *effect, bool enableCache, URI &sourceURI, Progress &progress, Error &error);
+    bool loadResolvedEffectFromSource(const URI &resolvedURI, Effect *effect, effect::AttachmentType type,
+        bool enableCache, Progress &progress, Error &error);
     bool loadEffectFromBinary(const URI &fileURI, Effect *effect, Progress &progress, Error &error);
 
     const Accessory *findAccessoryByURI(const URI &fileURI) const NANOEM_DECL_NOEXCEPT;
@@ -904,8 +907,6 @@ private:
     void preparePlaying();
     void prepareStopping(bool forceSeek);
     bool loadAttachedDrawableEffect(IDrawable *drawable, bool enableSourceCache, Progress &progress, Error &error);
-    bool loadResolvedEffectFromSource(
-        const URI &resolvedURI, Effect *effect, bool enableCache, Progress &progress, Error &error);
     URI resolveSourceEffectCachePath(const URI &fileURI);
     bool findSourceEffectCache(const URI &fileURI, ByteArray &cache, Error &error);
     void setSourceEffectCache(const URI &fileURI, const ByteArray &cache, Error &error);

@@ -2369,7 +2369,9 @@ const ProtobufCMessageDescriptor nanoem__project__motion__descriptor =
   (ProtobufCMessageInit) nanoem__project__motion__init,
   NULL,NULL,NULL    /* reserved[123] */
 };
-static const ProtobufCFieldDescriptor nanoem__project__material_effect_attachment__field_descriptors[4] =
+static const protobuf_c_boolean nanoem__project__material_effect_attachment__enabled__default_value = 1;
+static const protobuf_c_boolean nanoem__project__material_effect_attachment__use_default__default_value = 0;
+static const ProtobufCFieldDescriptor nanoem__project__material_effect_attachment__field_descriptors[7] =
 {
   {
     "offset",
@@ -2419,17 +2421,56 @@ static const ProtobufCFieldDescriptor nanoem__project__material_effect_attachmen
     0,             /* flags */
     0,NULL,NULL    /* reserved1,reserved2, etc */
   },
+  {
+    "render_target",
+    5,
+    PROTOBUF_C_LABEL_OPTIONAL,
+    PROTOBUF_C_TYPE_STRING,
+    0,   /* quantifier_offset */
+    offsetof(Nanoem__Project__MaterialEffectAttachment, render_target),
+    NULL,
+    NULL,
+    0,             /* flags */
+    0,NULL,NULL    /* reserved1,reserved2, etc */
+  },
+  {
+    "enabled",
+    6,
+    PROTOBUF_C_LABEL_OPTIONAL,
+    PROTOBUF_C_TYPE_BOOL,
+    offsetof(Nanoem__Project__MaterialEffectAttachment, has_enabled),
+    offsetof(Nanoem__Project__MaterialEffectAttachment, enabled),
+    NULL,
+    &nanoem__project__material_effect_attachment__enabled__default_value,
+    0,             /* flags */
+    0,NULL,NULL    /* reserved1,reserved2, etc */
+  },
+  {
+    "use_default",
+    7,
+    PROTOBUF_C_LABEL_OPTIONAL,
+    PROTOBUF_C_TYPE_BOOL,
+    offsetof(Nanoem__Project__MaterialEffectAttachment, has_use_default),
+    offsetof(Nanoem__Project__MaterialEffectAttachment, use_default),
+    NULL,
+    &nanoem__project__material_effect_attachment__use_default__default_value,
+    0,             /* flags */
+    0,NULL,NULL    /* reserved1,reserved2, etc */
+  },
 };
 static const unsigned nanoem__project__material_effect_attachment__field_indices_by_name[] = {
+  5,   /* field[5] = enabled */
   3,   /* field[3] = file_checksum */
   2,   /* field[2] = file_uri */
   0,   /* field[0] = offset */
   1,   /* field[1] = path_for_legacy_compatibility */
+  4,   /* field[4] = render_target */
+  6,   /* field[6] = use_default */
 };
 static const ProtobufCIntRange nanoem__project__material_effect_attachment__number_ranges[1 + 1] =
 {
   { 1, 0 },
-  { 0, 4 }
+  { 0, 7 }
 };
 const ProtobufCMessageDescriptor nanoem__project__material_effect_attachment__descriptor =
 {
@@ -2439,7 +2480,7 @@ const ProtobufCMessageDescriptor nanoem__project__material_effect_attachment__de
   "Nanoem__Project__MaterialEffectAttachment",
   "nanoem.project",
   sizeof(Nanoem__Project__MaterialEffectAttachment),
-  4,
+  7,
   nanoem__project__material_effect_attachment__field_descriptors,
   nanoem__project__material_effect_attachment__field_indices_by_name,
   1,  nanoem__project__material_effect_attachment__number_ranges,
@@ -2601,7 +2642,7 @@ const ProtobufCMessageDescriptor nanoem__project__accessory__descriptor =
   (ProtobufCMessageInit) nanoem__project__accessory__init,
   NULL,NULL,NULL    /* reserved[123] */
 };
-static const ProtobufCFieldDescriptor nanoem__project__model__field_descriptors[11] =
+static const ProtobufCFieldDescriptor nanoem__project__model__field_descriptors[12] =
 {
   {
     "annotations",
@@ -2735,6 +2776,18 @@ static const ProtobufCFieldDescriptor nanoem__project__model__field_descriptors[
     0,             /* flags */
     0,NULL,NULL    /* reserved1,reserved2, etc */
   },
+  {
+    "material_effect_overrides",
+    12,
+    PROTOBUF_C_LABEL_REPEATED,
+    PROTOBUF_C_TYPE_MESSAGE,
+    offsetof(Nanoem__Project__Model, n_material_effect_overrides),
+    offsetof(Nanoem__Project__Model, material_effect_overrides),
+    &nanoem__project__material_effect_attachment__descriptor,
+    NULL,
+    0,             /* flags */
+    0,NULL,NULL    /* reserved1,reserved2, etc */
+  },
 };
 static const unsigned nanoem__project__model__field_indices_by_name[] = {
   0,   /* field[0] = annotations */
@@ -2744,6 +2797,7 @@ static const unsigned nanoem__project__model__field_indices_by_name[] = {
   6,   /* field[6] = include_paths */
   3,   /* field[3] = is_active */
   8,   /* field[8] = material_effect_attachments */
+  11,   /* field[11] = material_effect_overrides */
   7,   /* field[7] = model_handle */
   1,   /* field[1] = name */
   2,   /* field[2] = path_for_legacy_compatibility */
@@ -2752,7 +2806,7 @@ static const unsigned nanoem__project__model__field_indices_by_name[] = {
 static const ProtobufCIntRange nanoem__project__model__number_ranges[1 + 1] =
 {
   { 1, 0 },
-  { 0, 11 }
+  { 0, 12 }
 };
 const ProtobufCMessageDescriptor nanoem__project__model__descriptor =
 {
@@ -2762,7 +2816,7 @@ const ProtobufCMessageDescriptor nanoem__project__model__descriptor =
   "Nanoem__Project__Model",
   "nanoem.project",
   sizeof(Nanoem__Project__Model),
-  11,
+  12,
   nanoem__project__model__field_descriptors,
   nanoem__project__model__field_indices_by_name,
   1,  nanoem__project__model__number_ranges,

@@ -1444,7 +1444,7 @@ Project::loadEffectFromSource(
     nanoem_parameter_assert(!baseURI.isEmpty(), "must NOT be empty");
     nanoem_parameter_assert(effect, "must not be nullptr");
     const URI &resolvedURI = Effect::resolveSourceURI(m_fileManager, baseURI);
-    if (loadResolvedEffectFromSource(resolvedURI, effect, enableCache, progress, error)) {
+    if (loadResolvedEffectFromSource(resolvedURI, effect, effect::kAttachmentTypeNone, enableCache, progress, error)) {
         sourceURI = resolvedURI;
         return true;
     }
@@ -1452,8 +1452,8 @@ Project::loadEffectFromSource(
 }
 
 bool
-Project::loadResolvedEffectFromSource(
-    const URI &resolvedURI, Effect *effect, bool enableCache, Progress &progress, Error &error)
+Project::loadResolvedEffectFromSource(const URI &resolvedURI, Effect *effect, effect::AttachmentType type,
+    bool enableCache, Progress &progress, Error &error)
 {
     bool succeeded = false;
     ByteArray output;
@@ -1464,7 +1464,7 @@ Project::loadResolvedEffectFromSource(
             effect->setName(resolvedURI.lastPathComponent());
             if (effect->load(output, progress, error)) {
                 effect->setFileURI(resolvedURI);
-                succeeded = effect->upload(effect::kAttachmentTypeNone, progress, error);
+                succeeded = effect->upload(type, progress, error);
             }
             if (succeeded && enableCache && !hitCache) {
                 setSourceEffectCache(resolvedURI, output, error);
@@ -7631,7 +7631,8 @@ Project::loadAttachedDrawableEffect(IDrawable *drawable, bool enableSourceCache,
         effect = createEffect();
         const bool loaded = sourceURI.isEmpty()
             ? loadEffectFromBinary(resolvedURI, effect, progress, error)
-            : loadResolvedEffectFromSource(resolvedURI, effect, enableSourceCache, progress, error);
+            : loadResolvedEffectFromSource(
+                  resolvedURI, effect, effect::kAttachmentTypeNone, enableSourceCache, progress, error);
         if (!loaded || error.isCancelled() || error.hasReason()) {
             destroyDetachedEffect(effect);
             return false;

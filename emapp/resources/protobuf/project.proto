@@ -142,6 +142,9 @@ message MaterialEffectAttachment {
   required string path_for_legacy_compatibility = 2;
   optional URI file_uri = 3;
   optional bytes file_checksum = 4;
+  optional string render_target = 5;
+  optional bool enabled = 6 [default = true];
+  optional bool use_default = 7 [default = false];
 };
 
 message Accessory {
@@ -169,6 +172,8 @@ message Model {
   repeated MaterialEffectAttachment material_effect_attachments = 9;
   optional URI file_uri = 10;
   optional bytes file_checksum = 11;
+  // Old readers assume every entry in field 9 is a Main shader with a URI.
+  repeated MaterialEffectAttachment material_effect_overrides = 12;
 };
 
 message OffscreenRenderTargetEffect {

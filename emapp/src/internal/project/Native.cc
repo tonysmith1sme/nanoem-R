@@ -210,7 +210,6 @@ struct Native::Context {
         Project::IDiagnostics *diagnostics);
     void loadAllAccessories(const Nanoem__Project__Project *p, Project::DrawableList &drawableOrderList,
         HandleMap &handles, FileType fileType, Error &error, Project::IDiagnostics *diagnostics);
-    bool attachModelMaterialEffect(Model *model, Effect *effect, nanoem_rsize_t offset);
     void loadAllModelMaterialEffects(
         const Nanoem__Project__Model *m, Model *model, Error &error, Project::IDiagnostics *diagnostics);
     void loadModel(const Nanoem__Project__Model *m, Model *model, int numDrawables,
@@ -336,6 +335,7 @@ Native::Context::releaseMaterialEffectAttachment(
     if (attachment) {
         delete[] attachment->file_checksum.data;
         delete[] attachment->path_for_legacy_compatibility;
+        delete[] attachment->render_target;
         releaseURI(attachment->file_uri);
         nanoem_delete(attachment);
     }
@@ -380,6 +380,10 @@ Native::Context::releaseModel(Nanoem__Project__Model *model) NANOEM_DECL_NOEXCEP
         for (nanoem_rsize_t i = 0, numAttachments = model->n_material_effect_attachments; i < numAttachments; i++) {
             releaseMaterialEffectAttachment(model->material_effect_attachments[i]);
         }
+        for (nanoem_rsize_t i = 0; i < model->n_material_effect_overrides; ++i) {
+            releaseMaterialEffectAttachment(model->material_effect_overrides[i]);
+        }
+        delete[] model->material_effect_overrides;
         releaseURI(model->file_uri);
         delete[] model->file_checksum.data;
         delete[] model->material_effect_attachments;
@@ -938,57 +942,63 @@ Native::Context::loadAllAccessories(const Nanoem__Project__Project *p, Project::
     }
 }
 
-bool
-Native::Context::attachModelMaterialEffect(Model *model, Effect *effect, nanoem_rsize_t offset)
-{
-    nanoem_rsize_t numMaterials;
-    nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(model->data(), &numMaterials);
-    bool attached = false;
-    if (offset < numMaterials) {
-        model::Material *material = model::Material::cast(materials[offset]);
-        m_project->attachModelMaterialEffect(material, effect);
-        attached = true;
-    }
-    return attached;
-}
-
 void
 Native::Context::loadAllModelMaterialEffects(
     const Nanoem__Project__Model *m, Model *model, Error &error, Project::IDiagnostics *diagnostics)
 {
-    Progress progress(m_project, m->n_material_effect_attachments);
-    size_t numMaterialEffectAttachmentsSucceeded = 0;
-    bool isAbsolutePath = true;
-    for (nanoem_rsize_t i = 0, numMaterialEffectAttachments = m->n_material_effect_attachments;
-         i < numMaterialEffectAttachments; i++) {
-        const Nanoem__Project__MaterialEffectAttachment *attachment = m->material_effect_attachments[i];
+    const size_t numMain = m->n_material_effect_attachments, total = numMain + m->n_material_effect_overrides;
+    Progress progress(m_project, total);
+    nanoem_rsize_t numMaterials;
+    auto materials = nanoemModelGetAllMaterialObjects(model->data(), &numMaterials);
+    for (size_t i = 0; i < total && !error.isCancelled(); ++i) {
+        const auto *attachment =
+            i < numMain ? m->material_effect_attachments[i] : m->material_effect_overrides[i - numMain];
+        if (attachment->offset >= numMaterials) {
+            continue;
+        }
+        model::Material *material = model::Material::cast(materials[attachment->offset]);
+        if (!material) {
+            continue;
+        }
+        const String target = i >= numMain && attachment->render_target ? String(attachment->render_target)
+                                                                        : Effect::kOffscreenOwnerNameMain;
+        if (target.empty()) {
+            continue;
+        }
+        material->setEffectEnabled(target, !attachment->has_enabled || attachment->enabled);
+        if (!attachment->file_uri) {
+            if (attachment->has_use_default && attachment->use_default) {
+                m_project->attachModelMaterialEffect(material, target, nullptr, true);
+            }
+            continue;
+        }
+        bool isAbsolutePath = true;
         const URI fileURI(toURI(attachment->file_uri, m_project->fileURI(), isAbsolutePath));
-        if (testFileContentDigest(fileURI, attachment->file_checksum, error)) {
-            Effect *effect = m_project->findEffect(fileURI);
-            if (effect) {
-                attachModelMaterialEffect(model, effect, attachment->offset);
-                numMaterialEffectAttachmentsSucceeded++;
+        if (fileURI.isEmpty()) {
+            continue;
+        }
+        if (!testFileContentDigest(fileURI, attachment->file_checksum, error)) {
+            if (diagnostics) {
+                diagnostics->addDigestMismatchFileURI(fileURI);
             }
-            else {
-                URI sourceURI;
-                effect = m_project->createEffect();
-                bool attached = false;
-                if (m_project->loadEffectFromSource(fileURI, effect, sourceURI, progress, error)) {
-                    effect->setFileURI(sourceURI);
-                    attached = attachModelMaterialEffect(model, effect, attachment->offset);
-                    numMaterialEffectAttachmentsSucceeded++;
-                }
-                if (!attached) {
-                    m_project->destroyEffect(effect);
-                }
+            continue;
+        }
+        Effect *effect = m_project->findEffect(fileURI);
+        if (!effect) {
+            const auto type = target == Effect::kOffscreenOwnerNameMain ? effect::kAttachmentTypeMaterial
+                                                                       : effect::kAttachmentTypeOffscreenPassive;
+            effect = m_project->createEffect();
+            // Per-material programs must not implicitly clear the viewport when reloaded from a project.
+            if (!m_project->loadResolvedEffectFromSource(
+                    fileURI, effect, type, m_project->isCompiledEffectCacheEnabled(), progress, error)) {
+                m_project->destroyEffect(effect);
+                continue;
             }
         }
-        else if (diagnostics) {
-            diagnostics->addDigestMismatchFileURI(fileURI);
+        m_project->attachModelMaterialEffect(material, target, effect);
+        if (isAbsolutePath) {
+            m_project->setFilePathMode(Project::kFilePathModeAbsolute);
         }
-    }
-    if (isAbsolutePath && numMaterialEffectAttachmentsSucceeded > 0) {
-        m_project->setFilePathMode(Project::kFilePathModeAbsolute);
     }
 }
 
@@ -1739,35 +1749,62 @@ void
 Native::Context::saveAllModelMaterialAttachments(
     Nanoem__Project__Model *mo, Model *model, FileType fileType, Error &error)
 {
-    FileReaderScope scope(m_project->translator());
+    typedef Nanoem__Project__MaterialEffectAttachment Attachment;
+    typedef tinystl::vector<Attachment *, TinySTLAllocator> AttachmentList;
+    AttachmentList main, overrides;
     nanoem_rsize_t numMaterials;
-    nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(model->data(), &numMaterials);
-    if (numMaterials > 0) {
-        mo->n_material_effect_attachments = numMaterials;
-        mo->material_effect_attachments = new Nanoem__Project__MaterialEffectAttachment *[numMaterials];
-        nanoem_rsize_t numActualSaved = 0;
-        for (nanoem_rsize_t i = 0; i < numMaterials; i++) {
-            const model::Material *material = model::Material::cast(materials[i]);
-            if (const Effect *effect = material->effect()) {
-                const URI fileURI(effect->fileURI());
-                if (!fileURI.isEmpty()) {
-                    Nanoem__Project__MaterialEffectAttachment *attachment =
-                        mo->material_effect_attachments[numActualSaved++] =
-                            new Nanoem__Project__MaterialEffectAttachment;
-                    nanoem__project__material_effect_attachment__init(attachment);
-                    attachment->offset = i;
-                    copyString(attachment->path_for_legacy_compatibility, "");
-                    attachment->file_uri =
-                        newURI(m_project, fileURI, attachment->path_for_legacy_compatibility, fileType);
-                    if (fileType == kFileTypeData && !fileURI.isEmpty() && scope.open(fileURI, error)) {
-                        attachment->has_file_checksum = 1;
-                        calculateFileContentDigest(scope.reader(), attachment->file_checksum);
-                    }
+    auto materials = nanoemModelGetAllMaterialObjects(model->data(), &numMaterials);
+    for (nanoem_rsize_t i = 0; i < numMaterials; ++i) {
+        const model::Material *material = model::Material::cast(materials[i]);
+        if (!material) {
+            continue;
+        }
+        for (const auto &item : material->effectBindings()) {
+            const auto &binding = item.second;
+            const URI fileURI(binding.m_effect ? binding.m_effect->fileURI() : URI());
+            if (fileURI.isEmpty() && !binding.m_useDefault && binding.m_enabled) {
+                continue;
+            }
+            Attachment *attachment = nanoem_new(Attachment);
+            nanoem__project__material_effect_attachment__init(attachment);
+            attachment->offset = Inline::saturateInt32U(i);
+            copyString(attachment->path_for_legacy_compatibility, "");
+            if (!fileURI.isEmpty()) {
+                attachment->file_uri = newURI(m_project, fileURI, attachment->path_for_legacy_compatibility, fileType);
+                FileReaderScope scope(m_project->translator());
+                if (fileType == kFileTypeData && scope.open(fileURI, error)) {
+                    attachment->has_file_checksum = 1;
+                    calculateFileContentDigest(scope.reader(), attachment->file_checksum);
                 }
             }
+            if (!binding.m_enabled) {
+                attachment->has_enabled = 1;
+                attachment->enabled = false;
+            }
+            if (item.first == Effect::kOffscreenOwnerNameMain && attachment->file_uri) {
+                main.push_back(attachment);
+            }
+            else {
+                copyString(attachment->render_target, item.first);
+                if (binding.m_useDefault) {
+                    attachment->has_use_default = 1;
+                    attachment->use_default = true;
+                }
+                overrides.push_back(attachment);
+            }
         }
-        mo->n_material_effect_attachments = numActualSaved;
     }
+    auto store = [](const AttachmentList &items, size_t &count, Attachment **&attachments) {
+        count = items.size();
+        if (count) {
+            attachments = new Attachment *[count];
+            for (size_t i = 0; i < count; ++i) {
+                attachments[i] = items[i];
+            }
+        }
+    };
+    store(main, mo->n_material_effect_attachments, mo->material_effect_attachments);
+    store(overrides, mo->n_material_effect_overrides, mo->material_effect_overrides);
 }
 
 void

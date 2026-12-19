@@ -16,6 +16,35 @@
 using namespace nanoem;
 using namespace test;
 
+namespace {
+struct MaterialPassProbe {
+    static MaterialPassProbe *active;
+    sg::PFN_sgx_begin_pass m_begin;
+    int m_draws = 0, m_clears = 0;
+
+    MaterialPassProbe()
+        : m_begin(sg::begin_pass)
+    {
+        active = this;
+        sg::begin_pass = begin;
+    }
+    ~MaterialPassProbe()
+    {
+        sg::begin_pass = m_begin;
+        active = nullptr;
+    }
+    static void APIENTRY begin(sg_pass pass, const sg_pass_action *action)
+    {
+        ++active->m_draws;
+        if (action->colors[0].action == SG_ACTION_CLEAR || action->depth.action == SG_ACTION_CLEAR) {
+            ++active->m_clears;
+        }
+        active->m_begin(pass, action);
+    }
+};
+MaterialPassProbe *MaterialPassProbe::active = nullptr;
+} /* namespace anonymous */
+
 TEST_CASE("project_load_empty_pmm_should_error", "[emapp][project]")
 {
     TestScope scope;
@@ -76,7 +105,8 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
     TestScope scope;
     Error error;
     const URI uri = URI::createFromFilePath(NANOEM_TEST_OUTPUT_PATH "/import-layers.pmm");
-    ByteArray bytes;
+    const URI nativeURI = URI::createFromFilePath(NANOEM_TEST_OUTPUT_PATH "/import-layers.nmm");
+    ByteArray bytes, nativeBytes, defaultBytes;
     StringList files;
     auto write = [&](const char *name, const void *data, size_t size) {
         String path(NANOEM_TEST_OUTPUT_PATH "/");
@@ -121,7 +151,8 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
         write("import-layers.emm", emm, sizeof(emm) - 1);
         const char valid[] = "float4 vs(float4 p:POSITION):POSITION{return p;}\n"
                              "float4 ps():COLOR0{return 1;}\n"
-                             "technique T{pass P{VertexShader=compile vs_3_0 vs();PixelShader=compile ps_3_0 ps();}}";
+                             "technique T<string Script=\"RenderColorTarget0=;Pass=P;\";>"
+                             "{pass P{VertexShader=compile vs_3_0 vs();PixelShader=compile ps_3_0 ps();}}";
         const char owner[] = "texture2D Mask: OFFSCREENRENDERTARGET <\n"
                              "string DefaultEffect = \"self = hide; * = import-passive.fx;\"; >;\n"
                              "sampler2D MaskSampler = sampler_state { Texture = <Mask>; };\n"
@@ -178,6 +209,11 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
         CHECK(name(material->effectBinding("Mask").m_effect) == String("import-mask.fx"));
         CHECK_FALSE(material->effectBinding("Mask").m_enabled);
         CHECK(material->effectBindings().size() == 2);
+        project->setFileURI(nativeURI);
+        REQUIRE(project->saveAsBinary(nativeBytes, Project::kBinaryFormatNative, error));
+        project->attachModelMaterialEffect(material, "Mask", nullptr, true);
+        material->setEffectEnabled("Main", false);
+        REQUIRE(project->saveAsBinary(defaultBytes, Project::kBinaryFormatNative, error));
         project->attachModelMaterialEffect(material, "Mask", material->effect());
         CHECK_FALSE(material->effectBinding("Mask").m_enabled);
         CHECK(material->effectBinding("Mask").m_effect == material->effect());
@@ -186,6 +222,45 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
         CHECK_FALSE(material->effectBinding("Mask").m_effect);
         CHECK(name(material->effect()) == String("import-face.fx"));
         CHECK(material->effectBindings().size() == 1);
+    }
+    for (bool useDefault : { false, true }) {
+        ProjectPtr context = scope.createProject();
+        Project *project = context->m_project;
+        project->setFileURI(nativeURI);
+        const bool loaded = project->loadFromBinary(
+            useDefault ? defaultBytes : nativeBytes, Project::kBinaryFormatNative, error, nullptr);
+        INFO(error.reasonConstString());
+        REQUIRE(loaded);
+        REQUIRE(project->allModels()->size() == 1);
+        Model *model = project->allModels()->front();
+        nanoem_rsize_t numMaterials = 0;
+        auto materials = nanoemModelGetAllMaterialObjects(model->data(), &numMaterials);
+        REQUIRE(numMaterials == 1);
+        model::Material *material = model::Material::cast(materials[0]);
+        REQUIRE(material);
+        REQUIRE(material->effect());
+        CHECK(material->effect()->fileURI().lastPathComponent() == String("import-face.fx"));
+        CHECK(material->effectBinding("Main").m_enabled == !useDefault);
+        const auto &mask = material->effectBinding("Mask");
+        CHECK_FALSE(mask.m_enabled);
+        CHECK(mask.m_useDefault == useDefault);
+        if (useDefault) {
+            CHECK_FALSE(mask.m_effect);
+        }
+        else {
+            REQUIRE(mask.m_effect);
+            CHECK(mask.m_effect->fileURI().lastPathComponent() == String("import-mask.fx"));
+        }
+        // Restoring a material's RenderColorTarget0= must not erase previously drawn subsets.
+        model->setVisible(true);
+        model->setOffscreenPassiveRenderTargetEffectEnabled("Main", true);
+        project->setCurrentRenderPass(project->viewportPrimaryPass());
+        project->flushAllCommandBuffers();
+        MaterialPassProbe probe;
+        model->draw(IDrawable::kDrawTypeColor);
+        project->flushAllCommandBuffers();
+        CHECK(probe.m_clears == 0);
+        CHECK((probe.m_draws > 0) == !useDefault);
     }
     for (const String &file : files) {
         scope.deleteFile(file.c_str());

@@ -32,7 +32,7 @@ static const char kScriptKeyLiteral[] = "Script";
 static const char kDrawGeometryValueLiteral[] = "Geometry";
 static const char kDrawBufferValueLiteral[] = "Buffer";
 
-enum AttachmentType {
+enum AttachmentType : int {
     kAttachmentTypeFirstEnum,
     kAttachmentTypeNone = kAttachmentTypeFirstEnum,
     kAttachmentTypeOffscreenPassive,

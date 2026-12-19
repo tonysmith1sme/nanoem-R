@@ -341,10 +341,15 @@ struct  Nanoem__Project__MaterialEffectAttachment
   Nanoem__Project__URI *file_uri;
   protobuf_c_boolean has_file_checksum;
   ProtobufCBinaryData file_checksum;
+  char *render_target;
+  protobuf_c_boolean has_enabled;
+  protobuf_c_boolean enabled;
+  protobuf_c_boolean has_use_default;
+  protobuf_c_boolean use_default;
 };
 #define NANOEM__PROJECT__MATERIAL_EFFECT_ATTACHMENT__INIT \
  { PROTOBUF_C_MESSAGE_INIT (&nanoem__project__material_effect_attachment__descriptor) \
-    , 0, NULL, NULL, 0, {0,NULL} }
+    , 0, NULL, NULL, 0, {0,NULL}, NULL, 0, 1, 0, 0 }
 
 
 struct  Nanoem__Project__Accessory
@@ -390,10 +395,15 @@ struct  Nanoem__Project__Model
   Nanoem__Project__URI *file_uri;
   protobuf_c_boolean has_file_checksum;
   ProtobufCBinaryData file_checksum;
+  /*
+   * Old readers assume every entry in field 9 is a Main shader with a URI.
+   */
+  size_t n_material_effect_overrides;
+  Nanoem__Project__MaterialEffectAttachment **material_effect_overrides;
 };
 #define NANOEM__PROJECT__MODEL__INIT \
  { PROTOBUF_C_MESSAGE_INIT (&nanoem__project__model__descriptor) \
-    , 0,NULL, NULL, NULL, 0, 0, 0, 0,NULL, 0, 0, 0,NULL, NULL, 0, {0,NULL} }
+    , 0,NULL, NULL, NULL, 0, 0, 0, 0,NULL, 0, 0, 0,NULL, NULL, 0, {0,NULL}, 0,NULL }
 
 
 struct  Nanoem__Project__OffscreenRenderTargetEffect__Attachment
