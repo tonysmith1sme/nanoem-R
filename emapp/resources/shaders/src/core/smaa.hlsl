@@ -450,21 +450,8 @@ float4 blendNeighbors(float2 uv)
     float2 weights = horizontal ? a.xz : a.yw;
     float total = weights.x + weights.y;
     // A flat pixel has zero offsets. Both taps then address the center.
-    float4 color = lerp(readSource(uv - direction * weights.y), readSource(uv + direction * weights.x),
+    return lerp(readSource(uv - direction * weights.y), readSource(uv + direction * weights.x),
         weights.x / max(total, 1e-5));
-
-    // Recover fine texture contrast without sharpening silhouettes or undoing SMAA coverage.
-    float2 dx = float2(u_metrics.x, 0.0);
-    float2 dy = float2(0.0, u_metrics.y);
-    float4 neighbors = float4(luma(uv - dx), luma(uv + dx), luma(uv - dy), luma(uv + dy));
-    float center = dot(color.rgb, float3(0.2126, 0.7152, 0.0722));
-    float2 lo = min(neighbors.xy, neighbors.zw);
-    float2 hi = max(neighbors.xy, neighbors.zw);
-    float contrast = max(center, max(hi.x, hi.y)) - min(center, min(lo.x, lo.y));
-    float gain = 0.55 * (1.0 - smoothstep(0.12, 0.45, contrast)) * saturate(1.0 - total);
-    float detail = clamp((center - dot(neighbors, float4(0.25, 0.25, 0.25, 0.25))) * gain, -0.035, 0.035);
-    color.rgb += (saturate(color.rgb + detail) - saturate(color.rgb)) * saturate(color.a);
-    return color;
 }
 
 // A 1.5x output footprint overlaps at most three source texels per axis.
