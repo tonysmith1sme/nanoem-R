@@ -791,20 +791,23 @@ FileUtils::timestamp(const char *filePath) NANOEM_DECL_NOEXCEPT
 #if BX_PLATFORM_WINDOWS
     MutableWideString newPath;
     StringUtils::getWideCharString(filePath, newPath);
-    FILETIME time;
-    GetFileTime(newPath.data(), nullptr, nullptr, &time);
-    ULARGE_INTEGER ul;
-    ul.HighPart = time.dwHighDateTime;
-    ul.LowPart = time.dwLowDateTime;
-    value = ul.QuadPart;
+    WIN32_FILE_ATTRIBUTE_DATA attributes;
+    if (GetFileAttributesExW(newPath.data(), GetFileExInfoStandard, &attributes)) {
+        ULARGE_INTEGER ul;
+        ul.HighPart = attributes.ftLastWriteTime.dwHighDateTime;
+        ul.LowPart = attributes.ftLastWriteTime.dwLowDateTime;
+        value = ul.QuadPart;
+    }
 #elif BX_PLATFORM_OSX || BX_PLATFORM_IOS
     struct stat st;
-    ::stat(filePath, &st);
-    value = static_cast<nanoem_u64_t>(st.st_mtimespec.tv_sec) * 1000000000 + st.st_mtimespec.tv_nsec;
+    if (::stat(filePath, &st) == 0) {
+        value = static_cast<nanoem_u64_t>(st.st_mtimespec.tv_sec) * 1000000000 + st.st_mtimespec.tv_nsec;
+    }
 #elif BX_PLATFORM_LINUX
     struct stat st;
-    ::stat(filePath, &st);
-    value = st.st_mtim.tv_sec * 1000000000 + st.st_mtim.tv_nsec;
+    if (::stat(filePath, &st) == 0) {
+        value = static_cast<nanoem_u64_t>(st.st_mtim.tv_sec) * 1000000000 + st.st_mtim.tv_nsec;
+    }
 #endif
     return value;
 }

@@ -11,6 +11,15 @@
 using namespace nanoem;
 using namespace test;
 
+TEST_CASE("fileutils_timestamp_reads_the_last_write_time_by_path", "[emapp][misc]")
+{
+    const char *source = NANOEM_TEST_FIXTURE_PATH "/effects/main.fx";
+    const nanoem_u64_t timestamp = FileUtils::timestamp(source);
+    CHECK(timestamp > 0);
+    CHECK(FileUtils::timestamp(URI::createFromFilePath(source)) == timestamp);
+    CHECK(FileUtils::timestamp(NANOEM_TEST_FIXTURE_PATH "/effects/missing-file.fx") == 0);
+}
+
 TEST_CASE("fileutils_canonicalize_path_separator", "[emapp][misc]")
 {
     String result;
