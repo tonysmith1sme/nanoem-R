@@ -448,6 +448,7 @@ if(NOT NANOEM_MINIMAL)
     catch_discover_tests(nanoem_test)
     if(TARGET fx9)
       add_executable(fx9_test ${PROJECT_SOURCE_DIR}/dependencies/fx9/test/main.cc
+                              ${PROJECT_SOURCE_DIR}/dependencies/fx9/test/dx9ms.cc
                               ${PROJECT_SOURCE_DIR}/dependencies/fx9/test/state.cc
                               ${PROJECT_SOURCE_DIR}/dependencies/fx9/test/syntax.cc)
       set_property(TARGET fx9_test PROPERTY CXX_STANDARD 11)

@@ -148,6 +148,7 @@ endif()
 option(FX9_ENABLE_TEST "Enable building fx9 unit test option." OFF)
 if(FX9_ENABLE_TEST AND EXISTS ${FX9_DEPENDENCIES_PATH}/catch2/single_include/catch2/catch.hpp)
   add_executable(fx9_test ${CMAKE_CURRENT_SOURCE_DIR}/test/main.cc
+                         ${CMAKE_CURRENT_SOURCE_DIR}/test/dx9ms.cc
                          ${CMAKE_CURRENT_SOURCE_DIR}/test/state.cc
                          ${CMAKE_CURRENT_SOURCE_DIR}/test/syntax.cc)
   set_property(TARGET fx9_test APPEND PROPERTY CXX_STANDARD ${fx9_cxx_standard})

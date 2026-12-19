@@ -251,8 +251,10 @@ decodeTextSource(const char *data, size_t size)
     return std::string(data, size);
 }
 
-static void
-getDefaultResourceLimit(TBuiltInResource &resources)
+} /* namespace anonymous */
+
+void
+fx9::pipeline::EffectPipeline::getDefaultResourceLimit(TBuiltInResource &resources)
 {
     /* values from StandAlone/ResourceLimits.cpp */
     resources = { /* .MaxLights = */ 32,
@@ -362,6 +364,8 @@ getDefaultResourceLimit(TBuiltInResource &resources)
             /* .generalConstantMatrixVectorIndexing = */ 1,
         } };
 }
+
+namespace {
 
 static std::string
 trimFragColorVariable(const std::string &source)

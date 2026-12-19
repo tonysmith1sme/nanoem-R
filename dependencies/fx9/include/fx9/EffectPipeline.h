@@ -106,6 +106,11 @@ public:
     EffectPipeline(EProfile profile, EShMessages messages);
     ~EffectPipeline();
 
+    // Input is a serialized fx9.effect.dx9ms.Pass. The returned fx9.effect.Pass
+    // supplies Metal shader bodies only. The host retains the legacy metadata.
+    static bool translateDX9MSPassToMetal(
+        const uint8_t *data, size_t size, std::vector<uint8_t> &output, std::string &error);
+
     bool compile(const char *path, EffectProduct &effectProduct);
     bool compile(const std::string &source, const char *filename, EffectProduct &effectProduct);
     void addIncludeSource(const std::string &filePath, const std::string &sourceData);
@@ -136,6 +141,7 @@ public:
     template <typename TType> TType **allocateArray(size_t numItems);
 
 private:
+    static void getDefaultResourceLimit(TBuiltInResource &resources);
     using Convertions = std::unordered_map<std::string, uint32_t>;
     using InstructionList = std::vector<uint32_t>;
 
