@@ -14,6 +14,7 @@
 #include "emapp/ICamera.h"
 #include "emapp/Model.h"
 #include "emapp/StringUtils.h"
+#include "emapp/internal/SkinningMorphData.h"
 #include "emapp/model/Vertex.h"
 #include "emapp/private/CommonInclude.h"
 
@@ -171,8 +172,10 @@ D3D11SkinDeformerFactory::Deformer::~Deformer()
     COMInline::safeRelease(m_outputBuffersView[1]);
     COMInline::safeRelease(m_matrixBuffer);
     COMInline::safeRelease(m_matrixBufferView);
-    COMInline::safeRelease(m_vertexBuffer);
-    COMInline::safeRelease(m_vertexBufferView);
+    COMInline::safeRelease(m_morphDeltaBufferView);
+    COMInline::safeRelease(m_morphDeltaBuffer);
+    COMInline::safeRelease(m_morphOffsetBufferView);
+    COMInline::safeRelease(m_morphOffsetBuffer);
     COMInline::safeRelease(m_sdefBuffer);
     COMInline::safeRelease(m_sdefBufferView);
     COMInline::safeRelease(m_morphWeightBufferView);
@@ -186,15 +189,11 @@ D3D11SkinDeformerFactory::Deformer::create(const sg_buffer_desc &desc, int buffe
     Error error;
     if (!m_inputBufferView) {
         createInputBuffer(desc, error);
+        createSdefBuffer(error);
+        createMorphBuffers(error);
     }
     if (!m_outputBuffersView[bufferIndex]) {
         createOutputBuffer(desc, bufferIndex, error);
-    }
-    if (!m_sdefBufferView) {
-        createSdefBuffer(error);
-    }
-    if (!m_vertexBufferView) {
-        createVertexBuffer(error);
     }
     sg_buffer_desc d(desc);
     d.d3d11_buffer = (const void *) m_outputBuffers[bufferIndex];
@@ -235,11 +234,11 @@ D3D11SkinDeformerFactory::Deformer::execute(int bufferIndex)
     {
         struct {
             uint32_t m_numVertices;
-            uint32_t m_numMaxMorphItems;
+            uint32_t m_hasMorphDeltas;
             float m_edgeScaleFactor;
             uint32_t m_padding;
-        } data = { Inline::saturateInt32U(numVertices), Inline::saturateInt32U(m_numMaxMorphItems), m_model->edgeSize(),
-            0 };
+        } data = { Inline::saturateInt32U(numVertices), m_morphOffsetBufferView && m_morphDeltaBufferView ? 1u : 0u,
+            m_model->edgeSize(), 0 };
         if (!m_constantBuffer) {
             ID3D11Device *device = m_parent->m_device;
             D3D11_BUFFER_DESC bufferDesc = {};
@@ -257,11 +256,9 @@ D3D11SkinDeformerFactory::Deformer::execute(int bufferIndex)
     ID3D11DeviceContext *context = m_parent->m_context;
     context->CSSetShader(m_parent->m_shader, nullptr, 0);
     context->CSSetConstantBuffers(0, 1, &m_constantBuffer);
-    context->CSSetShaderResources(0, 1, &m_inputBufferView);
-    context->CSSetShaderResources(1, 1, &m_matrixBufferView);
-    context->CSSetShaderResources(2, 1, &m_vertexBufferView);
-    context->CSSetShaderResources(3, 1, &m_sdefBufferView);
-    context->CSSetShaderResources(4, 1, &m_morphWeightBufferView);
+    ID3D11ShaderResourceView *views[] = { m_inputBufferView, m_matrixBufferView, m_morphDeltaBufferView,
+        m_sdefBufferView, m_morphWeightBufferView, m_morphOffsetBufferView };
+    context->CSSetShaderResources(0, BX_COUNTOF(views), views);
     context->CSSetUnorderedAccessViews(0, 1, &m_outputBuffersView[bufferIndex], nullptr);
     UINT numThreads = UINT((numVertices + 255) / 256);
     context->Dispatch(numThreads, 1, 1);
@@ -451,80 +448,45 @@ D3D11SkinDeformerFactory::Deformer::createMorphWeightBuffer(nanoem_rsize_t numMo
 }
 
 void
-D3D11SkinDeformerFactory::Deformer::createVertexBuffer(Error &error)
+D3D11SkinDeformerFactory::Deformer::createImmutableBuffer(const void *data, nanoem_u32_t count, nanoem_u32_t stride,
+    const char *label, ID3D11Buffer *&buffer, ID3D11ShaderResourceView *&view, Error &error)
 {
-    typedef tinystl::pair<const nanoem_model_morph_t *, const nanoem_model_morph_vertex_t *> VertexMorphPair;
-    typedef tinystl::vector<VertexMorphPair, TinySTLAllocator> MorphPairList;
-    tinystl::vector<MorphPairList, TinySTLAllocator> vertex2morphs;
-    nanoem_rsize_t numVertices;
-    auto vetices = nanoemModelGetAllVertexObjects(m_model->data(), &numVertices);
-    {
-        nanoem_rsize_t numMorphs;
-        auto morphs = nanoemModelGetAllMorphObjects(m_model->data(), &numMorphs);
-        vertex2morphs.resize(numVertices);
-        for (nanoem_rsize_t i = 0; i < numMorphs; i++) {
-            const nanoem_model_morph_t *morphPtr = morphs[i];
-            switch (nanoemModelMorphGetType(morphPtr)) {
-            case NANOEM_MODEL_MORPH_TYPE_VERTEX: {
-                nanoem_rsize_t numItems;
-                auto items = nanoemModelMorphGetAllVertexMorphObjects(morphPtr, &numItems);
-                for (nanoem_rsize_t j = 0; j < numItems; j++) {
-                    auto itemPtr = items[j];
-                    auto vertexPtr = nanoemModelMorphVertexGetVertexObject(itemPtr);
-                    int index = nanoemModelObjectGetIndex(nanoemModelVertexGetModelObject(vertexPtr));
-                    vertex2morphs[index].push_back(
-                        tinystl::make_pair(morphPtr, static_cast<const nanoem_model_morph_vertex_t *>(itemPtr)));
-                }
-                break;
-            }
-            case NANOEM_MODEL_MORPH_TYPE_UVA1:
-            case NANOEM_MODEL_MORPH_TYPE_UVA2:
-            case NANOEM_MODEL_MORPH_TYPE_UVA3:
-            case NANOEM_MODEL_MORPH_TYPE_UVA4: {
-                break;
-            }
-            default:
-                break;
-            }
-        }
-        for (auto it = vertex2morphs.begin(), end = vertex2morphs.end(); it != end; ++it) {
-            m_numMaxMorphItems = glm::max(m_numMaxMorphItems, it->size());
-        }
+    if (stride == 0 || count > UINT32_MAX / stride) {
+        COMInline::wrapCall(E_INVALIDARG, error);
+        return;
     }
     ID3D11Device *device = m_parent->m_device;
-    D3D11_BUFFER_DESC bufferDesc = {};
-    const UINT numElements = glm::max(Inline::saturateInt32U(numVertices * m_numMaxMorphItems), 1u);
-    bufferDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    bufferDesc.StructureByteStride = sizeof(bx::simd128_t);
-    bufferDesc.ByteWidth = Inline::saturateInt32U(nanoem_rsize_t(numElements) * bufferDesc.StructureByteStride);
-    bufferDesc.Usage = D3D11_USAGE_IMMUTABLE;
-    bufferDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-    ByteArray bytes(bufferDesc.ByteWidth);
-    auto buffers = reinterpret_cast<bx::simd128_t *>(bytes.data());
-    size_t offset = 0;
-    for (auto it = vertex2morphs.begin(), end = vertex2morphs.end(); it != end; ++it) {
-        bx::simd128_t *item = &buffers[offset * m_numMaxMorphItems];
-        int i = 0;
-        for (auto it2 = it->begin(), end2 = it->end(); it2 != end2; ++it2, ++i) {
-            auto position = nanoemModelMorphVertexGetPosition(it2->second);
-            /* reserve index zero for non morph weight */
-            int index = nanoemModelObjectGetIndex(nanoemModelMorphGetModelObject(it2->first)) + 1;
-            item[i] = bx::simd_ld(position[0], position[1], position[2], float(index));
-        }
-        offset++;
-    }
-    const D3D11_SUBRESOURCE_DATA res = { bytes.data(), {} };
-    COMInline::wrapCall(device->CreateBuffer(&bufferDesc, &res, &m_vertexBuffer), error);
-    if (m_vertexBuffer) {
-        setLabel(m_vertexBuffer, "VertexBuffer", error);
+    D3D11_BUFFER_DESC desc = {};
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    desc.StructureByteStride = stride;
+    desc.ByteWidth = count * stride;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
+    const D3D11_SUBRESOURCE_DATA res = { data, 0, 0 };
+    COMInline::wrapCall(device->CreateBuffer(&desc, &res, &buffer), error);
+    if (buffer) {
+        setLabel(buffer, label, error);
         D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
         srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
         srvDesc.Format = DXGI_FORMAT_UNKNOWN;
-        srvDesc.Buffer.NumElements = numElements;
-        COMInline::wrapCall(device->CreateShaderResourceView(m_vertexBuffer, &srvDesc, &m_vertexBufferView), error);
-        if (m_vertexBufferView) {
-            setLabel(m_vertexBufferView, "VertexBufferView", error);
+        srvDesc.Buffer.NumElements = count;
+        COMInline::wrapCall(device->CreateShaderResourceView(buffer, &srvDesc, &view), error);
+        if (view) {
+            setLabel(view, label, error);
         }
+    }
+}
+
+void
+D3D11SkinDeformerFactory::Deformer::createMorphBuffers(Error &error)
+{
+    const internal::SkinningMorphData data(m_model->data());
+    static_assert(sizeof(internal::SkinningMorphData::Delta) == 24, "must match HLSL MorphDelta");
+    if (!data.m_deltas.empty()) {
+        createImmutableBuffer(data.m_deltas.data(), Inline::saturateInt32U(data.m_deltas.size()),
+            sizeof(data.m_deltas[0]), "MorphDeltas", m_morphDeltaBuffer, m_morphDeltaBufferView, error);
+        createImmutableBuffer(data.m_offsets.data(), Inline::saturateInt32U(data.m_offsets.size()),
+            sizeof(data.m_offsets[0]), "MorphOffsets", m_morphOffsetBuffer, m_morphOffsetBufferView, error);
     }
 }
 
@@ -533,34 +495,23 @@ D3D11SkinDeformerFactory::Deformer::createSdefBuffer(Error &error)
 {
     nanoem_rsize_t numVertices;
     auto vertices = nanoemModelGetAllVertexObjects(m_model->data(), &numVertices);
-    ID3D11Device *device = m_parent->m_device;
-    D3D11_BUFFER_DESC bufferDesc = {};
-    bufferDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    bufferDesc.StructureByteStride = sizeof(bx::simd128_t) * 3;
-    bufferDesc.ByteWidth = Inline::saturateInt32U(numVertices * bufferDesc.StructureByteStride);
-    bufferDesc.Usage = D3D11_USAGE_IMMUTABLE;
-    bufferDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
-    ByteArray bytes(bufferDesc.ByteWidth);
-    bx::simd128_t *sdefPtr = reinterpret_cast<bx::simd128_t *>(bytes.data());
+    ByteArray bytes;
+    const nanoem_u32_t stride = sizeof(bx::simd128_t) * 3;
     for (nanoem_rsize_t i = 0; i < numVertices; i++) {
         const nanoem_model_vertex_t *vertex = vertices[i];
-        nanoem_rsize_t offset = i * 3;
-        memcpy(&sdefPtr[offset + 0], nanoemModelVertexGetSdefC(vertex), sizeof(*sdefPtr));
-        memcpy(&sdefPtr[offset + 1], nanoemModelVertexGetSdefR0(vertex), sizeof(*sdefPtr));
-        memcpy(&sdefPtr[offset + 2], nanoemModelVertexGetSdefR1(vertex), sizeof(*sdefPtr));
-    }
-    const D3D11_SUBRESOURCE_DATA res = { bytes.data(), {} };
-    COMInline::wrapCall(device->CreateBuffer(&bufferDesc, &res, &m_sdefBuffer), error);
-    if (m_sdefBuffer) {
-        setLabel(m_sdefBuffer, "SdefBuffer", error);
-        D3D11_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
-        srvDesc.ViewDimension = D3D11_SRV_DIMENSION_BUFFER;
-        srvDesc.Format = DXGI_FORMAT_UNKNOWN;
-        srvDesc.Buffer.NumElements = Inline::saturateInt32U(numVertices);
-        COMInline::wrapCall(device->CreateShaderResourceView(m_sdefBuffer, &srvDesc, &m_sdefBufferView), error);
-        if (m_sdefBufferView) {
-            setLabel(m_sdefBufferView, "SdefBufferView", error);
+        if (nanoemModelVertexGetType(vertex) == NANOEM_MODEL_VERTEX_TYPE_SDEF) {
+            if (bytes.empty()) {
+                bytes.resize(numVertices * stride, 0);
+            }
+            nanoem_u8_t *ptr = bytes.data() + i * stride;
+            memcpy(ptr, nanoemModelVertexGetSdefC(vertex), sizeof(bx::simd128_t));
+            memcpy(ptr + sizeof(bx::simd128_t), nanoemModelVertexGetSdefR0(vertex), sizeof(bx::simd128_t));
+            memcpy(ptr + sizeof(bx::simd128_t) * 2, nanoemModelVertexGetSdefR1(vertex), sizeof(bx::simd128_t));
         }
+    }
+    if (!bytes.empty()) {
+        createImmutableBuffer(bytes.data(), Inline::saturateInt32U(numVertices), stride, "SdefBuffer", m_sdefBuffer,
+            m_sdefBufferView, error);
     }
 }
 

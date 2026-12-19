@@ -32,7 +32,13 @@ RWByteAddressBuffer o_vertexBuffer : register(u0);
 uint4 c_arg : register(b0);
 VertexUnitBuffer u_vertexBuffer : register(t0);
 MatricesBuffer u_matricesBuffer : register(t1);
-VertexPositionDeltaBuffer u_vertexPositionDeltasBuffer : register(t2);
+struct MorphDelta {
+    float4 value;
+    uint weightIndex;
+    uint channel;
+};
+StructuredBuffer<MorphDelta> u_morphDeltas : register(t2);
+StructuredBuffer<uint> u_morphOffsets : register(t5);
 SdefUnitBuffer u_sdefBuffer : register(t3);
 MorphWeightBuffer u_morphWeightBuffer : register(t4);
 #endif
@@ -52,10 +58,11 @@ nanoemCSMain(const uint3 gid : SV_DispatchThreadID)
         return;
     }
     VertexUnit unit = u_vertexBuffer[index];
-    SdefUnit sdef = u_sdefBuffer[index];
     float3 vertexPositionDelta = 0;
+#if defined(GLSLANG)
+    SdefUnit sdef = u_sdefBuffer[index];
     uint numMorphDepths = c_arg.y;
-    [loop][allow_uav_condition]
+    [loop]
     for (uint i = 0; i < numMorphDepths; i++) {
         uint offset = index * numMorphDepths + i;
         float4 value = u_vertexPositionDeltasBuffer[offset];
@@ -65,6 +72,42 @@ nanoemCSMain(const uint3 gid : SV_DispatchThreadID)
             vertexPositionDelta += value.xyz * weight;
         }
     }
+#else
+    SdefUnit sdef = (SdefUnit)0;
+    if (uint(unit.m_info.y) == NANOEM_VERTEX_TYPE_SDEF) {
+        sdef = u_sdefBuffer[index];
+    }
+    if (c_arg.y != 0) {
+        uint first = u_morphOffsets[index];
+        uint end = u_morphOffsets[index + 1];
+        [loop][allow_uav_condition]
+        for (uint i = first; i < end; i++) {
+            MorphDelta delta = u_morphDeltas[i];
+            float weight = u_morphWeightBuffer[delta.weightIndex];
+            if (weight != 0) {
+                float4 value = delta.value * weight;
+                if (delta.channel == 0) {
+                    vertexPositionDelta += value.xyz;
+                }
+                else if (delta.channel == 1) {
+                    unit.m_texcoord += value;
+                }
+                else if (delta.channel == 2) {
+                    unit.m_uva[0] += value;
+                }
+                else if (delta.channel == 3) {
+                    unit.m_uva[1] += value;
+                }
+                else if (delta.channel == 4) {
+                    unit.m_uva[2] += value;
+                }
+                else if (delta.channel == 5) {
+                    unit.m_uva[3] += value;
+                }
+            }
+        }
+    }
+#endif
     performSkinning(sdef, vertexPositionDelta, unit);
     unit.m_edge.xyz = unit.m_position.xyz + (unit.m_normal.xyz * unit.m_info.xxx) * asfloat(c_arg.z);
 #if defined(GLSLANG)

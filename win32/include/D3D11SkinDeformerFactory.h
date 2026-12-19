@@ -60,7 +60,9 @@ private:
         void updateMorphWeightBuffer(Error &error);
         void createMatrixBuffer(nanoem_rsize_t numBones, Error &error);
         void createMorphWeightBuffer(nanoem_rsize_t numMorphs, Error &error);
-        void createVertexBuffer(Error &error);
+        void createMorphBuffers(Error &error);
+        void createImmutableBuffer(const void *data, nanoem_u32_t count, nanoem_u32_t stride, const char *label,
+            ID3D11Buffer *&buffer, ID3D11ShaderResourceView *&view, Error &error);
         void createSdefBuffer(Error &error);
 
         D3D11SkinDeformerFactory *m_parent;
@@ -72,8 +74,10 @@ private:
         ID3D11UnorderedAccessView *m_outputBuffersView[2] = { nullptr, nullptr };
         ID3D11Buffer *m_matrixBuffer = nullptr;
         ID3D11ShaderResourceView *m_matrixBufferView = nullptr;
-        ID3D11Buffer *m_vertexBuffer = nullptr;
-        ID3D11ShaderResourceView *m_vertexBufferView = nullptr;
+        ID3D11Buffer *m_morphDeltaBuffer = nullptr;
+        ID3D11ShaderResourceView *m_morphDeltaBufferView = nullptr;
+        ID3D11Buffer *m_morphOffsetBuffer = nullptr;
+        ID3D11ShaderResourceView *m_morphOffsetBufferView = nullptr;
         ID3D11Buffer *m_sdefBuffer = nullptr;
         ID3D11ShaderResourceView *m_sdefBufferView = nullptr;
         ID3D11Buffer *m_morphWeightBuffer = nullptr;
@@ -81,7 +85,6 @@ private:
         ID3D11Buffer *m_constantBuffer = nullptr;
         BoneList m_bones;
         MorphList m_morphs;
-        nanoem_rsize_t m_numMaxMorphItems = 0;
     };
 
     ID3D11Device *m_device = nullptr;

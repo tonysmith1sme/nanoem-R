@@ -7,6 +7,7 @@
 #include "../common.h"
 
 #include "emapp/Model.h"
+#include "emapp/internal/SkinningMorphData.h"
 #include "emapp/model/Vertex.h"
 #include "nanoem/ext/mutable.h"
 
@@ -176,4 +177,78 @@ TEST_CASE("model_vertex_preserves_tiled_uv_and_accumulates_each_morph_channel", 
     nanoemMutableModelMorphVertexDestroy(position);
     nanoemMutableModelMorphDestroy(mm);
     nanoemMutableModelVertexDestroy(mv);
+}
+
+TEST_CASE("model_vertex_sparse_skinning_offsets_keep_weights_and_uv_channels", "[emapp][model][morph]")
+{
+    test::TestScope scope;
+    auto context = scope.createProject();
+    Model *model = context->m_project->createModel();
+    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+    auto *mm = nanoemMutableModelCreateAsReference(model->data(), &status);
+    nanoemMutableModelSetFormatType(mm, NANOEM_MODEL_FORMAT_TYPE_PMX_2_1);
+    nanoemMutableModelSetAdditionalUVSize(mm, 4);
+    nanoem_rsize_t numVertices, numMorphs;
+    nanoemModelGetAllVertexObjects(model->data(), &numVertices);
+    nanoemModelGetAllMorphObjects(model->data(), &numMorphs);
+    REQUIRE(numVertices == 0);
+    REQUIRE(numMorphs == 0);
+    for (int i = 0; i < 4; ++i) {
+        auto *v = nanoemMutableModelVertexCreate(model->data(), &status);
+        nanoemMutableModelInsertVertexObject(mm, v, -1, &status);
+        nanoemMutableModelVertexDestroy(v);
+    }
+    auto vertices = nanoemModelGetAllVertexObjects(model->data(), &numVertices);
+    const internal::SkinningMorphData empty(model->data());
+    REQUIRE(empty.m_offsets.size() == 5);
+    CHECK(empty.m_offsets.back() == 0);
+    CHECK(empty.m_deltas.empty());
+    const nanoem_f32_t delta[] = { 0.25f, 0.5f, 1.0f, 2.0f };
+    const nanoem_model_morph_type_t types[] = { NANOEM_MODEL_MORPH_TYPE_MATERIAL, NANOEM_MODEL_MORPH_TYPE_VERTEX,
+        NANOEM_MODEL_MORPH_TYPE_TEXTURE, NANOEM_MODEL_MORPH_TYPE_UVA4 };
+    for (auto type : types) {
+        auto *morph = nanoemMutableModelMorphCreate(model->data(), &status);
+        nanoemMutableModelMorphSetType(morph, type);
+        if (type == NANOEM_MODEL_MORPH_TYPE_VERTEX) {
+            for (int i : { 3, 1, -1 }) {
+                auto *item = nanoemMutableModelMorphVertexCreate(morph, &status);
+                nanoemMutableModelMorphVertexSetVertexObject(item, i >= 0 ? vertices[i] : nullptr);
+                nanoemMutableModelMorphVertexSetPosition(item, delta);
+                nanoemMutableModelMorphInsertVertexMorphObject(morph, item, -1, &status);
+                REQUIRE(status == NANOEM_STATUS_SUCCESS);
+                nanoemMutableModelMorphVertexDestroy(item);
+            }
+        }
+        else if (type != NANOEM_MODEL_MORPH_TYPE_MATERIAL) {
+            auto *item = nanoemMutableModelMorphUVCreate(morph, &status);
+            nanoemMutableModelMorphUVSetVertexObject(item, vertices[1]);
+            nanoemMutableModelMorphUVSetPosition(item, delta);
+            nanoemMutableModelMorphInsertUVMorphObject(morph, item, -1, &status);
+            REQUIRE(status == NANOEM_STATUS_SUCCESS);
+            nanoemMutableModelMorphUVDestroy(item);
+        }
+        nanoemMutableModelInsertMorphObject(mm, morph, -1, &status);
+        REQUIRE(status == NANOEM_STATUS_SUCCESS);
+        nanoemMutableModelMorphDestroy(morph);
+    }
+    const internal::SkinningMorphData data(model->data());
+    REQUIRE(data.m_offsets.size() == 5);
+    CHECK(data.m_offsets[0] == 0);
+    CHECK(data.m_offsets[1] == 0);
+    CHECK(data.m_offsets[2] == 3);
+    CHECK(data.m_offsets[3] == 3);
+    CHECK(data.m_offsets[4] == 4);
+    REQUIRE(data.m_deltas.size() == 4);
+    CHECK(data.m_deltas[0].m_weightIndex == 2);
+    CHECK(data.m_deltas[0].m_channel == 0);
+    CHECK(data.m_deltas[0].m_value[2] == Approx(1.0f));
+    CHECK(data.m_deltas[1].m_weightIndex == 3);
+    CHECK(data.m_deltas[1].m_channel == 1);
+    CHECK(data.m_deltas[2].m_weightIndex == 4);
+    CHECK(data.m_deltas[2].m_channel == 5);
+    CHECK(data.m_deltas[2].m_value[3] == Approx(2.0f));
+    CHECK(data.m_deltas[3].m_weightIndex == 2);
+    CHECK(data.m_deltas[3].m_channel == 0);
+    nanoemMutableModelDestroy(mm);
+    context->m_project->destroyModel(model);
 }
