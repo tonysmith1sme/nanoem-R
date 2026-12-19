@@ -1035,6 +1035,8 @@ typedef sg_image(APIENTRY *PFN_sgx_alloc_image)(void);
 extern PFN_sgx_alloc_image alloc_image;
 typedef sg_image(APIENTRY *PFN_sgx_make_image)(const sg_image_desc *desc);
 extern PFN_sgx_make_image make_image;
+typedef sg_image(APIENTRY *PFN_sgx_make_image_view)(sg_image source, const sg_image_desc *desc);
+extern PFN_sgx_make_image_view make_image_view;
 typedef sg_image_desc(APIENTRY *PFN_sgx_query_image_defaults)(const sg_image_desc *desc);
 extern PFN_sgx_query_image_defaults query_image_defaults;
 typedef sg_image_desc(APIENTRY *PFN_sgx_query_image_desc)(sg_image img);

@@ -46,6 +46,7 @@ EXPORTS
     sgx_isvalid
     sgx_make_buffer
     sgx_make_image
+    sgx_make_image_view
     sgx_make_pass
     sgx_make_pipeline
     sgx_make_shader

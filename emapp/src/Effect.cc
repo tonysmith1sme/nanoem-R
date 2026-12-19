@@ -5103,7 +5103,11 @@ Effect::createOverrideImage(const String &name, const IImageView *image, bool mi
                 StringUtils::format(label, sizeof(label), "Effects/%s/%s", nameConstString(), suffix);
                 imageDescription.label = label;
             }
-            handle = sg::make_image(&imageDescription);
+            sg_image view = { SG_INVALID_ID };
+            if (sg::make_image_view && sg::query_backend() == SG_BACKEND_D3D11) {
+                view = sg::make_image_view(handle, &imageDescription);
+            }
+            handle = view.id != SG_INVALID_ID ? view : sg::make_image(&imageDescription);
             setImageLabel(handle, suffix);
             m_overridenImageHandles.insert(tinystl::make_pair(key, handle));
         }

@@ -23,7 +23,7 @@ sgx_make_shared_texture(const sg_image_desc *desc)
 {
     const sg_range *data = &desc->data.subimage[0][0];
     if (desc->render_target || desc->usage > SG_USAGE_IMMUTABLE || desc->type > SG_IMAGETYPE_2D ||
-        desc->num_mipmaps > 1 || desc->num_slices > 1 || desc->sample_count > 1 ||
+        desc->num_mipmaps > SG_MAX_MIPMAPS || desc->num_slices > 1 || desc->sample_count > 1 ||
         desc->d3d11_texture || desc->d3d11_shader_resource_view || !data->ptr ||
         data->size < 1024 * 1024 || data->size > UINT32_MAX || !g_sha256) {
         return sg_make_image(desc);
@@ -33,8 +33,14 @@ sgx_make_shared_texture(const sg_image_desc *desc)
     if (!BCRYPT_SUCCESS(BCryptCreateHash(g_sha256, &hash, NULL, 0, NULL, 0, 0))) {
         return sg_make_image(desc);
     }
-    const bool ok = BCRYPT_SUCCESS(BCryptHashData(hash, (PUCHAR)data->ptr, (ULONG)data->size, 0)) &&
-        BCRYPT_SUCCESS(BCryptFinishHash(hash, digest, sizeof(digest), 0));
+    const int levels = desc->num_mipmaps > 0 ? desc->num_mipmaps : 1;
+    bool ok = true;
+    for (int level = 0; level < levels && ok; ++level) {
+        const sg_range *range = &desc->data.subimage[0][level];
+        ok = range->ptr && range->size > 0 && range->size <= UINT32_MAX &&
+            BCRYPT_SUCCESS(BCryptHashData(hash, (PUCHAR)range->ptr, (ULONG)range->size, 0));
+    }
+    ok = ok && BCRYPT_SUCCESS(BCryptFinishHash(hash, digest, sizeof(digest), 0));
     BCryptDestroyHash(hash);
     if (!ok) {
         return sg_make_image(desc);
@@ -49,7 +55,8 @@ sgx_make_shared_texture(const sg_image_desc *desc)
             }
         }
         else if (image->cmn.width == desc->width && image->cmn.height == desc->height &&
-            image->cmn.pixel_format == desc->pixel_format && !memcmp(entry->digest, digest, sizeof(digest))) {
+            image->cmn.num_mipmaps == levels && image->cmn.pixel_format == desc->pixel_format &&
+            !memcmp(entry->digest, digest, sizeof(digest))) {
             sg_image_desc shared = *desc;
             memset(&shared.data, 0, sizeof(shared.data));
             shared.d3d11_texture = image->d3d11.tex2d;

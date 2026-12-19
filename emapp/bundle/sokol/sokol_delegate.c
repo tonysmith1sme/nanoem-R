@@ -135,6 +135,35 @@ sgx_make_image(const sg_image_desc *desc)
 #endif
 }
 
+/* An immutable model texture can have different sampler states in every MME pass.
+ * Injection gives each view its own references and sampler without copying texels. */
+SGX_API_DECL sg_image APIENTRY
+sgx_make_image_view(sg_image source, const sg_image_desc *desc)
+{
+#if defined(SOKOL_D3D11)
+    const _sg_image_t *image = _sg_lookup_image(&_sg.pools, source.id);
+    if (image && image->slot.state == SG_RESOURCESTATE_VALID && image->d3d11.tex2d && image->d3d11.srv &&
+        image->cmn.type == SG_IMAGETYPE_2D && image->cmn.usage == SG_USAGE_IMMUTABLE && !image->cmn.render_target &&
+        image->cmn.width == desc->width && image->cmn.height == desc->height &&
+        image->cmn.pixel_format == desc->pixel_format && image->cmn.num_mipmaps >= desc->num_mipmaps &&
+        !desc->render_target && desc->usage <= SG_USAGE_IMMUTABLE && desc->type <= SG_IMAGETYPE_2D &&
+        desc->sample_count <= 1 && desc->num_slices <= 1) {
+        sg_image_desc view = *desc;
+        memset(&view.data, 0, sizeof(view.data));
+        view.d3d11_texture = image->d3d11.tex2d;
+        /* A non-mip sampler on a mipmapped texture must only see the base level. */
+        view.d3d11_shader_resource_view =
+            image->cmn.num_mipmaps == (desc->num_mipmaps > 0 ? desc->num_mipmaps : 1) ? image->d3d11.srv : NULL;
+        return sg_make_image(&view);
+    }
+#else
+    _SOKOL_UNUSED(source);
+    _SOKOL_UNUSED(desc);
+#endif
+    sg_image invalid = { SG_INVALID_ID };
+    return invalid;
+}
+
 SGX_API_DECL sg_shader APIENTRY
 sgx_make_shader(const sg_shader_desc *desc)
 {
