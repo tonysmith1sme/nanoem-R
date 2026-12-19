@@ -146,7 +146,8 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
         const char emm[] = "[Object]\nAcs1 = owner.x\nAcs2 = stock.x\nAcs3 = unassigned.x\nPmd4 = layer.pmx\n"
                            "[Effect]\nDefault = import-default.fx\nAcs1 = import-owner.fx\nAcs2 = none\n"
                            "Pmd4 = none\nPmd4.show = false\nPmd4[0] = import-face.fx\n"
-                           "[Effect@Mask]\nOwner = Acs1\nAcs2 = hide\nAcs3.show = false\nAcs3 = none\n"
+                           "[Effect@Mask]\nOwner = Pmd4@Mask\nAcs2 = import-shadow.fx\n"
+                           "[Effect@Mask(1)]\nOwner = Acs1\nAcs2 = hide\nAcs3.show = false\nAcs3 = none\n"
                            "Pmd4[0].show = false\nPmd4[0] = import-mask.fx\nPmd4[99999] = import-face.fx\n"
                            "Pmd4[-1] = hide\nPmd4[bad].show = true\nPmd4[0]x = none\n";
         write("import-layers.emm", emm, sizeof(emm) - 1);
@@ -154,15 +155,18 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
                              "float4 ps():COLOR0{return 1;}\n"
                              "technique T<string Script=\"RenderColorTarget0=;Pass=P;\";>"
                              "{pass P{VertexShader=compile vs_3_0 vs();PixelShader=compile ps_3_0 ps();}}";
-        const char owner[] = "texture2D Mask: OFFSCREENRENDERTARGET <\n"
+        const char owner[] = "shared texture2D Mask: OFFSCREENRENDERTARGET <\n"
                              "string DefaultEffect = \"self = hide; * = import-passive.fx;\"; >;\n"
                              "sampler2D MaskSampler = sampler_state { Texture = <Mask>; };\n"
                              "float4 vs(float4 p:POSITION):POSITION{return p;}\n"
                              "float4 ps():COLOR0{return tex2D(MaskSampler, float2(0,0));}\n"
                              "technique T{pass P{VertexShader=compile vs_3_0 vs();PixelShader=compile ps_3_0 ps();}}";
         write("import-owner.fx", owner, sizeof(owner) - 1);
+        // The child declares its own private Mask despite the shared parent target.
+        const size_t prefix = sizeof("shared ") - 1;
+        write("import-passive.fx", owner + prefix, sizeof(owner) - 1 - prefix);
         for (const char *name :
-            { "stock.fx", "import-default.fx", "import-passive.fx", "import-face.fx", "import-mask.fx" }) {
+            { "stock.fx", "import-default.fx", "import-shadow.fx", "import-face.fx", "import-mask.fx" }) {
             write(name, valid, sizeof(valid) - 1);
         }
         internal::project::PMM pmm(project);
@@ -200,6 +204,9 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
         CHECK_FALSE(model->isOffscreenPassiveRenderTargetEffectEnabled("Main"));
         CHECK_FALSE(owner->isOffscreenPassiveRenderTargetEffectEnabled("Mask"));
         CHECK_FALSE(stock->isOffscreenPassiveRenderTargetEffectEnabled("Mask"));
+        String nested = Project::nestedOffscreenPrefix(model, "Mask");
+        nested.append("Mask");
+        CHECK(name(stock->findOffscreenPassiveRenderTargetEffect(nested)) == String("import-shadow.fx"));
         CHECK_FALSE(unassigned->isOffscreenPassiveRenderTargetEffectEnabled("Mask"));
         CHECK(unassigned->findOffscreenPassiveRenderTargetEffect("Mask"));
         CHECK(model->isOffscreenPassiveRenderTargetEffectEnabled("Mask"));
