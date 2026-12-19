@@ -109,11 +109,11 @@ struct FFmpegEncoder {
         , m_tempAudioBuffer(nullptr)
         , m_audioCodecID(defaultAudioCodecID())
         , m_videoCodecID(defaultVideoCodecID())
-        , m_videoEncoderImplementation(kVideoEncoderImplementationAuto)
+        , m_videoEncoderImplementation(kVideoEncoderImplementationSoftware)
         , m_videoPixelFormat(defaultVideoPixelFormat(m_videoCodecID))
         , m_videoBitrateMode(m_videoCodecID == AV_CODEC_ID_H264 ? kVideoBitrateModeVBR : kVideoBitrateModeLossless)
-        , m_videoBitrateKbps(50000)
-        , m_videoCRF(18)
+        , m_videoBitrateKbps(12000)
+        , m_videoCRF(20)
         , m_fps(0)
         , m_duration(0)
         , m_numFrequency(0)
@@ -225,18 +225,20 @@ struct FFmpegEncoder {
             snprintf(m_reason, sizeof(m_reason), "找不到可用的 FFmpeg 视频编码器");
             return AVERROR_ENCODER_NOT_FOUND;
         }
+        const AVPixelFormat pixelFormat = useHardwarePixelFormat() ? AV_PIX_FMT_NV12 : m_videoPixelFormat;
         LOG_INFO("openVideoCodec: encoder='%s' id=%d width=%d height=%d fps=%u requested_pix_fmt=%s",
             codec->name, codec->id, m_width, m_height, m_fps,
-            av_get_pix_fmt_name(m_videoPixelFormat));
+            av_get_pix_fmt_name(pixelFormat));
         if ((m_videoStream = avformat_new_stream(m_formatContext, codec)) != nullptr) {
             m_videoCodecContext = avcodec_alloc_context3(codec);
             m_videoCodecContext->width = static_cast<int>(m_width);
             m_videoCodecContext->height = static_cast<int>(m_height);
-            m_videoCodecContext->pix_fmt = m_videoPixelFormat;
+            m_videoCodecContext->pix_fmt = pixelFormat;
             m_videoCodecContext->color_range = AVCOL_RANGE_MPEG;
             m_videoCodecContext->time_base.num = 1;
             m_videoCodecContext->time_base.den = static_cast<int>(m_fps);
             m_videoStream->time_base = m_videoCodecContext->time_base;
+            m_videoStream->avg_frame_rate = m_videoCodecContext->framerate = av_inv_q(m_videoStream->time_base);
             if (isBitrateConfigurableVideoCodec(m_videoCodecID)) {
                 m_videoCodecContext->gop_size = static_cast<int>(std::max(m_fps, nanoem_u32_t(1)) * 2);
                 m_videoCodecContext->max_b_frames = 2;
@@ -250,9 +252,19 @@ struct FFmpegEncoder {
             m_videoCodecContext->colorspace = AVCOL_SPC_BT709;
         }
         AVDictionary *options = nullptr;
-        if (m_videoCodecID == AV_CODEC_ID_H264) {
+        if (strstr(codec->name, "_nvenc")) {
+            av_dict_set(&options, "preset", "p4", 0);
+            if (m_videoBitrateMode == kVideoBitrateModeVBR) {
+                av_dict_set(&options, "rc", "vbr", 0);
+                av_dict_set_int(&options, "cq", m_videoCRF, 0);
+            }
+            else if (m_videoBitrateMode == kVideoBitrateModeCBR) {
+                av_dict_set(&options, "rc", "cbr", 0);
+            }
+        }
+        else if (m_videoCodecID == AV_CODEC_ID_H264 || m_videoCodecID == AV_CODEC_ID_HEVC) {
             if (isSoftwareEncoder(codec)) {
-                av_dict_set(&options, "preset", "slow", 0);
+                av_dict_set(&options, "preset", "medium", 0);
             }
             if (m_videoBitrateMode == kVideoBitrateModeVBR) {
                 char crf[16];
@@ -264,6 +276,12 @@ struct FFmpegEncoder {
         }
         int rc = avcodec_open2(m_videoCodecContext, codec, &options);
         av_dict_free(&options);
+        if (rc < 0 && !isSoftwareEncoder(codec)) {
+            char message[AV_ERROR_MAX_STRING_SIZE];
+            av_strerror(rc, message, sizeof(message));
+            snprintf(m_reason, sizeof(m_reason), "%s 初始化失败 (%s)。请检查显卡、驱动及像素格式，或选择 CPU 软件编码。",
+                codec->name, message);
+        }
         LOG_INFO("avcodec_open2 returned %d", rc);
         if (rc == 0 && m_videoCodecContext) {
             LOG_INFO("After open2: pix_fmt=%s width=%d height=%d bit_rate=%lld",
@@ -277,6 +295,11 @@ struct FFmpegEncoder {
                 m_videoCodecContext->pix_fmt, SWS_BILINEAR, nullptr, nullptr, nullptr);
             LOG_INFO("sws_getContext(BGRA -> %s) = %p",
                 av_get_pix_fmt_name(m_videoCodecContext->pix_fmt), (void *)m_scaleContext);
+            if (!m_scaleContext) {
+                return AVERROR(ENOMEM);
+            }
+            const int *coefficients = sws_getCoefficients(SWS_CS_ITU709);
+            sws_setColorspaceDetails(m_scaleContext, coefficients, 1, coefficients, 0, 0, 1 << 16, 1 << 16);
             rc = avcodec_parameters_from_context(m_videoStream->codecpar, m_videoCodecContext);
             LOG_INFO("avcodec_parameters_from_context returned %d, codecpar format=%s",
                 rc, av_get_pix_fmt_name((AVPixelFormat)m_videoStream->codecpar->format));
@@ -428,15 +451,6 @@ struct FFmpegEncoder {
         LOG_INFO("encodeVideoFrame #%u: size=%u width=%d height=%d frame_format=%s",
             currentFrameIndex, size, parameters->width, parameters->height,
             av_get_pix_fmt_name((AVPixelFormat)parameters->format));
-        if (currentFrameIndex < 5) {
-            const nanoem_u32_t *pixels = reinterpret_cast<const nanoem_u32_t *>(data);
-            LOG_INFO("  first 8 pixels (hex): %08x %08x %08x %08x %08x %08x %08x %08x",
-                pixels[0], pixels[1], pixels[2], pixels[3],
-                pixels[4], pixels[5], pixels[6], pixels[7]);
-            LOG_INFO("  pixels 1000-1007 (hex): %08x %08x %08x %08x %08x %08x %08x %08x",
-                pixels[1000], pixels[1001], pixels[1002], pixels[1003],
-                pixels[1004], pixels[1005], pixels[1006], pixels[1007]);
-        }
         ScopedVideoFrame frame(parameters, currentFrameIndex);
         if (!wrapCall(av_frame_get_buffer(frame, 0), status)) {
             LOG_ERROR("av_frame_get_buffer failed at frame #%u", currentFrameIndex);
@@ -479,8 +493,8 @@ struct FFmpegEncoder {
     close(nanoem_application_plugin_status_t *status)
     {
         LOG_INFO("close: flushing encoders");
-        flushEncoders(status);
         if (m_formatContext) {
+            flushEncoders(status);
             int trailerRc = av_write_trailer(m_formatContext);
             LOG_INFO("av_write_trailer returned %d", trailerRc);
             makeFailureReason(trailerRc, status);
@@ -518,11 +532,11 @@ struct FFmpegEncoder {
     loadUIWindowLayout(nanoem_application_plugin_status_t *status)
     {
         updateAvailableCodecs();
-        static const char *kVideoEncoderImplementations[] = { "自动", "软件 (CPU)", "硬件 (GPU/NVENC/VideoToolbox)" };
-        const char *videoBitrateModes[] = { "无损 / 默认", "VBR (CRF)", "CBR (kbps)" };
+        const bool hardware = m_videoEncoderImplementation != kVideoEncoderImplementationSoftware;
+        const char *videoBitrateModes[] = { "默认", hardware ? "VBR (kbps)" : "VBR (CRF)", "CBR (kbps)" };
         const char *videoPixelFormats[] = {
-            "RGB",
-            "RGBA",
+            "默认",
+            "BGRA / YUV422P",
             "YUV420P",
             "YUV422P",
             "YUV444P",
@@ -530,20 +544,50 @@ struct FFmpegEncoder {
         clearUIWindowLayout();
         m_components.push_back(createLabel("视频编码"));
         m_components.push_back(createCombobox(kVideoCodecComponentID, m_videoCodecNames.data(), m_videoCodecNames.size(), selectedVideoCodecIndex()));
-        m_components.push_back(createLabel("编码实现"));
-        m_components.push_back(createCombobox(kVideoEncoderImplementationComponentID, kVideoEncoderImplementations,
-            sizeof(kVideoEncoderImplementations) / sizeof(kVideoEncoderImplementations[0]),
-            nanoem_u32_t(m_videoEncoderImplementation)));
+        if (m_videoCodecID == AV_CODEC_ID_H264 || m_videoCodecID == AV_CODEC_ID_HEVC) {
+            m_components.push_back(createLabel("编码实现"));
+#if defined(_WIN32)
+            static const char *labels[] = { "CPU 软件编码", "NVIDIA NVENC", "Intel Quick Sync (QSV)", "AMD AMF" };
+            m_implementations.clear();
+            std::vector<const char *> names;
+            nanoem_u32_t selected = 0;
+            for (int i = 0; i < kVideoEncoderImplementationMaxEnum; ++i) {
+                const auto implementation = static_cast<VideoEncoderImplementation>(i);
+                if (findVideoEncoder(m_videoCodecID, implementation)) {
+                    if (implementation == m_videoEncoderImplementation) {
+                        selected = nanoem_u32_t(names.size());
+                    }
+                    names.push_back(labels[i]);
+                    m_implementations.push_back(implementation);
+                }
+            }
+            if (!names.empty()) {
+                m_videoEncoderImplementation = m_implementations[selected];
+                m_components.push_back(createCombobox(kVideoEncoderImplementationComponentID, names.data(), names.size(), selected));
+            }
+#else
+            static const char *labels[] = { "自动", "软件 (CPU)", "硬件 (GPU/VideoToolbox)" };
+            m_components.push_back(createCombobox(kVideoEncoderImplementationComponentID, labels, 3,
+                nanoem_u32_t(m_videoEncoderImplementation)));
+#endif
+        }
         const nanoem_u32_t numVideoBitrateModes = sizeof(videoBitrateModes) / sizeof(videoBitrateModes[0]);
         m_components.push_back(createLabel("视频码率模式"));
         m_components.push_back(
             createCombobox(kVideoBitrateModeComponentID, videoBitrateModes, numVideoBitrateModes, selectedVideoBitrateModeIndex()));
         m_components.push_back(createInputScalarN(kVideoBitrateComponentID, "视频码率 (kbps)", m_videoBitrateKbps, 1000, 10000));
-        m_components.push_back(createSliderScalarN(kVideoCRFComponentID, "VBR 质量 (CRF)", m_videoCRF, 0, 51));
+        if (!hardware || m_videoEncoderImplementation == kVideoEncoderImplementationNVENC) {
+            m_components.push_back(createSliderScalarN(kVideoCRFComponentID, hardware ? "VBR 质量 (CQ)" : "VBR 质量 (CRF)", m_videoCRF, 0, 51));
+        }
         const nanoem_u32_t numVideoPixelFormats = sizeof(videoPixelFormats) / sizeof(videoPixelFormats[0]);
-        m_components.push_back(createLabel("视频像素格式"));
-        m_components.push_back(
-            createCombobox(kVideoPixelFormatComponentID, videoPixelFormats, numVideoPixelFormats, 0));
+        if (useHardwarePixelFormat()) {
+            m_components.push_back(createLabel("视频像素格式 NV12 (4:2:0)"));
+        }
+        else {
+            m_components.push_back(createLabel("视频像素格式"));
+            m_components.push_back(
+                createCombobox(kVideoPixelFormatComponentID, videoPixelFormats, numVideoPixelFormats, 0));
+        }
         m_components.push_back(createLabel("音频编码"));
         m_components.push_back(createCombobox(kAudioCodecComponentID, m_audioCodecNames.data(), m_audioCodecNames.size(), selectedAudioCodecIndex()));
         nanoem_application_plugin_status_assign_success(status);
@@ -581,7 +625,7 @@ struct FFmpegEncoder {
     setUIComponentData(const char *id, const nanoem_u8_t *data, nanoem_u32_t length, int *reloadLayout)
     {
         nanoem_mark_unused(id);
-        nanoem_mark_unused(reloadLayout);
+        *reloadLayout = 0;
         if (Nanoem__Application__Plugin__UIComponent *component =
                 nanoem__application__plugin__uicomponent__unpack(nullptr, length, data)) {
             if (StringUtils::equals(id, kAudioCodecComponentID)) {
@@ -592,16 +636,28 @@ struct FFmpegEncoder {
             else if (StringUtils::equals(id, kVideoCodecComponentID)) {
                 if (component->combo_box->selected_index < m_videoCodecs.size()) {
                     m_videoCodecID = m_videoCodecs[component->combo_box->selected_index].m_codecID;
+                    if (m_videoCodecID != AV_CODEC_ID_H264 && m_videoCodecID != AV_CODEC_ID_HEVC) {
+                        m_videoEncoderImplementation = kVideoEncoderImplementationSoftware;
+                    }
+                    *reloadLayout = 1;
                     m_videoPixelFormat = m_videoCodecs[component->combo_box->selected_index].m_pixelFormat;
                     m_videoBitrateMode = isBitrateConfigurableVideoCodec(m_videoCodecID) ? kVideoBitrateModeVBR :
                                                                                            kVideoBitrateModeLossless;
                 }
             }
             else if (StringUtils::equals(id, kVideoEncoderImplementationComponentID)) {
+#if defined(_WIN32)
+                const auto index = component->combo_box->selected_index;
+                if (index < m_implementations.size()) {
+                    m_videoEncoderImplementation = m_implementations[index];
+                    *reloadLayout = 1;
+                }
+#else
                 if (component->combo_box->selected_index < kVideoEncoderImplementationMaxEnum) {
                     m_videoEncoderImplementation =
                         static_cast<VideoEncoderImplementation>(component->combo_box->selected_index);
                 }
+#endif
             }
             else if (StringUtils::equals(id, kVideoBitrateModeComponentID)) {
                 switch (component->combo_box->selected_index) {
@@ -666,11 +722,23 @@ struct FFmpegEncoder {
     };
 
     enum VideoEncoderImplementation {
+#if defined(_WIN32)
+        kVideoEncoderImplementationSoftware,
+        kVideoEncoderImplementationNVENC,
+        kVideoEncoderImplementationQSV,
+        kVideoEncoderImplementationAMF,
+        kVideoEncoderImplementationMaxEnum,
+        kVideoEncoderImplementationAuto,
+        kVideoEncoderImplementationHardware,
+#else
         kVideoEncoderImplementationAuto,
         kVideoEncoderImplementationSoftware,
         kVideoEncoderImplementationHardware,
         kVideoEncoderImplementationMaxEnum,
+        kVideoEncoderImplementationNVENC,
+#endif
     };
+    std::vector<VideoEncoderImplementation> m_implementations;
 
     struct AudioCodecItem {
         const char *m_name;
@@ -750,6 +818,14 @@ struct FFmpegEncoder {
     findVideoEncoder(AVCodecID codecID, VideoEncoderImplementation implementation)
     {
         switch (implementation) {
+#if defined(_WIN32)
+        case kVideoEncoderImplementationNVENC:
+            return avcodec_find_encoder_by_name(codecID == AV_CODEC_ID_HEVC ? "hevc_nvenc" : "h264_nvenc");
+        case kVideoEncoderImplementationQSV:
+            return avcodec_find_encoder_by_name(codecID == AV_CODEC_ID_HEVC ? "hevc_qsv" : "h264_qsv");
+        case kVideoEncoderImplementationAMF:
+            return avcodec_find_encoder_by_name(codecID == AV_CODEC_ID_HEVC ? "hevc_amf" : "h264_amf");
+#endif
         case kVideoEncoderImplementationSoftware:
             return findSoftwareEncoder(codecID);
         case kVideoEncoderImplementationHardware:
@@ -802,13 +878,23 @@ struct FFmpegEncoder {
         }
     }
 
+    bool
+    useHardwarePixelFormat() const
+    {
+#if defined(_WIN32)
+        return m_videoEncoderImplementation != kVideoEncoderImplementationSoftware;
+#else
+        return false;
+#endif
+    }
+
     static AVPixelFormat
     defaultVideoPixelFormat(AVCodecID codecID)
     {
         if (codecID == AV_CODEC_ID_H264) {
             return AV_PIX_FMT_NV12;
         }
-        else if (codecID == AV_CODEC_ID_MPEG4) {
+        else if (codecID == AV_CODEC_ID_MPEG4 || codecID == AV_CODEC_ID_HEVC) {
             return AV_PIX_FMT_YUV420P;
         }
         else if (codecID == AV_CODEC_ID_UTVIDEO) {
@@ -1036,6 +1122,9 @@ struct FFmpegEncoder {
             else if (!wrapCall(rc, status)) {
                 LOG_ERROR("drainPackets: avcodec_receive_packet returned %d", rc);
                 break;
+            }
+            if (codec == m_videoCodecContext && packet.duration <= 0) {
+                packet.duration = 1;
             }
             av_packet_rescale_ts(&packet, codec->time_base, stream->time_base);
             packet.stream_index = stream->index;

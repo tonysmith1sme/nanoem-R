@@ -199,6 +199,75 @@ TEST_CASE("video_export_selects_an_installed_encoder_without_ffmpeg", "[emapp][v
     }
 }
 
+#if defined(_WIN32) && defined(CMAKE_INTDIR)
+TEST_CASE("video_export_prefers_bundled_ffmpeg_and_writes_h264", "[emapp][video]")
+{
+    const URI ffmpeg = URI::createFromFilePath(
+        NANOEM_TEST_FIXTURE_PATH "/../../../win32/" CMAKE_INTDIR "/plugins/plugin_ffmpeg.dll");
+    if (!FileUtils::exists(ffmpeg)) {
+        WARN("FFmpeg is not bundled in this build");
+        return;
+    }
+    test::TestScope scope;
+    auto context = scope.createProject();
+    Project *project = context->m_project;
+    VideoExportSession session(*context);
+    URIList plugins;
+    const URI lsmash = URI::createFromFilePath(
+        NANOEM_TEST_FIXTURE_PATH "/../../../win32/" CMAKE_INTDIR "/plugins/plugin_lsmash.dll");
+    if (FileUtils::exists(lsmash)) {
+        plugins.push_back(lsmash);
+    }
+    plugins.push_back(ffmpeg);
+    auto &manager = *static_cast<DefaultFileManager *>(project->fileManager());
+    manager.initializeAllEncoderPlugins(plugins);
+    REQUIRE(manager.allVideoEncoderPluginList().size() == plugins.size());
+    CapturingPassAsVideoState video(&session.controller, project);
+    video.addExportVideoDialog(project);
+    IModalDialog *dialog = scope.application()->currentModalDialog();
+    REQUIRE(dialog);
+    prepareVideoDialog();
+    ImGui::NewFrame();
+    ImGui::SetNextWindowSize(ImVec2(880, 960));
+    ImGui::Begin("Video Export");
+    ImGui::LogToBuffer();
+    dialog->draw(project);
+    const std::string text(ImGui::GetCurrentContext()->LogBuffer.c_str());
+    ImGui::LogFinish();
+    ImGui::End();
+    ImGui::EndFrame();
+    INFO(text);
+    REQUIRE(text.find("FFmpeg") != std::string::npos);
+    REQUIRE(text.find("H.264") != std::string::npos);
+    dialog->onAccepted(project);
+    scope.application()->clearAllModalDialog();
+    const URI movie = URI::createFromFilePath(NANOEM_TEST_OUTPUT_PATH "/video-encoder-export.mp4");
+    video.setFileURI(movie);
+    video.setOutputImageSize(Vector2UI16(96, 64));
+    video.setStartFrameIndex(10);
+    video.setEndFrameIndex(15);
+    video.save(project);
+    Error error;
+    REQUIRE(video.start(error));
+    bool finished = false;
+    for (int step = 0; step < 50 && !finished; ++step) {
+        finished = video.capture(project, error);
+    }
+    REQUIRE(finished);
+    REQUIRE_FALSE(error.hasReason());
+    {
+        FileReaderScope reader(project->translator());
+        REQUIRE(reader.open(movie, error));
+        ByteArray bytes;
+        FileUtils::read(reader, bytes, error);
+        const std::string data(bytes.begin(), bytes.end());
+        CHECK(data.find("ftyp") != std::string::npos);
+        CHECK(data.find("avcC") != std::string::npos);
+    }
+    scope.deleteFile(movie.absolutePathConstString());
+    finishVideoExport(video, project);
+}
+#endif
 namespace {
 
 class TestVideoRecorder : public IVideoRecorder {
