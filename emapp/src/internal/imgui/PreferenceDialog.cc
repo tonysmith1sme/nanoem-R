@@ -202,10 +202,25 @@ PreferenceDialog::draw(Project *project)
             if (ImGui::Checkbox(tr("nanoem.gui.window.preference.global.editing-model.enable"), &enableModelEditing)) {
                 preference.setModelEditingEnabled(enableModelEditing);
             }
+#if defined(_WIN32)
+            const auto language = translator->language();
+            const bool chinese = language == ITranslator::kLanguageTypeChineseSimplified ||
+                language == ITranslator::kLanguageTypeChineseTraditional;
+            const bool japanese = language == ITranslator::kLanguageTypeJapanese;
+            ImGui::TextUnformatted(chinese ? u8"\u8499\u76ae\u8ba1\u7b97\uff08\u91cd\u542f\u751f\u6548\uff09" :
+                japanese ? u8"\u30b9\u30ad\u30cb\u30f3\u30b0\uff08\u518d\u8d77\u52d5\u5f8c\u306b\u53cd\u6620\uff09" : "Skinning (restart required)");
+            const char *methods[] = { "CPU", chinese ? u8"GPU\uff08\u4f7f\u7528\u6e32\u67d3\u663e\u5361\uff09" :
+                japanese ? u8"GPU\uff08\u63cf\u753b\u7528 GPU \u3068\u5171\u901a\uff09" : "GPU (rendering adapter)" };
+            int method = preference.isSkinDeformAcceleratorEnabled() ? 1 : 0;
+            if (ImGui::Combo("##skinning", &method, methods, 2)) {
+                preference.setSkinDeformAcceleratorEnabled(method == 1);
+            }
+#else
             bool enableSkinDeformerAccelerator = preference.isSkinDeformAcceleratorEnabled();
             if (ImGui::Checkbox(tr("nanoem.gui.window.preference.global.sda.enable"), &enableSkinDeformerAccelerator)) {
                 preference.setSkinDeformAcceleratorEnabled(enableSkinDeformerAccelerator);
             }
+#endif
             addSeparator();
             bool enableCrashReport = preference.isCrashReportEnabled();
             if (ImGui::Checkbox(tr("nanoem.gui.window.preference.global.crash-report.enable"), &enableCrashReport)) {

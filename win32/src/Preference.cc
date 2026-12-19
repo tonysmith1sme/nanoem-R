@@ -26,7 +26,7 @@ const char kPreferredEditingFPSKey[] = "preferredEditingFPS";
 const char kRendererKey[] = "renderer";
 const char kRendererAdapterKey[] = "rendererAdapter";
 const char kDefaultColorPixelFormatNameKey[] = "defaultColorPixelFormat";
-const char kEnableSkinDeformAcceleratorKey[] = "enableSkinDeformAcceleratorGen2";
+const char kEnableSkinDeformAcceleratorKey[] = "enableSkinDeformAcceleratorGen3";
 const char kHighDPIViewportModeKey[] = "highDPIViewportMode";
 const char kEnableSystemFontKey[] = "enableSystemFont";
 
@@ -189,7 +189,7 @@ Preference::fillLoadedParameters()
     m_preference.setAnalyticsEnabled(get(sectionIndex, kEnableAnalyticsKey, true));
     m_preference.setRendererBackend(m_renderer.c_str());
     m_preference.setModelEditingEnabled(get(sectionIndex, kEnableModelEditingKey, false));
-    m_preference.setSkinDeformAcceleratorEnabled(get(sectionIndex, kEnableSkinDeformAcceleratorKey, false));
+    m_preference.setSkinDeformAcceleratorEnabled(get(sectionIndex, kEnableSkinDeformAcceleratorKey, true));
     m_preference.setHighDPIViewportMode(
         static_cast<ApplicationPreference::HighDPIViewportModeType>(get(sectionIndex, kHighDPIViewportModeKey, 0u)));
     m_preference.setSystemFontEnabled(get(sectionIndex, kEnableSystemFontKey, true));
