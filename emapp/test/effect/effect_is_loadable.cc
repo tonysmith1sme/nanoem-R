@@ -39,6 +39,63 @@ TEST_CASE("effect_log_opens_once_per_distinct_error", "[emapp][effect]")
     CHECK(project->effectErrors().empty());
 }
 
+#if BX_PLATFORM_WINDOWS
+TEST_CASE("effect_texture_resolves_sjis_names_unpacked_as_gbk_after_exact_lookup", "[emapp][effect]")
+{
+    test::TestScope scope;
+    auto context = scope.createProject();
+    Project *project = context->m_project;
+    project->setEffectPluginEnabled(true);
+    Progress progress(project, 0);
+    Error error;
+    const URI source = URI::createFromFilePath(NANOEM_TEST_OUTPUT_PATH "/texture-encoding.fx");
+    const char *original = u8"lut-\u30c7\u30d5\u30a9\u30eb\u30e1.png";
+    const char *extracted = u8"lut-\u50e8\u50fc\u50c5\u5116\u510a.png";
+    String program;
+    StringUtils::format(program,
+        "texture map<string ResourceName=\"%s\";>;\n"
+        "sampler2D smp=sampler_state{Texture=<map>;};\n"
+        "float4 vs(float4 p:POSITION):POSITION{return p;}\n"
+        "float4 ps():COLOR0{return tex2D(smp,float2(0,0));}\n"
+        "technique T{pass P{VertexShader=compile vs_3_0 vs();PixelShader=compile ps_3_0 ps();}}\n",
+        original);
+    {
+        FileWriterScope writer;
+        REQUIRE(writer.open(source, error));
+        FileUtils::write(writer.writer(), program, error);
+        writer.commit(error);
+        REQUIRE_FALSE(error.hasReason());
+    }
+    ByteArray png;
+    FileReaderScope reader(project->translator());
+    REQUIRE(reader.open(URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/1px.png"), error));
+    FileUtils::read(reader, png, error);
+    REQUIRE_FALSE(error.hasReason());
+    for (const char *name : { extracted, original }) {
+        const URI image = Project::resolveArchiveURI(source, name);
+        FileWriterScope writer;
+        REQUIRE(writer.open(image, error));
+        FileUtils::write(writer.writer(), png, error);
+        writer.commit(error);
+        REQUIRE_FALSE(error.hasReason());
+        Effect *effect = project->createEffect();
+        URI resolved;
+        REQUIRE(project->loadEffectFromSource(source, effect, resolved, progress, error));
+        const auto resources = effect->allImageResources();
+        CHECK(project->effectErrors().empty());
+        CHECK(resources.size() == 1);
+        if (!resources.empty()) {
+            CHECK(resources.front().m_filename == String(original));
+            CHECK(resources.front().m_fileURI.lastPathComponent() == String(name));
+        }
+        project->destroyEffect(effect);
+    }
+    scope.deleteFile(Project::resolveArchiveURI(source, original).absolutePathConstString());
+    scope.deleteFile(Project::resolveArchiveURI(source, extracted).absolutePathConstString());
+    scope.deleteFile(source.absolutePathConstString());
+}
+#endif
+
 TEST_CASE("effect_is_loadable", "[emapp][effect]")
 {
     CHECK(Effect::isLoadableExtension("fx"));

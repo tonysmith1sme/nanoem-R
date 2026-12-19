@@ -218,6 +218,47 @@ resolveTexturePixelFormat(sg_pixel_format sourceFormat, sg_pixel_format requeste
     return sourceFormat;
 }
 
+static URI
+resolveEffectImageURI(const URI &effectURI, const String &filename)
+{
+    const URI original = Project::resolveArchiveURI(effectURI, filename);
+#if BX_PLATFORM_WINDOWS
+    if (!Project::isArchiveURI(effectURI) && !FileUtils::exists(original) && !filename.empty()) {
+        // Japanese MME archives are sometimes extracted with a Chinese code
+        // page (or vice versa). Only try lossless reinterpretations of the
+        // relative resource name. Keep the original name for archive export.
+        MutableWideString wide;
+        StringUtils::getWideCharString(filename.c_str(), wide);
+        const UINT codePages[] = { 932, 936 };
+        for (int i = 0; i < 2; ++i) {
+            BOOL substituted = FALSE;
+            MutableString raw;
+            raw.resize(wide.size() * 2);
+            const int length = WideCharToMultiByte(codePages[i], WC_NO_BEST_FIT_CHARS, wide.data(), -1, raw.data(),
+                Inline::saturateInt32(raw.size()), nullptr, &substituted);
+            if (substituted || length < 2) {
+                continue;
+            }
+            MutableWideString unpacked;
+            unpacked.resize(length);
+            if (MultiByteToWideChar(codePages[1 - i], MB_ERR_INVALID_CHARS, raw.data(), length, unpacked.data(),
+                    length) <= 0) {
+                continue;
+            }
+            MutableString utf8;
+            StringUtils::getMultiBytesString(unpacked.data(), utf8);
+            if (!StringUtils::equals(filename.c_str(), utf8.data()) && !strchr(utf8.data(), '\\')) {
+                const URI candidate = Project::resolveArchiveURI(effectURI, utf8.data());
+                if (FileUtils::exists(candidate)) {
+                    return candidate;
+                }
+            }
+        }
+    }
+#endif
+    return original;
+}
+
 struct AttributeUsage {
     const char *m_name;
     int m_variant;
@@ -4557,7 +4598,7 @@ Effect::handleAnimatedTextureSemantic(Effect *self, const TypedSemanticParameter
             Error error;
             String filename;
             FileUtils::canonicalizePathSeparator(it->second.m_string.c_str(), filename);
-            const URI &fileURI = Project::resolveArchiveURI(self->fileURI(), filename);
+            const URI &fileURI = effect::resolveEffectImageURI(self->fileURI(), filename);
             image::APNG *animation = nullptr;
             FileReaderScope scope(self->m_project->translator());
             if (scope.open(fileURI, error)) {
@@ -4995,7 +5036,7 @@ Effect::createImageResourceFromArchive(const String &name, const TypedSemanticPa
 {
     String filename;
     FileUtils::canonicalizePathSeparator(name.c_str(), filename);
-    const URI &imageURI = Project::resolveArchiveURI(fileURI(), filename);
+    const URI &imageURI = effect::resolveEffectImageURI(fileURI(), filename);
     if (archiver && Project::isArchiveURI(imageURI)) {
         const URI &resolvedURI = m_project->resolveFileURI(imageURI);
         Archiver::Entry entry;
