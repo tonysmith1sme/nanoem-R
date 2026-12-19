@@ -408,16 +408,6 @@ injectRayMMDConfigurationOverride(const std::string &source)
         "#undef SUN_SHADOW_QUALITY\n"
         "#define SUN_SHADOW_QUALITY 3\n"
         "#endif\n"
-        "#undef IBL_QUALITY\n"
-        "#define IBL_QUALITY 1\n"
-        "#undef MULTI_LIGHT_ENABLE\n"
-        "#define MULTI_LIGHT_ENABLE 0\n"
-        "#undef SSR_QUALITY\n"
-        "#define SSR_QUALITY 0\n"
-        "#undef SSSS_QUALITY\n"
-        "#define SSSS_QUALITY 0\n"
-        "#undef HDR_BLOOM_MODE\n"
-        "#define HDR_BLOOM_MODE 0\n"
         "#endif\n";
     return std::regex_replace(source, std::regex(R"((#\s*include\s+["<]ray\.conf[">]\s*))", std::regex_constants::icase),
         std::string("$1") + kRayMMDBackendConfigurationOverride);
@@ -483,9 +473,6 @@ applyRayMMDCompatibilityRules(const std::string &path, const std::string &source
                        "#undef SUN_SHADOW_QUALITY\n"
                        "#define SUN_SHADOW_QUALITY 3\n"
                        "#endif\n"
-                       "#elif defined(OUTLINE_QUALITY)\n"
-                       "#undef OUTLINE_QUALITY\n"
-                       "#define OUTLINE_QUALITY 1\n"
                        "#endif\n");
     }
     if (endsWithIgnoreCase(path, "PostProcessDiffusion.fxsub")) {
@@ -497,6 +484,12 @@ applyRayMMDCompatibilityRules(const std::string &path, const std::string &source
     // Keep ray-mmd's paired EncodeYcbcr/DecodeYcbcr calls intact. Each layer
     // packs two lighting terms, and even its clear color is encoded.
     if (endsWithIgnoreCase(path, "ShadingMaterials.fxsub")) {
+        // MRT8.a packs the shading model in the integer part. Using it as
+        // opacity extrapolates past the foreground and subtracts emission.
+        if (patched.find("DecodeGbuffer(MRT5, MRT6, MRT7, MRT8, material)") != std::string::npos) {
+            replaceExact(patched, "lerp(emissive0, emissive1, MRT8.a)",
+                "lerp(emissive0, emissive1, saturate(material.alpha))");
+        }
         /* Use needle.size() for exact replacement — hardcoded lengths previously
            truncated the following "specular" token into "pecular". */
         replaceExact(patched, "diffuse += tex2Dlod(LightMapSamp, float4(coord, 0, 0)).rgb;",
