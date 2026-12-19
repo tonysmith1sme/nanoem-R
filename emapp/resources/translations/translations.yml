@@ -1113,6 +1113,11 @@
     en_US: Output Background Color
     ja_JP: 出力背景色
     zh_CN: 输出背景颜色
+- key: nanoem.gui.window.project.viewport.smaa
+  phrase:
+    en_US: 'SMAA (High)'
+    ja_JP: 'SMAA (高品質)'
+    zh_CN: 'SMAA 抗锯齿（高）'
 - key: nanoem.gui.window.project.viewport.transparent.title
   phrase:
     en_US: Enable Transparent Background

@@ -106,10 +106,11 @@ static const nanoem_u64_t kEnableImageMipmap = 1ull << 28;
 static const nanoem_u64_t kEnablePowerSaving = 1ull << 29;
 static const nanoem_u64_t kEnableModelEditing = 1ull << 30;
 static const nanoem_u64_t kViewportWindowDetached = 1ull << 31;
+static const nanoem_u64_t kEnableSMAA = 1ull << 32;
 
 static const nanoem_u64_t kPrivateStateInitialValue = kDisplayTransformHandle | kDisplayUserInterface |
     kEnableMotionMerge | kEnableUniformedViewportImageSize | kEnableFPSCounter | kEnablePerformanceMonitor |
-    kEnablePhysicsSimulationForBoneKeyframe | kEnableImageAnisotropy;
+    kEnablePhysicsSimulationForBoneKeyframe | kEnableImageAnisotropy | kEnableSMAA;
 
 struct AccessoryFinder {
     typedef bool (*FindProc)(const Accessory *item, const void *arg);
@@ -1285,6 +1286,7 @@ Project::destroy() NANOEM_DECL_NOEXCEPT
     m_selectedTrack = nullptr;
     m_viewportPrimaryPass.destroy();
     m_viewportSecondaryPass.destroy();
+    m_viewportResolvedPass.destroy();
     m_context2DPass.destroy();
     m_renderPassBlitter->destroy();
     m_renderPassCleaner->destroy();
@@ -2932,14 +2934,16 @@ Project::drawViewport()
                 }
             }
             dd::flush();
-            if (resolveChainActive) {
-                /* composite the post processed 1x result back into the primary image so
-                   downstream consumers (screentex blit, ImGui present, capture) are unchanged;
-                   run FXAA here so MME users keep visible anti-aliasing on the 1x chain */
-                const Vector2UI16 resolvedImageSize(deviceScaleViewportPrimaryImageSize());
-                m_viewportPassAAPass->draw(sharedBatchDrawQueue(), m_viewportPrimaryPass.m_handle,
-                    m_viewportResolvedPass.m_colorImage, resolvedImageSize,
-                    m_renderPassBundleMap[m_viewportPrimaryPass.m_handle.id].m_format);
+            // MME's resolved chain ends in the single-sample pass. Other scenes end
+            // in the primary pass. Always sample a different image from the output.
+            const Pass &source = resolveChainActive ? m_viewportResolvedPass : m_viewportPrimaryPass;
+            const Pass &dest = resolveChainActive ? m_viewportPrimaryPass : m_viewportResolvedPass;
+            const bool filtered = isSMAAEnabled() &&
+                m_viewportPassAAPass->draw(sharedSerialDrawQueue(), dest.m_handle, source.m_colorImage,
+                    deviceScaleViewportPrimaryImageSize(), m_renderPassBundleMap[dest.m_handle.id].m_format);
+            if (resolveChainActive != filtered) {
+                blitRenderPass(sharedSerialDrawQueue(), m_viewportPrimaryPass.m_handle, m_viewportResolvedPass.m_handle,
+                    m_viewportPassBlitter);
             }
             blitRenderPass(sharedBatchDrawQueue(), m_viewportSecondaryPass.m_handle, m_viewportPrimaryPass.m_handle,
                 m_viewportPassBlitter);
@@ -6321,6 +6325,18 @@ void
 Project::setPlayingAudioPartEnabled(bool value)
 {
     EnumUtils::setEnabled(kEnablePlayingAudioPart, m_stateFlags, value);
+}
+
+bool
+Project::isSMAAEnabled() const NANOEM_DECL_NOEXCEPT
+{
+    return EnumUtils::isEnabled(kEnableSMAA, m_stateFlags);
+}
+
+void
+Project::setSMAAEnabled(bool value)
+{
+    EnumUtils::setEnabled(kEnableSMAA, m_stateFlags, value);
 }
 
 bool

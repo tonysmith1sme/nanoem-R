@@ -20,6 +20,7 @@ ViewportSettingDialog::ViewportSettingDialog(Project *project, BaseApplicationSe
     , m_lastViewportColor(m_currentViewportColor)
     , m_viewportImageSize(project->viewportImageSize())
     , m_viewportWithTransparent(project->isViewportWithTransparentEnabled())
+    , m_smaaEnabled(project->isSMAAEnabled())
 {
 }
 
@@ -27,7 +28,7 @@ bool
 ViewportSettingDialog::draw(Project *project)
 {
     bool visible = true;
-    const nanoem_f32_t height = ImGui::GetFrameHeightWithSpacing() * 8;
+    const nanoem_f32_t height = ImGui::GetFrameHeightWithSpacing() * 9;
     if (open(tr("nanoem.gui.window.project.viewport.title"), kIdentifier, &visible, height)) {
         ImGui::PushItemWidth(-1);
         ImGui::TextUnformatted(tr("nanoem.gui.window.project.viewport.size.title"));
@@ -59,11 +60,13 @@ ViewportSettingDialog::draw(Project *project)
                 tr("nanoem.gui.window.project.viewport.transparent.title"), &viewportWithTransparent, true)) {
             project->setViewportWithTransparentEnabled(viewportWithTransparent);
         }
+        ImGuiWindow::handleCheckBox(tr("nanoem.gui.window.project.viewport.smaa"), &m_smaaEnabled, true);
         ImGui::Spacing();
         switch (layoutCommonButtons(&visible)) {
         case kResponseTypeOK: {
             project->setViewportBackgroundColor(m_currentViewportColor);
             project->setViewportImageSize(m_viewportImageSize);
+            project->setSMAAEnabled(m_smaaEnabled);
             break;
         }
         case kResponseTypeCancel: {

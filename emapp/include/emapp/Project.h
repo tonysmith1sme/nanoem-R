@@ -740,6 +740,8 @@ public:
     bool isPlayingAudioPartEnabled() const NANOEM_DECL_NOEXCEPT;
     void setPlayingAudioPartEnabled(bool value);
     bool isViewportWithTransparentEnabled() const NANOEM_DECL_NOEXCEPT;
+    bool isSMAAEnabled() const NANOEM_DECL_NOEXCEPT;
+    void setSMAAEnabled(bool value);
     void setViewportWithTransparentEnabled(bool value);
     bool isConfirmSeekEnabled(nanoem_mutable_motion_keyframe_type_t type) const NANOEM_DECL_NOEXCEPT;
     void setConfirmSeekEnabled(nanoem_mutable_motion_keyframe_type_t type, bool value);

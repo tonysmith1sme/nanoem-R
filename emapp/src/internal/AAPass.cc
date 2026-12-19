@@ -13,29 +13,71 @@
 namespace nanoem {
 namespace internal {
 namespace {
-#include "emapp/private/shaders/fxaa_fs_glsl_core33.h"
-#include "emapp/private/shaders/fxaa_fs_glsl_es3.h"
+#include "emapp/private/shaders/smaa_fs_glsl_core33.h"
+#include "emapp/private/shaders/smaa_fs_glsl_es3.h"
 #if defined(__APPLE__)
-#include "emapp/private/shaders/fxaa_fs_msl_macos.h"
+#include "emapp/private/shaders/smaa_fs_msl_macos.h"
 #include "emapp/private/shaders/blit_vs_msl_macos.h"
 #endif
-#include "emapp/private/shaders/fxaa_fs_spirv.h"
+#include "emapp/private/shaders/smaa_fs_spirv.h"
 #if defined(_WIN32)
-#include "emapp/private/shaders/fxaa_ps_dxbc.h"
+#include "emapp/private/shaders/smaa_ps_dxbc.h"
 #include "emapp/private/shaders/blit_vs_dxbc.h"
 #endif /* _WIN32 */
 #include "emapp/private/shaders/blit_vs_glsl_core33.h"
 #include "emapp/private/shaders/blit_vs_glsl_es3.h"
 #include "emapp/private/shaders/blit_vs_spirv.h"
+#include "emapp/private/shaders/smaa_area.h"
+#include "emapp/private/shaders/smaa_search.h"
+
+sg_image
+createTable(const void *data, size_t length, int width, int height, sg_pixel_format format)
+{
+    sg_image_desc desc = {};
+    desc.width = width;
+    desc.height = height;
+    desc.pixel_format = format;
+    desc.min_filter = desc.mag_filter = SG_FILTER_LINEAR;
+    desc.wrap_u = desc.wrap_v = SG_WRAP_CLAMP_TO_EDGE;
+    desc.data.subimage[0][0].ptr = data;
+    desc.data.subimage[0][0].size = length;
+    return sg::make_image(&desc);
+}
 } /* namespace anonymous */
+
+bool
+AAPass::Target::create(const Vector2UI16 &size)
+{
+    sg_image_desc image = {};
+    image.render_target = true;
+    image.width = size.x;
+    image.height = size.y;
+    image.pixel_format = SG_PIXELFORMAT_RGBA8;
+    image.sample_count = 1;
+    image.min_filter = image.mag_filter = SG_FILTER_LINEAR;
+    image.wrap_u = image.wrap_v = SG_WRAP_CLAMP_TO_EDGE;
+    m_image = sg::make_image(&image);
+    if (sg::query_image_state(m_image) != SG_RESOURCESTATE_VALID) {
+        return false;
+    }
+    sg_pass_desc pass = {};
+    pass.color_attachments[0].image = m_image;
+    m_pass = sg::make_pass(&pass);
+    return sg::query_pass_state(m_pass) == SG_RESOURCESTATE_VALID;
+}
+
+void
+AAPass::Target::destroy()
+{
+    sg::destroy_pass(m_pass);
+    sg::destroy_image(m_image);
+    m_pass = { SG_INVALID_ID };
+    m_image = { SG_INVALID_ID };
+}
 
 AAPass::AAPass(Project *project)
     : BasePass(project)
 {
-    m_vertices[0].m_texcoord = Vector4(0, 0, 0, 0);
-    m_vertices[1].m_texcoord = Vector4(1, 0, 0, 0);
-    m_vertices[2].m_texcoord = Vector4(0, 1, 0, 0);
-    m_vertices[3].m_texcoord = Vector4(1, 1, 0, 0);
 }
 
 AAPass::~AAPass() NANOEM_DECL_NOEXCEPT
@@ -43,28 +85,75 @@ AAPass::~AAPass() NANOEM_DECL_NOEXCEPT
 }
 
 void
-AAPass::draw(sg::PassBlock::IDrawQueue *drawQueue, sg_pass dest, sg_image source, const Vector2UI16 &sourceSize,
+AAPass::destroy() NANOEM_DECL_NOEXCEPT
+{
+    m_edges.destroy();
+    m_weights.destroy();
+    sg::destroy_image(m_area);
+    sg::destroy_image(m_search);
+    m_area = m_search = { SG_INVALID_ID };
+    m_size = Vector2UI16(0);
+    BasePass::destroy();
+}
+
+bool
+AAPass::prepare(const Vector2UI16 &size)
+{
+    if (size != m_size) {
+        m_edges.destroy();
+        m_weights.destroy();
+        m_size = size;
+        if (!m_edges.create(size) || !m_weights.create(size)) {
+            m_edges.destroy();
+            m_weights.destroy();
+            return false;
+        }
+        if (!sg::is_valid(m_area)) {
+            m_area = createTable(g_nanoem_smaa_area_data, g_nanoem_smaa_area_size, 160, 80, SG_PIXELFORMAT_RG8);
+            m_search = createTable(g_nanoem_smaa_search_data, g_nanoem_smaa_search_size, 64, 16, SG_PIXELFORMAT_R8);
+        }
+    }
+    return sg::is_valid(m_weights.m_pass) && sg::query_image_state(m_area) == SG_RESOURCESTATE_VALID &&
+        sg::query_image_state(m_search) == SG_RESOURCESTATE_VALID;
+}
+
+bool
+AAPass::draw(sg::PassBlock::IDrawQueue *queue, sg_pass dest, sg_image source, const Vector2UI16 &size,
     const PixelFormat &format)
 {
-    nanoem_parameter_assert(
-        sg::query_image_state(source) == SG_RESOURCESTATE_VALID, "source image must NOT be null");
-    nanoem_parameter_assert(sg::query_pass_state(dest) == SG_RESOURCESTATE_VALID, "destination pass must be valid");
-    SG_INSERT_MARKERF("AAPass::draw(destHandle=%d, sourceHandle=%d, width=%d, height=%d)", dest.id, source.id,
-        sourceSize.x, sourceSize.y);
+    if (!prepare(size)) {
+        return false;
+    }
+    PixelFormat intermediate;
+    intermediate.setNumColorAttachemnts(1);
+    intermediate.setColorPixelFormat(SG_PIXELFORMAT_RGBA8, 0);
+    intermediate.setDepthPixelFormat(SG_PIXELFORMAT_NONE);
+    intermediate.setNumSamples(1);
+    drawStage(queue, kEdges, m_edges.m_pass, source, m_area, size, intermediate);
+    drawStage(queue, kWeights, m_weights.m_pass, m_edges.m_image, m_area, size, intermediate);
+    drawStage(queue, kBlend, dest, source, m_weights.m_image, size, format);
+    return true;
+}
+
+void
+AAPass::drawStage(sg::PassBlock::IDrawQueue *queue, Stage stage, sg_pass dest, sg_image source, sg_image aux,
+    const Vector2UI16 &size, const PixelFormat &format)
+{
     setupVertexBuffer();
     sg_pipeline pipeline = { SG_INVALID_ID };
     setupPipeline(format, pipeline);
-    sg_pass_action pa;
-    Inline::clearZeroMemory(pa);
-    pa.colors[0].action = pa.depth.action = pa.stencil.action = SG_ACTION_LOAD;
+    sg_pass_action pa = {};
+    pa.colors[0].action = SG_ACTION_DONTCARE;
+    pa.depth.action = pa.stencil.action = SG_ACTION_LOAD;
     sg_bindings bindings(m_bindings);
     bindings.fs_images[0] = source;
-    sg::PassBlock pb(drawQueue, dest, pa);
-    /* the pipeline must be applied before its uniform block, otherwise the draw
-     * queue replay leaves sokol without a current pipeline (null deref) */
+    bindings.fs_images[1] = aux;
+    bindings.fs_images[2] = m_search;
+    sg::PassBlock pb(queue, dest, pa);
     pb.applyPipelineBindings(pipeline, bindings);
-    const Vector4 texelSize(1.0f / sourceSize.x, 1.0f / sourceSize.y, sourceSize.x, sourceSize.y);
-    pb.applyUniformBlock(SG_SHADERSTAGE_FS, &texelSize, sizeof(texelSize));
+    const Vector4 parameters[] = { Vector4(1.0f / size.x, 1.0f / size.y, size.x, size.y),
+        Vector4(static_cast<nanoem_f32_t>(stage), 0, 0, 0) };
+    pb.applyUniformBlock(SG_SHADERSTAGE_FS, parameters, sizeof(parameters));
     pb.draw(0, 4);
 }
 
@@ -72,24 +161,19 @@ void
 AAPass::setupVertexBuffer()
 {
     sg_buffer &vb = m_bindings.vertex_buffers[0];
-    const nanoem_f32_t px = -1, py = sg::query_features().origin_top_left ? 1 : -1, pw = 2.0f, ph = -2.0f;
-    m_vertices[0].m_position = Vector4(px, py, 0, 0);
-    m_vertices[1].m_position = Vector4(pw + px, py, 0, 0);
-    m_vertices[2].m_position = Vector4(px, ph + py, 0, 0);
-    m_vertices[3].m_position = Vector4(pw + px, ph + py, 0, 0);
     if (!sg::is_valid(vb)) {
-        sg_buffer_desc vbd;
-        Inline::clearZeroMemory(vbd);
-        vbd.usage = SG_USAGE_STREAM;
-        vbd.size = sizeof(m_vertices);
-        if (Inline::isDebugLabelEnabled()) {
-            vbd.label = "@nanoem/AAPass/Vertices";
+        sg::QuadVertexUnit vertices[4] = {};
+        const float top = sg::query_features().origin_top_left ? 1.0f : -1.0f;
+        for (int i = 0; i < 4; ++i) {
+            vertices[i].m_position = Vector4(i & 1 ? 1 : -1, i & 2 ? -top : top, 0, 1);
+            vertices[i].m_texcoord = Vector4(i & 1, i >> 1, 0, 0);
         }
+        sg_buffer_desc vbd = {};
+        vbd.size = vbd.data.size = sizeof(vertices);
+        vbd.data.ptr = vertices;
         vb = sg::make_buffer(&vbd);
         nanoem_assert(sg::query_buffer_state(vb) == SG_RESOURCESTATE_VALID, "vertex buffer must be valid");
-        SG_LABEL_BUFFER(vb, vbd.label);
     }
-    sg::update_buffer(vb, m_vertices, sizeof(m_vertices));
 }
 
 void
@@ -98,57 +182,43 @@ AAPass::setupShaderDescription(sg_shader_desc &desc)
     const sg_backend backend = sg::query_backend();
 #if defined(_WIN32)
     if (backend == SG_BACKEND_D3D11) {
-        desc.fs.bytecode.ptr = g_nanoem_fxaa_ps_dxbc_data;
-        desc.fs.bytecode.size = g_nanoem_fxaa_ps_dxbc_size;
+        desc.fs.bytecode.ptr = g_nanoem_smaa_ps_dxbc_data;
+        desc.fs.bytecode.size = g_nanoem_smaa_ps_dxbc_size;
         desc.vs.bytecode.ptr = g_nanoem_blit_vs_dxbc_data;
         desc.vs.bytecode.size = g_nanoem_blit_vs_dxbc_size;
-        desc.fs.images[0] = sg_shader_image_desc { nullptr, SG_IMAGETYPE_2D, SG_SAMPLERTYPE_FLOAT };
     }
     else
 #endif /* _WIN32 */
 #if defined(__APPLE__)
     if (sg::is_backend_metal(backend)) {
-        desc.fs.bytecode.ptr = g_nanoem_fxaa_fs_msl_macos_data;
-        desc.fs.bytecode.size = g_nanoem_fxaa_fs_msl_macos_size;
+        desc.fs.bytecode.ptr = g_nanoem_smaa_fs_msl_macos_data;
+        desc.fs.bytecode.size = g_nanoem_smaa_fs_msl_macos_size;
         desc.vs.bytecode.ptr = g_nanoem_blit_vs_msl_macos_data;
         desc.vs.bytecode.size = g_nanoem_blit_vs_msl_macos_size;
-        desc.fs.images[0] = sg_shader_image_desc { nullptr, SG_IMAGETYPE_2D, SG_SAMPLERTYPE_FLOAT };
     }
     else
 #endif
     if (backend == SG_BACKEND_GLCORE33) {
-        desc.fs.source = reinterpret_cast<const char *>(g_nanoem_fxaa_fs_glsl_core33_data);
+        desc.fs.source = reinterpret_cast<const char *>(g_nanoem_smaa_fs_glsl_core33_data);
         desc.vs.source = reinterpret_cast<const char *>(g_nanoem_blit_vs_glsl_core33_data);
-#if defined(NANOEM_ENABLE_SHADER_OPTIMIZED)
-        desc.fs.images[0] = sg_shader_image_desc { "SPIRV_Cross_Combined", SG_IMAGETYPE_2D, SG_SAMPLERTYPE_FLOAT };
-#else
-        desc.fs.images[0] = sg_shader_image_desc { "SPIRV_Cross_Combinedu_textureu_textureSampler", SG_IMAGETYPE_2D,
-            SG_SAMPLERTYPE_FLOAT };
-#endif /* NANOEM_ENABLE_SHADER_OPTIMIZED */
     }
     else if (backend == SG_BACKEND_GLES3) {
-        desc.fs.source = reinterpret_cast<const char *>(g_nanoem_fxaa_fs_glsl_es3_data);
+        desc.fs.source = reinterpret_cast<const char *>(g_nanoem_smaa_fs_glsl_es3_data);
         desc.vs.source = reinterpret_cast<const char *>(g_nanoem_blit_vs_glsl_es3_data);
-#if defined(NANOEM_ENABLE_SHADER_OPTIMIZED)
-        desc.fs.images[0] = sg_shader_image_desc { "SPIRV_Cross_Combined", SG_IMAGETYPE_2D, SG_SAMPLERTYPE_FLOAT };
-#else
-        desc.fs.images[0] = sg_shader_image_desc { "SPIRV_Cross_Combinedu_textureu_textureSampler", SG_IMAGETYPE_2D,
-            SG_SAMPLERTYPE_FLOAT };
-#endif /* NANOEM_ENABLE_SHADER_OPTIMIZED */
     }
     else if (backend == SG_BACKEND_WGPU) {
-        desc.fs.bytecode.ptr = g_nanoem_fxaa_fs_spirv_data;
-        desc.fs.bytecode.size = g_nanoem_fxaa_fs_spirv_size;
+        desc.fs.bytecode.ptr = g_nanoem_smaa_fs_spirv_data;
+        desc.fs.bytecode.size = g_nanoem_smaa_fs_spirv_size;
         desc.vs.bytecode.ptr = g_nanoem_blit_vs_spirv_data;
         desc.vs.bytecode.size = g_nanoem_blit_vs_spirv_size;
-        desc.fs.images[0] = sg_shader_image_desc { nullptr, SG_IMAGETYPE_2D, SG_SAMPLERTYPE_FLOAT };
     }
-    desc.fs.uniform_blocks[0].size = sizeof(Vector4);
-#if defined(NANOEM_ENABLE_SHADER_OPTIMIZED)
-    desc.fs.uniform_blocks[0].uniforms[0] = sg_shader_uniform_desc { "_25", SG_UNIFORMTYPE_FLOAT4, 1 };
-#else
-    desc.fs.uniform_blocks[0].uniforms[0] = sg_shader_uniform_desc { "fxaa_parameters_t", SG_UNIFORMTYPE_FLOAT4, 1 };
-#endif /* NANOEM_ENABLE_SHADER_OPTIMIZED */
+    const char *const samplers[] = { "SPIRV_Cross_Combinedu_sourceu_sourceSampler",
+        "SPIRV_Cross_Combinedu_auxu_auxSampler", "SPIRV_Cross_Combinedu_searchu_searchSampler" };
+    for (int i = 0; i < 3; ++i) {
+        desc.fs.images[i] = sg_shader_image_desc { samplers[i], SG_IMAGETYPE_2D, SG_SAMPLERTYPE_FLOAT };
+    }
+    desc.fs.uniform_blocks[0].size = sizeof(Vector4) * 2;
+    desc.fs.uniform_blocks[0].uniforms[0] = sg_shader_uniform_desc { "smaa_parameters_t", SG_UNIFORMTYPE_FLOAT4, 2 };
     desc.vs.entry = "nanoemVSMain";
     desc.fs.entry = "nanoemPSMain";
     desc.attrs[0] = sg_shader_attr_desc { "a_position", "SV_POSITION", 0 };
@@ -170,7 +240,7 @@ AAPass::setupPipelineDescription(sg_pipeline_desc &desc)
 {
     desc.primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP;
     desc.face_winding = SG_FACEWINDING_CW;
-    desc.cull_mode = SG_CULLMODE_BACK;
+    desc.cull_mode = SG_CULLMODE_NONE;
     sg_layout_desc &ld = desc.layout;
     ld.buffers[0].stride = sizeof(sg::QuadVertexUnit);
     ld.attrs[0] = sg_vertex_attr_desc { 0, offsetof(sg::QuadVertexUnit, m_position), SG_VERTEXFORMAT_FLOAT3 };
@@ -190,7 +260,7 @@ AAPass::setupPipelineDescription(sg_pipeline_desc &desc)
 const char *
 AAPass::name() const NANOEM_DECL_NOEXCEPT
 {
-    return "AAPass";
+    return "SMAA";
 }
 
 } /* namespace internal */

@@ -257,6 +257,11 @@ function(nanoem_emapp_shader_compile_pixel_shader_spirv _source _include_path _i
   set(intermediate_spirv_fs_filename "${_intermediate_path}/${source_without_extension}_fs.spv")
   set(output_spirv_fs_filename "${_output_path}/${source_without_extension}_fs_spirv.h")
   if(NANOEM_ENABLE_SHADER_OPTIMIZED AND SPIRV_OPT_PATH)
+    # Preserve SMAA's three distinct GL sampler names and uniform block name.
+    set(strip_option --strip-debug)
+    if(source_without_extension STREQUAL "smaa")
+      set(strip_option "")
+    endif()
     add_custom_command(OUTPUT ${intermediate_spirv_fs_filename}
                        COMMAND ${GLSLANG_PATH} ARGS
                          -I${_include_path}
@@ -264,7 +269,7 @@ function(nanoem_emapp_shader_compile_pixel_shader_spirv _source _include_path _i
                          -o ${intermediate_spirv_fs_filename}
                          ${source}
                        COMMAND ${SPIRV_OPT_PATH} ARGS
-                         -Os --strip-debug
+                         -Os ${strip_option}
                          ${intermediate_spirv_fs_filename}
                          -o ${intermediate_spirv_fs_filename}
                        MAIN_DEPENDENCY ${_source}
@@ -595,6 +600,16 @@ function(nanoem_emapp_shader_compile_all_shaders)
     endif()
   endif()
   if(generated_sources)
+    foreach(table smaa_area smaa_search)
+      set(input "${CMAKE_CURRENT_SOURCE_DIR}/${table}.bin")
+      set(output "${output_path_prefix}/${table}.h")
+      add_custom_command(OUTPUT "${output}"
+                         COMMAND ${CMAKE_COMMAND} -E make_directory "${output_path_prefix}"
+                         COMMAND $<TARGET_FILE:emarb_bin2c> ARGS --input=${input} --symbol=g_nanoem_${table} --output=${output}
+                         MAIN_DEPENDENCY "${input}"
+                         VERBATIM)
+      list(APPEND generated_sources "${output}")
+    endforeach()
     add_custom_target(emarb_shader SOURCES ${generated_sources})
     set_property(TARGET emarb_shader PROPERTY FOLDER nanoem/resources)
     option(NANOEM_ENABLE_COPY_ALL_SHADERS OFF "Enable copying all shader binaries to emapp/private/shaders directory")
