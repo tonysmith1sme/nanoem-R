@@ -83,7 +83,6 @@ struct PMM::Context {
     private:
         String resolveFilePath(const String &filePath) const;
         String findByName(const String &name, const String &offscreenOwnerName) const;
-        bool compileSource(const URI &fileURI, ByteArray &bytes, Progress &progress, Error &error);
         Effect *compileEffect(const String &filePath, effect::AttachmentType type, Progress &progress, Error &error);
         void loadAllObjectFilePaths(const ini_t *ini, const Context *parent);
         void loadAllOffscreenEffectsProperties(const ini_t *ini, const Context *parent);
@@ -326,34 +325,6 @@ PMM::Context::EffectMap::findByName(const String &name, const String &offscreenO
     return value;
 }
 
-bool
-PMM::Context::EffectMap::compileSource(const URI &fileURI, ByteArray &bytes, Progress &progress, Error &error)
-{
-    // A single effect can be assigned to many objects and offscreen targets.
-    // Leave failed bindings alone and report each compiler error once per PMM.
-    if (m_failedSources.find(fileURI.absolutePath()) != m_failedSources.end()) {
-        return false;
-    }
-    Error compileError;
-    if (Effect::compileFromSource(
-            fileURI, m_project->fileManager(), m_project->isMipmapEnabled(), bytes, progress, compileError)) {
-        return true;
-    }
-    if (compileError.isCancelled()) {
-        error = compileError;
-    }
-    else {
-        m_failedSources.insert(fileURI.absolutePath());
-        if (m_compilationFailures.size() < Error::kMaxReasonLength) {
-            m_compilationFailures.append("\n");
-            m_compilationFailures.append(fileURI.absolutePathConstString());
-            m_compilationFailures.append("\n");
-            m_compilationFailures.append(compileError.reasonConstString());
-        }
-    }
-    return false;
-}
-
 void
 PMM::Context::EffectMap::reportCompilationFailures() const
 {
@@ -369,33 +340,36 @@ Effect *
 PMM::Context::EffectMap::compileEffect(
     const String &filePath, effect::AttachmentType type, Progress &progress, Error &error)
 {
-    IFileManager *fileManager = m_project->fileManager();
-    const URI effectFileURI(URI::createFromFilePath(filePath)),
-        effectResolvedURI(Effect::resolveSourceURI(fileManager, effectFileURI));
-    Effect *effect = nullptr;
-    if (!effectResolvedURI.isEmpty()) {
-        effect = m_project->findEffect(effectResolvedURI);
-        if (!effect) {
-            ByteArray bytes;
-            if (compileSource(effectResolvedURI, bytes, progress, error)) {
-                Effect *innerEffect = m_project->createEffect();
-                innerEffect->setName(effectResolvedURI.lastPathComponent());
-                bool succeeded = false;
-                if (innerEffect->load(bytes, progress, error)) {
-                    innerEffect->setFileURI(effectResolvedURI);
-                    if (innerEffect->upload(type, progress, error)) {
-                        effect = innerEffect;
-                        succeeded = !error.hasReason();
-                    }
-                }
-                if (!succeeded) {
-                    m_project->destroyEffect(innerEffect);
-                    effect = nullptr;
-                }
-            }
+    const URI sourceURI(Effect::resolveSourceURI(m_project->fileManager(), URI::createFromFilePath(filePath)));
+    // Several drawables and render targets may reference the same source.
+    if (sourceURI.isEmpty() || m_failedSources.find(sourceURI.absolutePath()) != m_failedSources.end()) {
+        return nullptr;
+    }
+    if (Effect *existing = m_project->findEffect(sourceURI)) {
+        return existing;
+    }
+    Effect *effect = m_project->createEffect();
+    Error loadError;
+    if (m_project->loadResolvedEffectFromSource(
+            sourceURI, effect, type, m_project->isCompiledEffectCacheEnabled(), progress, loadError) &&
+        !loadError.hasReason() && !loadError.isCancelled()) {
+        return effect;
+    }
+    m_project->destroyEffect(effect);
+    if (loadError.isCancelled() || (loadError.hasReason() && loadError.domain() != Error::kDomainTypePlugin)) {
+        error = loadError;
+    }
+    else {
+        // Skip broken optional effects and report each compiler error once per PMM.
+        m_failedSources.insert(sourceURI.absolutePath());
+        if (m_compilationFailures.size() < Error::kMaxReasonLength) {
+            m_compilationFailures.append("\n");
+            m_compilationFailures.append(sourceURI.absolutePathConstString());
+            m_compilationFailures.append("\n");
+            m_compilationFailures.append(loadError.reasonConstString());
         }
     }
-    return effect;
+    return nullptr;
 }
 
 void

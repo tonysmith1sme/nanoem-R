@@ -17,7 +17,6 @@
 #include "emapp/Model.h"
 #include "emapp/PerspectiveCamera.h"
 #include "emapp/PhysicsEngine.h"
-#include "emapp/PluginFactory.h"
 #include "emapp/Progress.h"
 #include "emapp/Project.h"
 #include "emapp/ShadowCamera.h"
@@ -1261,34 +1260,19 @@ bool
 Native::Context::loadOffscreenRenderTargetEffectAttachmentFromFile(
     const URI &fileURI, const char *ownerName, IDrawable *target, Error &error)
 {
-    PluginFactory::EffectPluginProxy proxy(m_project->fileManager()->sharedEffectPlugin());
-    Progress progress(m_project, 0);
-    ByteArray outputBinary;
-    bool succeeded = false, created = false;
     Effect *effect = m_project->findEffect(fileURI);
-    if (effect) {
-        m_project->setOffscreenPassiveRenderTargetEffect(ownerName, target, effect);
-        succeeded = !error.isCancelled() && !error.hasReason();
-    }
-    else if (proxy.compile(fileURI, outputBinary)) {
+    if (!effect) {
+        Progress progress(m_project, 0);
         effect = m_project->createEffect();
-        effect->setName(fileURI.lastPathComponent());
-        created = true;
-        if (effect->load(outputBinary, progress, error)) {
-            effect->setFileURI(fileURI);
-            if (effect->upload(effect::kAttachmentTypeOffscreenPassive, progress, error)) {
-                m_project->setOffscreenPassiveRenderTargetEffect(ownerName, target, effect);
-                succeeded = !error.isCancelled() && !error.hasReason();
-            }
+        if (!m_project->loadResolvedEffectFromSource(fileURI, effect, effect::kAttachmentTypeOffscreenPassive,
+                m_project->isCompiledEffectCacheEnabled(), progress, error) ||
+            error.isCancelled() || error.hasReason()) {
+            m_project->destroyEffect(effect);
+            return false;
         }
     }
-    else {
-        error = proxy.error();
-    }
-    if (!succeeded && created) {
-        m_project->destroyEffect(effect);
-    }
-    return succeeded;
+    m_project->setOffscreenPassiveRenderTargetEffect(ownerName, target, effect);
+    return !error.isCancelled() && !error.hasReason();
 }
 
 void
