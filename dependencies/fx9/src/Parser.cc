@@ -22,6 +22,7 @@
 #include <unistd.h>
 #endif
 
+#include <functional>
 #include <unordered_map>
 #include <regex>
 #include <sstream>
@@ -3072,19 +3073,52 @@ ParserContext::normalizeGlobalUniformInitializer(const TIntermTyped *typeNode, c
             /*
              * initializer = constructor(u_uniform[offset + 0, ...  offset + n])
              */
-            TFunction *function = m_context->makeConstructorCall(typeNode->getLoc(), specType);
-            TIntermTyped *argumentsNode = nullptr;
             outerSize = sizes->getOuterSize();
             if (outerSize == 0 && initializerNode) {
                 if (const TIntermAggregate *aggregateNode = initializerNode->getAsAggregate()) {
                     outerSize = aggregateNode->getSequence().size();
                 }
             }
-            for (int i = 0; i < outerSize; i++) {
-                m_context->handleFunctionArgument(function, argumentsNode, swizzleGlobalUniformNodeCall(i));
+            // HLSL indexes TEXTUREVALUE as [row][column]. Build a constructor
+            // for each nested array while walking consecutive float4 registers.
+            int count = outerSize;
+            for (int dim = 1; dim < sizes->getNumDims(); dim++) {
+                const int size = sizes->getDimSize(dim);
+                const int available = uniformFloat4Node->getType().getOuterArraySize() - uniformRegisterIndexInt;
+                if (size <= 0 || count <= 0 || count > available / size) {
+                    m_context->error(loc, "invalid uniform array dimensions", name.c_str(), "");
+                    return nullptr;
+                }
+                count *= size;
             }
-            fetchFromGlobalUniformInitializer =
-                m_context->handleFunctionCall(typeNode->getLoc(), function, argumentsNode);
+            int offset = 0;
+            std::function<TIntermTyped *(const TType &, int)> construct;
+            construct = [&](const TType &type, int size) -> TIntermTyped * {
+                const TType element(type, 0);
+                if (element.isArray()) {
+                    // The HLSL front end treats a single row as an array cast.
+                    // Preserve the row as one complete member, even for [1][N].
+                    TIntermAggregate *rows = new TIntermAggregate(EOpConstructStruct);
+                    rows->setType(type);
+                    rows->setLoc(loc);
+                    for (int i = 0; i < size; i++) {
+                        TIntermTyped *row = construct(element, element.getOuterArraySize());
+                        if (!row) {
+                            return nullptr;
+                        }
+                        rows->getSequence().push_back(row);
+                    }
+                    return rows;
+                }
+                TFunction *function = m_context->makeConstructorCall(typeNode->getLoc(), type);
+                TIntermTyped *arguments = nullptr;
+                for (int i = 0; i < size; i++) {
+                    m_context->handleFunctionArgument(function, arguments, swizzleGlobalUniformNodeCall(offset++));
+                }
+                return m_context->handleFunctionCall(typeNode->getLoc(), function, arguments);
+            };
+            fetchFromGlobalUniformInitializer = construct(specType, outerSize);
+            outerSize = count;
         }
         else {
             /*
@@ -4880,7 +4914,9 @@ ParserContext::incrementRegisterIndex(const TType &type)
         m_lastUniformRegisterIndex += type.getMatrixRows();
     }
     else if (type.isArray()) {
-        m_lastUniformRegisterIndex += type.getArraySizes()->getOuterSize();
+        if (!type.getArraySizes()->hasUnsized()) {
+            m_lastUniformRegisterIndex += type.getCumulativeArraySize();
+        }
     }
     else {
         m_lastUniformRegisterIndex += 1;

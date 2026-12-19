@@ -1027,8 +1027,8 @@ EffectPipeline::BaseParameterConverter::convertParameter(const glslang::TType &t
         parameterPtr->class_common = value;
         parameterPtr->has_class_common = 1;
     };
-    if (const TArraySizes *sizes = type.getArraySizes()) {
-        parameterPtr->num_elements = sizes->getOuterSize();
+    if (type.isArray() && !type.getArraySizes()->hasUnsized()) {
+        parameterPtr->num_elements = type.getCumulativeArraySize();
     }
     if (type.getQualifier().storage == EvqShared) {
         // D3DX_PARAMETER_SHARED
@@ -1434,8 +1434,8 @@ EffectPipeline::BasePassShader::compile(
                     m_parent->copyString(it->first, &symbolPtr->name);
                     const TType *type = node.m_type;
                     int numElements = 1;
-                    if (const TArraySizes *sizes = type->getArraySizes()) {
-                        numElements = sizes->getOuterSize();
+                    if (type->isArray() && !type->getArraySizes()->hasUnsized()) {
+                        numElements = type->getCumulativeArraySize();
                     }
                     symbolPtr->register_count = (type->isMatrix() ? type->getMatrixRows() : 1) * numElements;
                     symbolPtr->register_index = uint32_t(node.m_index);

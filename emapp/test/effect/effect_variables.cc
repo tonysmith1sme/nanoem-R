@@ -112,9 +112,9 @@ static void APIENTRY
 readTextureValuesForTest(sg_image, sg_buffer, void *data, size_t size)
 {
     ++s_textureReadCount;
-    const Vector4 value(s_textureReadCount, 0.25f, 0.5f, 1.0f);
-    if (size >= sizeof(value)) {
-        memcpy(data, &value, sizeof(value));
+    for (size_t i = 0; i < size / sizeof(Vector4); ++i) {
+        const Vector4 value(s_textureReadCount, 0.25f, 0.5f, 1.0f + i);
+        memcpy(static_cast<nanoem_u8_t *>(data) + i * sizeof(value), &value, sizeof(value));
     }
 }
 } /* namespace anonymous */
@@ -152,8 +152,14 @@ TEST_CASE("effect_texture_value_reads_each_target_once_and_refreshes_after_frame
         effect->getPassUniformBuffer(uniforms);
         CHECK(s_textureReadCount == expected);
         const Vector4 value(expected, 0.25f, 0.5f, 1.0f);
-        CHECK(extractVector4(uniforms["P"], "firstValue") == value);
-        CHECK(extractVector4(uniforms["P"], "anotherValue") == value);
+        CHECK(extractVector4(uniforms["P"], "singleValue") == value);
+        for (const char *name : { "firstValue", "anotherValue" }) {
+            const auto &bytes = uniforms["P"][name];
+            REQUIRE(bytes.size() == 4 * sizeof(Vector4));
+            CHECK(extractVector4(uniforms["P"], name) == value);
+            const Vector4 last = glm::make_vec4(reinterpret_cast<const nanoem_f32_t *>(bytes.data()) + 12);
+            CHECK(last == Vector4(expected, 0.25f, 0.5f, 4.0f));
+        }
     };
     check(1);
     check(1);
