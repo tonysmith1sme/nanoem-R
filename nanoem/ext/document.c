@@ -270,9 +270,10 @@ nanoemDocumentAccessoryParse(nanoem_document_accessory_t *accessory, nanoem_buff
         nanoemDocumentAccessoryUnpackOpacityAndVisible(nanoemBufferReadByte(buffer, status), &accessory->opacity, &accessory->visible);
         accessory->parent_model_index = nanoemBufferReadInt32LittleEndian(buffer, status);
         accessory->parent_model_bone_index = nanoemBufferReadInt32LittleEndian(buffer, status);
-        nanoemBufferReadFloat32x3LittleEndian(buffer, &accessory->translation, status);
-        accessory->scale_factor = nanoemBufferReadFloat32LittleEndian(buffer, status);
+        /* MMD's editor record uses rotation, scale, translation, unlike the keyframe above. */
         nanoemBufferReadFloat32x3LittleEndian(buffer, &accessory->orientation, status);
+        accessory->scale_factor = nanoemBufferReadFloat32LittleEndian(buffer, status);
+        nanoemBufferReadFloat32x3LittleEndian(buffer, &accessory->translation, status);
         accessory->is_shadow_enabled = nanoemBufferReadByte(buffer, status) != 0;
         if (parent_document->version > 1) {
             accessory->is_add_blend_enabled = nanoemBufferReadByte(buffer, status) != 0;
@@ -6609,9 +6610,9 @@ nanoemDocumentAccessorySaveToBuffer(const nanoem_document_accessory_t *accessory
     nanoemMutableBufferWriteByte(buffer, opacity_and_visible, status);
     nanoemMutableBufferWriteInt32LittleEndian(buffer, accessory->parent_model_index, status);
     nanoemMutableBufferWriteInt32LittleEndian(buffer, accessory->parent_model_bone_index, status);
-    nanoemMutableBufferWriteFloat32x3LittleEndian(buffer, &accessory->translation, status);
-    nanoemMutableBufferWriteFloat32LittleEndian(buffer, accessory->scale_factor, status);
     nanoemMutableBufferWriteFloat32x3LittleEndian(buffer, &accessory->orientation, status);
+    nanoemMutableBufferWriteFloat32LittleEndian(buffer, accessory->scale_factor, status);
+    nanoemMutableBufferWriteFloat32x3LittleEndian(buffer, &accessory->translation, status);
     nanoemMutableBufferWriteByte(buffer, accessory->is_shadow_enabled, status);
     if (accessory->base.parent.document->version > 1) {
         nanoemMutableBufferWriteByte(buffer, accessory->is_add_blend_enabled, status);

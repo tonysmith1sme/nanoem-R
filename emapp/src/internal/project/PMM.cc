@@ -2044,14 +2044,14 @@ PMM::Context::saveAllAccessoryKeyframes(const Motion *motion, const ModelResolve
             nanoemMotionKeyframeObjectGetFrameIndex(nanoemMotionAccessoryKeyframeGetKeyframeObject(keyframe));
         nanoem_mutable_document_accessory_keyframe_t *ko = nanoemMutableDocumentAccessoryKeyframeCreate(ao, status);
         nanoemMutableDocumentAccessoryKeyframeSetTranslation(ko, nanoemMotionAccessoryKeyframeGetTranslation(keyframe));
-        nanoemMutableDocumentAccessoryKeyframeSetOrientation(ko, nanoemMotionAccessoryKeyframeGetOrientation(keyframe));
+        const Quaternion orientation(glm::make_quat(nanoemMotionAccessoryKeyframeGetOrientation(keyframe)));
+        nanoemMutableDocumentAccessoryKeyframeSetOrientation(
+            ko, glm::value_ptr(Vector4(glm::eulerAngles(orientation), 0)));
         nanoemMutableDocumentAccessoryKeyframeSetScaleFactor(ko, nanoemMotionAccessoryKeyframeGetScaleFactor(keyframe));
         nanoemMutableDocumentAccessoryKeyframeSetOpacity(ko, nanoemMotionAccessoryKeyframeGetOpacity(keyframe));
         nanoemMutableDocumentAccessoryKeyframeSetShadowEnabled(
             ko, nanoemMotionAccessoryKeyframeIsShadowEnabled(keyframe));
         nanoemMutableDocumentAccessoryKeyframeSetVisible(ko, nanoemMotionAccessoryKeyframeIsVisible(keyframe));
-        nanoemMutableDocumentAccessoryKeyframeSetShadowEnabled(
-            ko, nanoemMotionAccessoryKeyframeIsShadowEnabled(keyframe));
         if (const nanoem_motion_outside_parent_t *outsideParent =
                 nanoemMotionAccessoryKeyframeGetOutsideParent(keyframe)) {
             const nanoem_unicode_string_t *modelName = nanoemMotionOutsideParentGetTargetObjectName(outsideParent);

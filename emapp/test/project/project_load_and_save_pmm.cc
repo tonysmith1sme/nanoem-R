@@ -125,6 +125,57 @@ TEST_CASE("project_load_pmm_uses_lone_camera_and_light_keyframes_instead_of_edit
     }
 }
 
+TEST_CASE("project_load_pmm_accessory_editor_transform_and_registered_euler_angles", "[emapp][project]")
+{
+    TestScope scope;
+    Error error;
+    ByteArray bytes;
+    const URI uri = URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/accessory-transform.pmm");
+    const Vector3 translation(1.5f, 0, 0.1f), rotation(glm::radians(Vector3(-0.2f, 15, 30)));
+    const Vector3 editorTranslation(8, -3, 0.5f), editorRotation(-0.125f, 0.25f, 0.5f);
+    {
+        ProjectPtr context = scope.createProject();
+        Project *project = context->m_project;
+        project->setFileURI(uri);
+        Accessory *accessory = context->createAccessory();
+        project->addAccessory(accessory);
+        accessory->setTranslation(translation);
+        accessory->setOrientation(rotation);
+        CommandRegistrator registrator(project);
+        registrator.registerAddAccessoryKeyframesCommandByCurrentLocalFrameIndex(accessory);
+        accessory->setTranslation(editorTranslation);
+        accessory->setOrientation(editorRotation);
+        accessory->setScaleFactor(1.25f);
+        internal::project::PMM pmm(project);
+        REQUIRE(pmm.save(bytes, error));
+    }
+    // Check the actual MMD layout independently of the reader.
+    const nanoem_f32_t editorRecord[] = { -0.125f, 0.25f, 0.5f, 1.25f, 8, -3, 0.5f };
+    bool found = false;
+    for (size_t i = 0; i + sizeof(editorRecord) <= bytes.size(); ++i) {
+        if (memcmp(bytes.data() + i, editorRecord, sizeof(editorRecord)) == 0) {
+            found = true;
+            break;
+        }
+    }
+    REQUIRE(found);
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    project->setFileURI(uri);
+    internal::project::PMM pmm(project);
+    REQUIRE(pmm.load(bytes.data(), bytes.size(), error, nullptr));
+    REQUIRE(project->allAccessories()->size() == 1);
+    const Accessory *accessory = project->allAccessories()->front();
+    CHECK_THAT(accessory->translation(), Equals(editorTranslation));
+    CHECK_THAT(accessory->orientation(), Equals(editorRotation));
+    CHECK(accessory->scaleFactor() == Approx(1.25f));
+    project->seek(1, true);
+    project->seek(0, true);
+    CHECK_THAT(accessory->translation(), Equals(translation));
+    // Two conversions between Euler angles and a quaternion introduce small rounding errors.
+    CHECK(glm::length(accessory->orientation() - rotation) < 1e-6f);
+}
+
 TEST_CASE("project_load_pmm_preserves_portrait_aspect_during_first_layout", "[emapp][project]")
 {
     TestScope scope;
