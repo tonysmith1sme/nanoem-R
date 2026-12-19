@@ -185,6 +185,31 @@ TEST_CASE("effect_material_uniforms_follow_pmx_morphs", "[emapp][effect]")
         CHECK_THAT(extractVector4(uniforms["P"], "material_diffuse"),
             Equals(Vector4(diffuse, base.m_diffuseOpacity * (1 - weight))));
     }
+    material->resetDeform();
+    const auto edge = material->edge();
+    CHECK(material->color().m_specularPower == Approx(base.m_specularPower));
+    nanoemMutableModelMorphMaterialSetDiffuseOpacity(item, 0.5f);
+    nanoemMutableModelMorphMaterialSetSpecularPower(item, 2.0f);
+    nanoemMutableModelMorphMaterialSetEdgeOpacity(item, 0.5f);
+    nanoemMutableModelMorphMaterialSetEdgeSize(item, 2.0f);
+    nanoemMutableModelMorphMaterialSetSphereMapTextureBlend(item, glm::value_ptr(Vector4(0.5f)));
+    nanoemMutableModelMorphMaterialSetToonTextureBlend(item, glm::value_ptr(Vector4(0.25f)));
+    const auto *origin = nanoemMutableModelMorphMaterialGetOriginObject(item);
+    material->deform(origin, 1.0f);
+    material->deform(origin, 0.5f);
+    CHECK_THAT(material->color().m_sphereTextureBlendFactor, Equals(Vector4(0.375f)));
+    CHECK_THAT(material->color().m_toonTextureBlendFactor, Equals(Vector4(0.15625f)));
+    nanoemMutableModelMorphMaterialSetOperationType(item, NANOEM_MODEL_MORPH_MATERIAL_OPERATION_TYPE_ADD);
+    nanoemMutableModelMorphMaterialSetDiffuseOpacity(item, -0.1f);
+    nanoemMutableModelMorphMaterialSetSpecularPower(item, 3.0f);
+    nanoemMutableModelMorphMaterialSetEdgeOpacity(item, 0.1f);
+    nanoemMutableModelMorphMaterialSetEdgeSize(item, 1.0f);
+    material->deform(origin, 1.0f);
+    material->deform(origin, 0.5f);
+    CHECK(material->color().m_diffuseOpacity == Approx(base.m_diffuseOpacity * 0.375f - 0.15f));
+    CHECK(material->color().m_specularPower == Approx(base.m_specularPower * 3.0f + 4.5f));
+    CHECK(material->edge().m_opacity == Approx(edge.m_opacity * 0.375f + 0.15f));
+    CHECK(material->edge().m_size == Approx(edge.m_size * 3.0f + 1.5f));
     nanoemMutableModelMorphMaterialDestroy(item);
     nanoemMutableModelMorphDestroy(morph);
 }

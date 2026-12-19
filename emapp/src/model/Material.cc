@@ -35,7 +35,7 @@ Material::Color::reset(nanoem_f32_t v)
     m_diffuse = Vector3(v);
     m_specular = Vector3(v);
     m_diffuseOpacity = v;
-    m_specularPower = glm::max(v, kMiniumSpecularPower);
+    m_specularPower = v;
     m_diffuseTextureBlendFactor = m_sphereTextureBlendFactor = m_toonTextureBlendFactor = Vector4(v);
 }
 
@@ -114,24 +114,22 @@ Material::deform(const nanoem_model_morph_material_t *morph, nanoem_f32_t weight
     static const Vector3 kOneV3(1.0f);
     const Vector4 diffuseTextureBlendFactor(glm::make_vec4(nanoemModelMorphMaterialGetDiffuseTextureBlend(morph)));
     const Vector4 sphereTextureBlendFactor(glm::make_vec4(nanoemModelMorphMaterialGetSphereMapTextureBlend(morph)));
-    const Vector4 toonTextureBlendFactor(glm::make_vec4(nanoemModelMorphMaterialGetSphereMapTextureBlend(morph)));
+    const Vector4 toonTextureBlendFactor(glm::make_vec4(nanoemModelMorphMaterialGetToonTextureBlend(morph)));
     switch (nanoemModelMorphMaterialGetOperationType(morph)) {
     case NANOEM_MODEL_MORPH_MATERIAL_OPERATION_TYPE_MULTIPLY: {
         Color &cm = m_color.mul;
         cm.m_ambient *= glm::mix(kOneV3, glm::make_vec3(nanoemModelMorphMaterialGetAmbientColor(morph)), weight);
         cm.m_diffuse *= glm::mix(kOneV3, glm::make_vec3(nanoemModelMorphMaterialGetDiffuseColor(morph)), weight);
         cm.m_specular *= glm::mix(kOneV3, glm::make_vec3(nanoemModelMorphMaterialGetSpecularColor(morph)), weight);
-        cm.m_diffuseOpacity = glm::mix(cm.m_diffuseOpacity, nanoemModelMorphMaterialGetDiffuseOpacity(morph), weight);
-        cm.m_specularPower =
-            glm::max(glm::mix(cm.m_specularPower, nanoemModelMorphMaterialGetSpecularPower(morph), weight),
-                kMiniumSpecularPower);
+        cm.m_diffuseOpacity *= glm::mix(1.0f, nanoemModelMorphMaterialGetDiffuseOpacity(morph), weight);
+        cm.m_specularPower *= glm::mix(1.0f, nanoemModelMorphMaterialGetSpecularPower(morph), weight);
         cm.m_diffuseTextureBlendFactor *= glm::mix(kOneV4, diffuseTextureBlendFactor, weight);
         cm.m_sphereTextureBlendFactor *= glm::mix(kOneV4, sphereTextureBlendFactor, weight);
         cm.m_toonTextureBlendFactor *= glm::mix(kOneV4, toonTextureBlendFactor, weight);
         Edge &em = m_edge.mul;
         em.m_color *= glm::mix(kOneV3, glm::make_vec3(nanoemModelMorphMaterialGetEdgeColor(morph)), weight);
-        em.m_opacity = glm::mix(em.m_opacity, nanoemModelMorphMaterialGetEdgeOpacity(morph), weight);
-        em.m_size = glm::mix(em.m_size, nanoemModelMorphMaterialGetEdgeSize(morph), weight);
+        em.m_opacity *= glm::mix(1.0f, nanoemModelMorphMaterialGetEdgeOpacity(morph), weight);
+        em.m_size *= glm::mix(1.0f, nanoemModelMorphMaterialGetEdgeSize(morph), weight);
         break;
     }
     case NANOEM_MODEL_MORPH_MATERIAL_OPERATION_TYPE_ADD: {
@@ -142,17 +140,15 @@ Material::deform(const nanoem_model_morph_material_t *morph, nanoem_f32_t weight
             glm::mix(Constants::kZeroV3, glm::make_vec3(nanoemModelMorphMaterialGetDiffuseColor(morph)), weight);
         ca.m_specular +=
             glm::mix(Constants::kZeroV3, glm::make_vec3(nanoemModelMorphMaterialGetSpecularColor(morph)), weight);
-        ca.m_diffuseOpacity = glm::mix(ca.m_diffuseOpacity, nanoemModelMorphMaterialGetDiffuseOpacity(morph), weight);
-        ca.m_specularPower =
-            glm::max(glm::mix(ca.m_specularPower, nanoemModelMorphMaterialGetSpecularPower(morph), weight),
-                kMiniumSpecularPower);
+        ca.m_diffuseOpacity += nanoemModelMorphMaterialGetDiffuseOpacity(morph) * weight;
+        ca.m_specularPower += nanoemModelMorphMaterialGetSpecularPower(morph) * weight;
         ca.m_diffuseTextureBlendFactor += glm::mix(Constants::kZeroV4, diffuseTextureBlendFactor, weight);
         ca.m_sphereTextureBlendFactor += glm::mix(Constants::kZeroV4, sphereTextureBlendFactor, weight);
         ca.m_toonTextureBlendFactor += glm::mix(Constants::kZeroV4, toonTextureBlendFactor, weight);
         Edge &ea = m_edge.add;
         ea.m_color += glm::mix(Constants::kZeroV3, glm::make_vec3(nanoemModelMorphMaterialGetEdgeColor(morph)), weight);
-        ea.m_opacity = glm::mix(ea.m_opacity, nanoemModelMorphMaterialGetEdgeOpacity(morph), weight);
-        ea.m_size = glm::mix(ea.m_size, nanoemModelMorphMaterialGetEdgeSize(morph), weight);
+        ea.m_opacity += nanoemModelMorphMaterialGetEdgeOpacity(morph) * weight;
+        ea.m_size += nanoemModelMorphMaterialGetEdgeSize(morph) * weight;
         break;
     }
     case NANOEM_MODEL_MORPH_MATERIAL_OPERATION_TYPE_MAX_ENUM:
