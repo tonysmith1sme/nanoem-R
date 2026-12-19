@@ -333,7 +333,7 @@ struct Project::DrawQueue {
                 int m_height;
             } m_rect;
             struct {
-                nanoem_u8_t *m_data;
+                nanoem_rsize_t m_offset;
                 nanoem_rsize_t m_size;
             } m_ub;
             struct {
@@ -346,7 +346,9 @@ struct Project::DrawQueue {
             } m_callback;
         } u;
     };
-    typedef tinystl::vector<Command, TinySTLAllocator> CommandBuffer;
+    struct CommandBuffer : tinystl::vector<Command, TinySTLAllocator> {
+        ByteArray m_uniforms;
+    };
     struct PassCommandBuffer {
         CommandBuffer *m_items;
         sg_pass m_handle;
@@ -378,6 +380,7 @@ struct Project::DrawQueue {
     void flush(Project *project);
 
     static void release(CommandBuffer *items);
+    tinystl::vector<CommandBuffer *, TinySTLAllocator> m_freeBuffers;
     PassCommandBufferList m_commandBuffers;
     internal::OffscreenColorWrites m_offscreenColorWrites;
 };
@@ -441,8 +444,10 @@ Project::DrawQueue::applyUniformBlock(
     default:
         return;
     }
-    item.u.m_ub.m_data = new nanoem_u8_t[size];
-    memcpy(item.u.m_ub.m_data, data, size);
+    ByteArray &bytes = buffer.m_uniforms;
+    item.u.m_ub.m_offset = bytes.size();
+    bytes.resize(bytes.size() + size);
+    memcpy(bytes.data() + item.u.m_ub.m_offset, data, size);
     item.u.m_ub.m_size = size;
     buffer.push_back(item);
 }
@@ -539,7 +544,7 @@ Project::DrawQueue::drawPass(const DrawQueue::PassCommandBuffer *pass, Project *
             SG_INSERT_MARKERF(
                 "Project::DrawQueue::drawPass(index=%d, type=kCommandTypeApplyUniformBlockVertex, size=%d)",
                 it2 - pass->m_items->begin(), item.u.m_ub.m_size);
-            nanoem_u8_t *data = item.u.m_ub.m_data;
+            const nanoem_u8_t *data = pass->m_items->m_uniforms.data() + item.u.m_ub.m_offset;
             int size = Inline::saturateInt32(item.u.m_ub.m_size);
             if (pipelineApplied) {
                 sg::apply_uniforms(SG_SHADERSTAGE_VS, 0, data, size);
@@ -550,7 +555,7 @@ Project::DrawQueue::drawPass(const DrawQueue::PassCommandBuffer *pass, Project *
             SG_INSERT_MARKERF(
                 "Project::DrawQueue::drawPass(index=%d, type=kCommandTypeApplyUniformBlockFragment, size=%d)",
                 it2 - pass->m_items->begin(), item.u.m_ub.m_size);
-            nanoem_u8_t *data = item.u.m_ub.m_data;
+            const nanoem_u8_t *data = pass->m_items->m_uniforms.data() + item.u.m_ub.m_offset;
             int size = Inline::saturateInt32(item.u.m_ub.m_size);
             if (pipelineApplied) {
                 sg::apply_uniforms(SG_SHADERSTAGE_FS, 0, data, size);
@@ -589,17 +594,14 @@ Project::DrawQueue::DrawQueue()
 void
 Project::DrawQueue::release(CommandBuffer *items)
 {
-    /* Uniform data belongs to the recording, including discarded passes. */
-    for (CommandBuffer::const_iterator it = items->begin(), end = items->end(); it != end; ++it) {
-        if (it->m_type == kCommandTypeApplyUniformBlockVertex || it->m_type == kCommandTypeApplyUniformBlockFragment) {
-            delete[] it->u.m_ub.m_data;
-        }
-    }
     nanoem_delete(items);
 }
 
 Project::DrawQueue::~DrawQueue() NANOEM_DECL_NOEXCEPT
 {
+    for (auto *items : m_freeBuffers) {
+        release(items);
+    }
     for (PassCommandBufferList::const_iterator it = m_commandBuffers.begin(), end = m_commandBuffers.end(); it != end;
          ++it) {
         release(it->m_items);
@@ -628,7 +630,13 @@ Project::DrawQueue::flush(Project *project)
         else {
             SG_INSERT_MARKERF("[WARN] The pass \"%s\" (%d) was skipped", project->findRenderPassName(pass), pass.id);
         }
-        release(it->m_items);
+    }
+    // Return storage in reverse order so recurring passes reuse matching capacities.
+    for (size_t i = pending.size(); i > 0; --i) {
+        CommandBuffer *items = pending[i - 1].m_items;
+        items->clear();
+        items->m_uniforms.clear();
+        m_freeBuffers.push_back(items);
     }
     if (m_commandBuffers.empty()) {
         pending.clear();
@@ -662,7 +670,13 @@ struct Project::OrderedDrawQueue : sg::PassBlock::IDrawQueue {
         item.u.m_action = action;
         buffer.m_handle = pass;
         buffer.m_batch = m_batch;
-        buffer.m_items = nanoem_new(DrawQueue::CommandBuffer);
+        if (m_drawQueue->m_freeBuffers.empty()) {
+            buffer.m_items = nanoem_new(DrawQueue::CommandBuffer);
+        }
+        else {
+            buffer.m_items = m_drawQueue->m_freeBuffers.back();
+            m_drawQueue->m_freeBuffers.pop_back();
+        }
         buffer.m_items->push_back(item);
         buffers.push_back(buffer);
     }
