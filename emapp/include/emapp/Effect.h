@@ -53,6 +53,7 @@ public:
         sg_image m_image = { SG_INVALID_ID };
         bool m_read = false;
         bool m_immutable = false;
+        bool m_feedback = false;
     };
 
     typedef void (*UserDataDestructor)(void *userData, const Effect *effect);
@@ -176,7 +177,8 @@ public:
         const IDrawable *drawable, effect::Pass *pass, sg_pipeline_desc &pd, sg_bindings &bindings);
     void drawGeometryRenderPass(const IDrawable *drawable, effect::Pass *pass, int offset, int numIndices,
         sg_pipeline_desc &pd, sg_bindings &bindings);
-    void clearRenderPass(const IDrawable *drawable, const char *name, const String &target);
+    void clearRenderPass(
+        const IDrawable *drawable, const char *name, const String &target, effect::Pass *nextPass = nullptr);
     void setClearColor(const String &parameterName);
     void setClearDepth(const String &parameterName);
     void resetPassBindings(const effect::Pass *pass);
@@ -372,7 +374,8 @@ private:
         const OffscreenRenderTargetImageContainerMap &containers, const effect::Pass *passPtr);
     void setFoundImageSamplers(const effect::SemanticUniformList &uniforms, const AnimatedImageContainerMap &containers,
         const effect::Pass *passPtr);
-    void setTextureValues(const NamedRenderTargetColorImageContainerMap &containers, effect::Pass *passPtr);
+    void setTextureValues(const NamedRenderTargetColorImageContainerMap &containers, effect::Pass *passPtr,
+        bool beforeClear = false);
     void handleMatrixSemantics(
         const effect::TypedSemanticParameter &parameter, effect::MatrixType matrixType, bool inversed, bool transposed);
     void addMissingParameterKeyError(const String &name, const effect::TypedSemanticParameter &parameter);

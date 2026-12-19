@@ -853,7 +853,25 @@ Technique::interpretScriptCommand(ScriptCommandType type, const String &value, c
         char nameBuffer[Inline::kMarkerStringLength];
         StringUtils::format(
             nameBuffer, sizeof(nameBuffer), "Effects/%s/Techniques/%s", m_effect->nameConstString(), nameConstString());
-        m_effect->clearRenderPass(drawable, nameBuffer, value);
+        // A pass can read its own output through TEXTUREVALUE. Keep its
+        // previous contents available even when the script clears it first.
+        Pass *nextPass = nullptr;
+        for (size_t i = scriptIndex + 1; i < m_scriptCommands.size(); ++i) {
+            const auto &next = m_scriptCommands[i];
+            if (next.first == kScriptCommandTypeExecutePass) {
+                const auto it = m_passRefs.find(next.second);
+                if (it != m_passRefs.end()) {
+                    nextPass = it->second;
+                }
+                break;
+            }
+            if (next.first != kScriptCommandTypeClear && next.first != kScriptCommandTypeClearSetColor &&
+                next.first != kScriptCommandTypeClearSetDepth &&
+                next.first != kScriptCommandTypeSetRenderDepthStencilTarget) {
+                break;
+            }
+        }
+        m_effect->clearRenderPass(drawable, nameBuffer, value, nextPass);
         m_pendingClear.recordClear(value);
         break;
     }
@@ -909,7 +927,7 @@ Technique::interpretScriptCommand(ScriptCommandType type, const String &value, c
             // The compatibility clear belongs to this transition, never to
             // every invocation of a reusable pass (including inside a loop).
             if (m_pendingClear.m_color) {
-                m_effect->clearRenderPass(drawable, nameConstString(), String("Color"));
+                m_effect->clearRenderPass(drawable, nameConstString(), String("Color"), pass);
             }
             if (m_pendingClear.m_depth) {
                 m_effect->clearRenderPass(drawable, nameConstString(), String("Depth"));

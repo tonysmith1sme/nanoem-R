@@ -138,7 +138,7 @@ Pass::interpretScriptCommand(ScriptCommandType type, const String &value, const 
         char nameBuffer[Inline::kMarkerStringLength];
         StringUtils::format(nameBuffer, sizeof(nameBuffer), "Effects/%s/Techniques/%s/Passes/%s",
             m_effect->nameConstString(), m_techniquePtr->nameConstString(), nameConstString());
-        m_effect->clearRenderPass(drawable, nameBuffer, value);
+        m_effect->clearRenderPass(drawable, nameBuffer, value, this);
         break;
     }
     case kScriptCommandTypeSetRenderDepthStencilTarget: {

@@ -168,6 +168,22 @@ TEST_CASE("effect_texture_value_reads_each_target_once_and_refreshes_after_frame
     StringSet shared, offscreen;
     effect->resizeAllRenderTargetImages(Vector2UI16(64), shared, offscreen);
     check(3);
+    // An ordinary producer invalidates the cached read in the same frame.
+    effect->setRenderTargetColorImageDescription(accessory, 0, "Source");
+    effect->clearRenderPass(accessory, "producer", "Color");
+    effect->setRenderTargetColorImageDescription(accessory, 0, "");
+    check(4);
+    // A feedback pass must capture the old values before Clear=Color. The
+    // geometry pass sees the same snapshot until the next frame.
+    effect->markAllAnimatedImagesUpdatable();
+    REQUIRE(technique->execute(accessory, false) == pass);
+    CHECK(s_textureReadCount == 5);
+    check(5);
+    effect->clearRenderPass(accessory, "feedback", "Color");
+    REQUIRE(technique->execute(accessory, false) == pass);
+    check(5);
+    effect->markAllAnimatedImagesUpdatable();
+    check(6);
 }
 
 TEST_CASE("effect_material_map_only_masks_builtin_main_in_scene_capture", "[emapp][effect]")

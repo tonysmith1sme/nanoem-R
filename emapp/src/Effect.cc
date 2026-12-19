@@ -2522,6 +2522,7 @@ Effect::markAllAnimatedImagesUpdatable()
          ++it) {
         if (!it->second.m_immutable) {
             it->second.m_read = false;
+            it->second.m_feedback = false;
         }
     }
 }
@@ -5443,11 +5444,11 @@ Effect::setFoundImageSamplers(const effect::SemanticUniformList &uniforms, const
 }
 
 void
-Effect::setTextureValues(const NamedRenderTargetColorImageContainerMap &containers, effect::Pass *passPtr)
+Effect::setTextureValues(
+    const NamedRenderTargetColorImageContainerMap &containers, effect::Pass *passPtr, bool beforeClear)
 {
-    for (const auto &item : m_textureValueTargets) {
-        const String &name = item.first, &target = item.second;
-        // Only passes that actually consume this parameter may trigger a GPU wait.
+    // Only passes that actually consume this parameter may trigger a GPU wait.
+    auto registerCount = [passPtr](const String &name) {
         RegisterIndex index;
         nanoem_u32_t count = 0;
         if (passPtr->findVertexPreshaderRegisterIndex(name, index)) {
@@ -5462,6 +5463,11 @@ Effect::setTextureValues(const NamedRenderTargetColorImageContainerMap &containe
         if (passPtr->findPixelShaderRegisterIndex(name, index)) {
             count = glm::max(count, index.m_count);
         }
+        return count;
+    };
+    for (const auto &item : m_textureValueTargets) {
+        const String &name = item.first, &target = item.second;
+        const nanoem_u32_t count = registerCount(name);
         if (!count) {
             continue;
         }
@@ -5491,14 +5497,34 @@ Effect::setTextureValues(const NamedRenderTargetColorImageContainerMap &containe
             (desc->type != _SG_IMAGETYPE_DEFAULT && desc->type != SG_IMAGETYPE_2D)) {
             continue;
         }
+        bool feedback = false;
+        for (const auto &attachment : m_currentRenderTargetPassDescription.color_attachments) {
+            if (attachment.image.id == image.id) {
+                feedback = true;
+                break;
+            }
+        }
+        if (beforeClear && !feedback) {
+            continue;
+        }
         const sg_backend backend = sg::query_backend();
         const size_t pixels = size_t(desc->width) * desc->height;
         const size_t values = glm::min(pixels, size_t(count));
+        StagingBuffer &sb = m_imageStagingBuffers[target];
+        size_t required = values;
+        if (!sb.m_read || sb.m_image.id != image.id) {
+            // Aliases of the same image must share one read, even if a scalar
+            // happens to precede an array in the parameter map.
+            for (const auto &alias : m_textureValueTargets) {
+                if (&alias != &item && alias.second == target) {
+                    required = glm::max(required, glm::min(pixels, size_t(registerCount(alias.first))));
+                }
+            }
+        }
         // OpenGL transfers a whole subresource. Metal and D3D11 only transfer
         // the prefix needed by this pass's float4 array.
         const bool bounded = sg::is_backend_metal(backend) || backend == SG_BACKEND_D3D11;
-        const size_t bytes = (bounded ? values : pixels) * sizeof(Vector4);
-        StagingBuffer &sb = m_imageStagingBuffers[target];
+        const size_t bytes = (bounded ? required : pixels) * sizeof(Vector4);
         if (sb.m_image.id != image.id || sb.m_content.size() < bytes) {
             if (sg::is_valid(sb.m_handle)) {
                 sg::destroy_buffer(sb.m_handle);
@@ -5516,6 +5542,7 @@ Effect::setTextureValues(const NamedRenderTargetColorImageContainerMap &containe
             sb.m_image = image;
             sb.m_content.resize(bytes);
             sb.m_read = false;
+            sb.m_feedback = false;
             sb.m_immutable = !desc->render_target && desc->usage != SG_USAGE_DYNAMIC && desc->usage != SG_USAGE_STREAM;
             SG_LABEL_BUFFER(sb.m_handle, bd.label);
         }
@@ -5528,7 +5555,10 @@ Effect::setTextureValues(const NamedRenderTargetColorImageContainerMap &containe
             sg::read_image(image, sb.m_handle, sb.m_content.data(), sb.m_content.size());
             sb.m_read = backend != SG_BACKEND_D3D11 || TextureUtils::expandTextureValues(desc->pixel_format, sb.m_content);
         }
-        if (sb.m_read) {
+        // Self-feedback reads the previous frame for both the update and
+        // subsequent geometry passes. Other render targets remain live.
+        sb.m_feedback = sb.m_feedback || feedback;
+        if (sb.m_read && !beforeClear) {
             writeUniformBuffer(name, passPtr, sb.m_content.data(), values * sizeof(Vector4));
         }
     }
@@ -5916,7 +5946,7 @@ Effect::prepareRenderPass(const IDrawable *drawable, const char *label, const sg
     // draw or clear. Its cached TEXTUREVALUE then refers to an older image.
     for (auto &entry : m_imageStagingBuffers) {
         StagingBuffer &sb = entry.second;
-        if (!sb.m_immutable && sb.m_read) {
+        if (!sb.m_immutable && !sb.m_feedback && sb.m_read) {
             for (const auto &attachment : targets.color_attachments) {
                 if (attachment.image.id == sb.m_image.id) {
                     sb.m_read = false;
@@ -6378,7 +6408,7 @@ Effect::drawGeometryRenderPass(
 }
 
 void
-Effect::clearRenderPass(const IDrawable *drawable, const char *name, const String &target)
+Effect::clearRenderPass(const IDrawable *drawable, const char *name, const String &target, effect::Pass *nextPass)
 {
     const bool color = StringUtils::equalsIgnoreCase(target.c_str(), "Color");
     const bool depth = StringUtils::equalsIgnoreCase(target.c_str(), "Depth");
@@ -6391,6 +6421,9 @@ Effect::clearRenderPass(const IDrawable *drawable, const char *name, const Strin
     RenderTargetPlan plan;
     if (!prepareRenderPass(drawable, name, bindings, active, plan, false)) {
         return;
+    }
+    if (color && nextPass && !m_textureValueTargets.empty()) {
+        setTextureValues(*findNamedRenderTargetColorImageContainerMap(drawable), nextPass, true);
     }
     sg_pass_action pa = {};
     for (int i = 0; i < plan.m_format.numColorAttachments(); ++i) {
