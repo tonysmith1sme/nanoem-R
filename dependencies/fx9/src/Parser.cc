@@ -1433,6 +1433,19 @@ ParserContext::createLocalVariable(atom_t identifier, atom_t arraySize, atom_t i
     TIntermTyped *initializerNode = resolveIntermNode(initializer)->getAsTyped();
     if (initializerNode) {
         initializerType.shallowCopy(initializerNode->getType());
+        // A DX9 local sampler initialized from a named sampler aliases both the
+        // texture and its sampler state. Neither may be assigned at run time.
+        if (specType.getBasicType() == EbtSampler && !specType.isArray() &&
+            initializerType.getBasicType() == EbtSampler && initializerNode->getAsSymbolNode()) {
+            TVariable *alias = new TVariable(name, specType);
+            if (m_context->symbolTable.insert(*alias)) {
+                m_localSamplerAliases.insert(std::make_pair(alias, initializerNode));
+                if (const TString *functionName = currentFunctionName()) {
+                    registerFunctionParameter(*functionName, initializerNode->getAsSymbolNode());
+                }
+                return 0;
+            }
+        }
         /* static-declared variable in function */
         if (specType.getQualifier().storage == EvqGlobal) {
             TString *originName = newTString(*name);
@@ -1926,6 +1939,29 @@ ParserContext::acceptFunction(atom_t declaration, atom_t semantic, atom_t body)
     atom_t result = declaration;
     if (TIntermAggregate *bodyNode = resolveIntermAggregate(body)) {
         bodyNode->setOperator(EOpSequence);
+        // DX9 effects sometimes write only the depth lane of an output varying.
+        // D3D11 requires every lane to be defined, including those the next
+        // shader does not consume. Never clear an inout parameter.
+        if (functionPtr->getName() == m_entryPoint.first.c_str()) {
+            for (int i = 0; i < functionPtr->getParamCount(); ++i) {
+                const TParameter &parameter = (*functionPtr)[i];
+                const TType &type = *parameter.type;
+                if (type.getQualifier().storage == EvqOut && type.isVector() && !type.isArray()) {
+                    OutputVertexShaderVariableTraverser traverser(parameter.name);
+                    bodyNode->traverse(&traverser);
+                    if (traverser.hasFound()) {
+                        const TSourceLoc &loc = bodyNode->getLoc();
+                        TIntermTyped *output = m_context->handleVariable(loc, parameter.name);
+                        TIntermTyped *zero = m_intermediate.addConstantUnion(0, loc, true);
+                        TIntermTyped *initial = handleSingleConstructorCall(loc, type, zero);
+                        if (TIntermTyped *assignment = m_intermediate.addAssign(EOpAssign, output, initial, loc)) {
+                            TIntermSequence &sequence = bodyNode->getSequence();
+                            sequence.insert(sequence.begin(), assignment);
+                        }
+                    }
+                }
+            }
+        }
         node = m_intermediate.growAggregate(node, bodyNode);
         m_intermediate.setAggregateOperator(node, EOpFunction, functionPtr->getType(), bodyNode->getLoc());
         node->setName(functionPtr->getMangledName());
@@ -2946,6 +2982,12 @@ ParserContext::findGlobalVariableNode(const TIntermSymbol *symbolNode)
     /* skip local defined variable */
     const TString &name = symbolNode->getName();
     const TSymbol *symbol = m_context->symbolTable.find(name);
+    if (symbol && !m_localSamplerAliases.empty()) {
+        const auto it = m_localSamplerAliases.find(symbol);
+        if (it != m_localSamplerAliases.end()) {
+            return it->second;
+        }
+    }
     return symbol ? nullptr : findGlobalVariableNode(name, symbolNode);
 }
 

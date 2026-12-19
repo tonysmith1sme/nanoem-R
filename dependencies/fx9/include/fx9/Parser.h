@@ -485,6 +485,7 @@ private:
     NodeMap m_uniformNodes;
     NodeMap m_constantNodes;
     SamplerNodeMap m_samplerNodes;
+    glslang::TUnorderedMap<const glslang::TSymbol *, glslang::TIntermTyped *> m_localSamplerAliases;
     TextureNodeMap m_textureNodes;
     AnnotationListMap m_annotations;
     StateBlockMap m_stateBlocks;

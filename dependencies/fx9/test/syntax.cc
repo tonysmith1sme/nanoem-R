@@ -234,6 +234,83 @@ technique Main {
     }
 }
 
+TEST_CASE("fx9 initializes unwritten lanes of depth outputs", "[fx9][entrypoint]")
+{
+    const char *source = R"(
+void vs(float4 p : POSITION, out float4 depth : TEXCOORD1, out float4 pos : POSITION) {
+    depth.z = p.z;
+    pos = p;
+}
+float4 ps(float4 depth : TEXCOORD1) : COLOR0 {return depth.z;}
+technique T { pass P { VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps(); } }
+)";
+    Compiler::initialize();
+    Compiler::EffectProduct product;
+    bool compiled = false;
+    {
+        Compiler compiler(ECoreProfile, EShMsgDefault);
+        compiler.setTargetLanguage(Compiler::kLanguageTypeHLSL);
+        compiled = compiler.compile(source, "depth-output.fx", product);
+    }
+    Compiler::terminate();
+    INFO(product.sink.info);
+    REQUIRE(compiled);
+    auto release = [](Fx9__Effect__Effect *effect) { fx9__effect__effect__free_unpacked(effect, nullptr); };
+    std::unique_ptr<Fx9__Effect__Effect, decltype(release)> effect(
+        fx9__effect__effect__unpack(nullptr, product.message.size(), product.message.data()), release);
+    REQUIRE(effect);
+    REQUIRE(effect->n_techniques == 1);
+    REQUIRE(effect->techniques[0]->n_passes == 1);
+    const auto *pass = effect->techniques[0]->passes[0];
+    REQUIRE(pass->vertex_shader);
+    REQUIRE(pass->vertex_shader->hlsl);
+    const std::string code(pass->vertex_shader->hlsl);
+    INFO(code);
+    const auto write = code.find("depth.z =");
+    REQUIRE(write != std::string::npos);
+    CHECK(code.find("depth = 0.0f") < write);
+}
+
+TEST_CASE("fx9 keeps a local sampler alias bound to the original texture and sampler", "[fx9][entrypoint]")
+{
+    const char *source = R"(
+texture2D normalTexture;
+sampler normalMap = sampler_state {Texture = <normalTexture>;};
+float4 vs(float4 p : POSITION) : POSITION {return p;}
+float4 sampleNormal(sampler s, float2 uv) {return tex2Dlod(s, float4(uv,0,0));}
+float4 ps() : COLOR0 {
+    sampler local = normalMap;
+    return sampleNormal(local, float2(0,1)) + tex2D(local, float2(1,0));
+}
+technique T { pass P { VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps(); } }
+)";
+    Compiler::initialize();
+    Compiler::EffectProduct product;
+    bool compiled = false;
+    {
+        Compiler compiler(ECoreProfile, EShMsgDefault);
+        compiler.setTargetLanguage(Compiler::kLanguageTypeHLSL);
+        compiled = compiler.compile(source, "sampler-alias.fx", product);
+    }
+    Compiler::terminate();
+    INFO(product.sink.info);
+    REQUIRE(compiled);
+    auto release = [](Fx9__Effect__Effect *effect) { fx9__effect__effect__free_unpacked(effect, nullptr); };
+    std::unique_ptr<Fx9__Effect__Effect, decltype(release)> effect(
+        fx9__effect__effect__unpack(nullptr, product.message.size(), product.message.data()), release);
+    REQUIRE(effect);
+    REQUIRE(effect->n_techniques == 1);
+    REQUIRE(effect->techniques[0]->n_passes == 1);
+    const auto *pass = effect->techniques[0]->passes[0];
+    REQUIRE(pass->pixel_shader);
+    REQUIRE(pass->pixel_shader->hlsl);
+    const std::string code(pass->pixel_shader->hlsl);
+    INFO(code);
+    CHECK(code.find("normalMap.Sample(") != std::string::npos);
+    CHECK(code.find("sampleNormal(normalMap, _normalMap_sampler") != std::string::npos);
+    CHECK(code.find("= normalMap;") == std::string::npos);
+}
+
 TEST_CASE("fx9 binds pass constants before following shader outputs", "[fx9][entrypoint]")
 {
     const char *source = R"(
