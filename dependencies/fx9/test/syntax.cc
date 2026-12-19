@@ -160,7 +160,10 @@ technique Main {
 
 TEST_CASE("fx9 applies alpha test once to COLOR0 only when enabled", "[fx9][output]")
 {
-    const auto language = GENERATE(Compiler::kLanguageTypeHLSL, Compiler::kLanguageTypeMSL, Compiler::kLanguageTypeGLSL);
+    // Catch2 binds its arguments by reference. Use enum values directly so a
+    // C++11 test does not require storage for the facade's constexpr members.
+    using Language = Compiler::LanguageType;
+    const auto language = GENERATE(Language::kLanguageTypeHLSL, Language::kLanguageTypeMSL, Language::kLanguageTypeGLSL);
     const char *source = R"(
 float4 tint;
 float4 vs(float4 pos : POSITION) : POSITION { return pos; }
@@ -233,7 +236,8 @@ technique Main {
 
 TEST_CASE("fx9 reports short vector constructors before the SPIR-V builder", "[fx9][constructor]")
 {
-    const auto language = GENERATE(Compiler::kLanguageTypeHLSL, Compiler::kLanguageTypeMSL);
+    using Language = Compiler::LanguageType;
+    const auto language = GENERATE(Language::kLanguageTypeHLSL, Language::kLanguageTypeMSL);
     const auto expression = GENERATE("float4(uv)", "float4(uv, w)", "(float4)uv", "float4(float3(uv), w)");
     auto source = [](const char *value) {
         return std::string("float2 uv; float w;\n"
