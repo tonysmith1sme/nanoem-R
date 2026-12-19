@@ -3092,8 +3092,15 @@ Model::activeEffect(model::Material *material)
 IEffect *
 Model::internalEffect(model::Material *material)
 {
-    IEffect *passiveEffectPtr = passiveEffect();
-    return passiveEffectPtr ? passiveEffectPtr : activeEffect(material);
+    const auto &binding = material->effectBinding(m_project->currentMaterialEffectTarget());
+    if (binding.m_effect) {
+        return binding.m_effect;
+    }
+    if (binding.m_useDefault) {
+        return m_project->sharedResourceRepository()->modelProgramBundle();
+    }
+    IEffect *passive = passiveEffect();
+    return passive ? passive : activeEffect();
 }
 
 const Image *
@@ -3379,6 +3386,10 @@ Model::internalClear()
     nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(m_opaque, &numMaterials);
     for (nanoem_rsize_t i = 0; i < numMaterials; i++) {
         if (model::Material *material = model::Material::cast(materials[i])) {
+            const model::Material::EffectBindingMap bindings(material->effectBindings());
+            for (const auto &item : bindings) {
+                m_project->attachModelMaterialEffect(material, item.first, nullptr);
+            }
             material->destroy();
         }
     }
@@ -4242,7 +4253,8 @@ bool
 Model::getVertexIndexBuffer(const model::Material *material, IPass::Buffer &buffer) const NANOEM_DECL_NOEXCEPT
 {
     nanoem_parameter_assert(material, "must not be nullptr");
-    bool renderable = material->isVisible();
+    const bool renderable =
+        material->isVisible() && material->effectBinding(m_project->currentMaterialEffectTarget()).m_enabled;
     if (renderable) {
         buffer.m_vertexBuffer = m_vertexBuffers[1 - m_stageVertexBufferIndex];
         buffer.m_indexBuffer = m_indexBuffer;
@@ -4254,7 +4266,8 @@ bool
 Model::getEdgeIndexBuffer(const model::Material *material, IPass::Buffer &buffer) const NANOEM_DECL_NOEXCEPT
 {
     nanoem_parameter_assert(material, "must not be nullptr");
-    bool renderable = material->isVisible();
+    const bool renderable =
+        material->isVisible() && material->effectBinding(m_project->currentMaterialEffectTarget()).m_enabled;
     if (renderable) {
         buffer.m_vertexBuffer = m_vertexBuffers[1 - m_stageVertexBufferIndex];
         buffer.m_indexBuffer = m_indexBuffer;

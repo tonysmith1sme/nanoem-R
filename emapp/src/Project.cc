@@ -1248,12 +1248,11 @@ Project::destroy() NANOEM_DECL_NOEXCEPT
     m_drawOrderDirty = false;
     m_transformModelOrderList.clear();
     m_allMotions.clear();
-    for (ModelList::const_iterator it = m_allModelPtrs.begin(), end = m_allModelPtrs.end(); it != end; ++it) {
-        removeModel(*it);
+    for (Model *model : deletingModels) {
+        removeModel(model);
     }
-    for (AccessoryList::const_iterator it = m_allAccessoryPtrs.begin(), end = m_allAccessoryPtrs.end(); it != end;
-         ++it) {
-        removeAccessory(*it);
+    for (Accessory *accessory : deletingAccessories) {
+        removeAccessory(accessory);
     }
     for (ModelList::const_iterator it = deletingModels.begin(), end = deletingModels.end(); it != end; ++it) {
         destroyModel(*it);
@@ -3330,16 +3329,25 @@ Project::attachEffectToSelectedDrawable(Effect *targetEffect, Error &error)
 void
 Project::attachModelMaterialEffect(model::Material *material, Effect *effect)
 {
-    if (material && material->effect() != effect) {
-        Effect *previous = material->effect();
-        material->setEffect(effect);
-        if (effect) {
-            addLoadedEffectSet(effect);
-        }
-        /* Why: material swaps used to only addLoadedEffectSet the new effect, leaving the previous
-         * material .fx ref permanently elevated (common with per-material ray-mmd attaches). */
-        if (previous) {
-            destroyEffect(previous);
+    attachModelMaterialEffect(material, Effect::kOffscreenOwnerNameMain, effect);
+}
+
+void
+Project::attachModelMaterialEffect(model::Material *material, const String &target, Effect *effect, bool useDefault)
+{
+    if (material && !target.empty()) {
+        model::Material::EffectBinding binding(material->effectBinding(target));
+        Effect *previous = binding.m_effect;
+        binding.m_effect = effect;
+        binding.m_useDefault = !effect && useDefault;
+        material->setEffectBinding(target, binding);
+        if (previous != effect) {
+            if (effect) {
+                addLoadedEffectSet(effect);
+            }
+            if (previous) {
+                destroyEffect(previous);
+            }
         }
     }
 }
@@ -4462,8 +4470,8 @@ Project::destroyEffect(Effect *effect)
                     nanoemModelGetAllMaterialObjects(model->data(), &numMaterials);
                 for (nanoem_rsize_t i = 0; i < numMaterials; i++) {
                     model::Material *material = model::Material::cast(materials[i]);
-                    if (material && material->effect() == effect) {
-                        material->setEffect(nullptr);
+                    if (material) {
+                        material->removeEffect(effect);
                     }
                 }
             }
@@ -5280,6 +5288,12 @@ Project::currentOffscreenRenderPass() const NANOEM_DECL_NOEXCEPT
     return m_currentOffscreenRenderPass;
 }
 
+const String &
+Project::currentMaterialEffectTarget() const NANOEM_DECL_NOEXCEPT
+{
+    return m_currentMaterialEffectTarget.empty() ? Effect::kOffscreenOwnerNameMain : m_currentMaterialEffectTarget;
+}
+
 bool
 Project::isCurrentRenderPassActive() const NANOEM_DECL_NOEXCEPT
 {
@@ -5441,6 +5455,16 @@ Project::releaseAllOffscreenRenderTarget(Effect *ownerEffect)
             }
             for (IDrawable *drawable : m_drawableOrderList) {
                 setOffscreenPassiveRenderTargetEffect(name, drawable, nullptr);
+                if (Model *model = findModelByHandle(drawable->handle())) {
+                    nanoem_rsize_t numMaterials;
+                    auto materials = nanoemModelGetAllMaterialObjects(model->data(), &numMaterials);
+                    for (nanoem_rsize_t i = 0; i < numMaterials; ++i) {
+                        if (model::Material *material = model::Material::cast(materials[i])) {
+                            material->setEffectEnabled(name, true);
+                            attachModelMaterialEffect(material, name, nullptr);
+                        }
+                    }
+                }
             }
         }
     }
@@ -7381,10 +7405,12 @@ Project::drawOffscreenRenderTarget(Effect *ownerEffect)
         const int numSamples = option->m_colorImageDescription.sample_count;
         const PixelFormat format(findRenderPassPixelFormat(pass, numSamples));
         clearRenderPass(sharedBatchDrawQueue(), pass, pa, format);
+        m_currentMaterialEffectTarget = name;
         for (DrawableList::const_iterator it2 = m_drawableOrderList.begin(), end2 = m_drawableOrderList.end();
              it2 != end2; ++it2) {
             drawObjectToOffscreenRenderTarget(*it2, ownerEffect, name);
         }
+        m_currentMaterialEffectTarget = String();
         ownerEffect->generateOffscreenMipmapImagesChain(*option);
         SG_POP_GROUP();
     }

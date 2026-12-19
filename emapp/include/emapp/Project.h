@@ -412,6 +412,8 @@ public:
         const IncludeEffectSourceMap &includeEffectSources, Progress &progress, Error &error);
     void attachEffectToSelectedDrawable(Effect *effect, Error &error);
     void attachModelMaterialEffect(model::Material *material, Effect *effect);
+    void attachModelMaterialEffect(
+        model::Material *material, const String &target, Effect *effect, bool useDefault = false);
     void setOffscreenPassiveRenderTargetEffect(const String &name, IDrawable *drawable, Effect *targetEffect);
     void setOffscreenDefaultRenderTargetEffect(const String &name, IDrawable *drawable, bool enabled);
 
@@ -617,6 +619,7 @@ public:
     void overrideOffscreenRenderPass(const sg_pass_desc &desc, const PixelFormat &format);
     sg_pass currentRenderPass() const NANOEM_DECL_NOEXCEPT;
     sg_pass currentOffscreenRenderPass() const NANOEM_DECL_NOEXCEPT;
+    const String &currentMaterialEffectTarget() const NANOEM_DECL_NOEXCEPT;
     sg_pass lastDrawnRenderPass() const NANOEM_DECL_NOEXCEPT;
     sg_pass scriptExternalRenderPass() const NANOEM_DECL_NOEXCEPT;
     bool isCurrentRenderPassActive() const NANOEM_DECL_NOEXCEPT;
@@ -963,6 +966,7 @@ private:
     sg_pass m_currentRenderPass;
     sg_pass m_lastDrawnRenderPass;
     sg_pass m_currentOffscreenRenderPass;
+    String m_currentMaterialEffectTarget;
     sg_pass m_originOffscreenRenderPass;
     sg_pass m_scriptExternalRenderPass;
     SharedRenderTargetImageContainerMap m_sharedRenderTargetImageContainers;

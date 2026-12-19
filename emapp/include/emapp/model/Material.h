@@ -23,6 +23,13 @@ public:
     typedef tinystl::vector<const nanoem_model_material_t *, TinySTLAllocator> List;
     typedef tinystl::unordered_set<const nanoem_model_material_t *, TinySTLAllocator> Set;
     typedef tinystl::unordered_map<const nanoem_model_material_t *, UInt32HashMap, TinySTLAllocator> IndexHashMap;
+    struct EffectBinding {
+        Effect *m_effect = nullptr;
+        bool m_enabled = true;
+        // An explicit EMM "none" uses the built-in program even when the model has a custom effect.
+        bool m_useDefault = false;
+    };
+    typedef tinystl::unordered_map<String, EffectBinding, TinySTLAllocator> EffectBindingMap;
     typedef tinystl::unordered_map<const nanoem_model_material_t *, Int32HashMap, TinySTLAllocator> BoneIndexHashMap;
     typedef tinystl::vector<nanoem_model_material_t *, TinySTLAllocator> MutableList;
     typedef tinystl::unordered_set<nanoem_model_material_t *, TinySTLAllocator> MutableSet;
@@ -79,7 +86,11 @@ public:
     void setToonImage(const IImageView *value);
     const Effect *effect() const NANOEM_DECL_NOEXCEPT;
     Effect *effect();
-    void setEffect(Effect *value);
+    const EffectBindingMap &effectBindings() const NANOEM_DECL_NOEXCEPT;
+    const EffectBinding &effectBinding(const String &target) const NANOEM_DECL_NOEXCEPT;
+    void setEffectBinding(const String &target, const EffectBinding &value);
+    void setEffectEnabled(const String &target, bool value);
+    void removeEffect(Effect *value);
     UInt32HashMap indexHash() const;
     void setIndexHash(const UInt32HashMap &value);
     Vector4 toonColor() const NANOEM_DECL_NOEXCEPT;
@@ -106,7 +117,7 @@ private:
     static void destroy(void *opaque, nanoem_model_object_t *object) NANOEM_DECL_NOEXCEPT;
     Material(sg_image fallbackImage) NANOEM_DECL_NOEXCEPT;
 
-    Effect *m_effect;
+    EffectBindingMap m_effectBindings;
     const IImageView *m_diffuseImagePtr;
     const IImageView *m_sphereMapImagePtr;
     const IImageView *m_toonImagePtr;

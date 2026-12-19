@@ -11,6 +11,7 @@
 #include "emapp/FileUtils.h"
 #include "emapp/Model.h"
 #include "emapp/internal/project/PMM.h"
+#include "emapp/model/Material.h"
 
 using namespace nanoem;
 using namespace test;
@@ -113,8 +114,10 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
         project->addModel(model);
         const char emm[] = "[Object]\nAcs1 = owner.x\nAcs2 = stock.x\nAcs3 = unassigned.x\nPmd4 = layer.pmx\n"
                            "[Effect]\nDefault = import-default.fx\nAcs1 = import-owner.fx\nAcs2 = none\n"
-                           "Pmd4 = none\nPmd4.show = false\n"
-                           "[Effect@Mask]\nOwner = Acs1\nAcs2 = hide\nAcs3.show = false\nAcs3 = none\n";
+                           "Pmd4 = none\nPmd4.show = false\nPmd4[0] = import-face.fx\n"
+                           "[Effect@Mask]\nOwner = Acs1\nAcs2 = hide\nAcs3.show = false\nAcs3 = none\n"
+                           "Pmd4[0].show = false\nPmd4[0] = import-mask.fx\nPmd4[99999] = import-face.fx\n"
+                           "Pmd4[-1] = hide\nPmd4[bad].show = true\nPmd4[0]x = none\n";
         write("import-layers.emm", emm, sizeof(emm) - 1);
         const char valid[] = "float4 vs(float4 p:POSITION):POSITION{return p;}\n"
                              "float4 ps():COLOR0{return 1;}\n"
@@ -126,7 +129,8 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
                              "float4 ps():COLOR0{return tex2D(MaskSampler, float2(0,0));}\n"
                              "technique T{pass P{VertexShader=compile vs_3_0 vs();PixelShader=compile ps_3_0 ps();}}";
         write("import-owner.fx", owner, sizeof(owner) - 1);
-        for (const char *name : { "stock.fx", "import-default.fx", "import-passive.fx" }) {
+        for (const char *name :
+            { "stock.fx", "import-default.fx", "import-passive.fx", "import-face.fx", "import-mask.fx" }) {
             write(name, valid, sizeof(valid) - 1);
         }
         internal::project::PMM pmm(project);
@@ -164,6 +168,24 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
         CHECK(unassigned->findOffscreenPassiveRenderTargetEffect("Mask"));
         CHECK(model->isOffscreenPassiveRenderTargetEffectEnabled("Mask"));
         CHECK(name(model->findOffscreenPassiveRenderTargetEffect("Mask")) == String("import-passive.fx"));
+        nanoem_rsize_t numMaterials = 0;
+        auto materials = nanoemModelGetAllMaterialObjects(model->data(), &numMaterials);
+        REQUIRE(numMaterials == 1);
+        model::Material *material = model::Material::cast(materials[0]);
+        REQUIRE(material);
+        CHECK(name(material->effect()) == String("import-face.fx"));
+        CHECK(material->effectBinding("Main").m_enabled);
+        CHECK(name(material->effectBinding("Mask").m_effect) == String("import-mask.fx"));
+        CHECK_FALSE(material->effectBinding("Mask").m_enabled);
+        CHECK(material->effectBindings().size() == 2);
+        project->attachModelMaterialEffect(material, "Mask", material->effect());
+        CHECK_FALSE(material->effectBinding("Mask").m_enabled);
+        CHECK(material->effectBinding("Mask").m_effect == material->effect());
+        project->releaseAllOffscreenRenderTarget(project->upcastEffect(owner->activeEffect()));
+        CHECK(material->effectBinding("Mask").m_enabled);
+        CHECK_FALSE(material->effectBinding("Mask").m_effect);
+        CHECK(name(material->effect()) == String("import-face.fx"));
+        CHECK(material->effectBindings().size() == 1);
     }
     for (const String &file : files) {
         scope.deleteFile(file.c_str());

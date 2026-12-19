@@ -7,6 +7,7 @@
 #include "emapp/model/Material.h"
 
 #include "emapp/Constants.h"
+#include "emapp/Effect.h"
 #include "emapp/EnumUtils.h"
 #include "emapp/StringUtils.h"
 #include "emapp/private/CommonInclude.h"
@@ -309,19 +310,62 @@ Material::setToonImage(const IImageView *value)
 const Effect *
 Material::effect() const NANOEM_DECL_NOEXCEPT
 {
-    return m_effect;
+    return effectBinding(Effect::kOffscreenOwnerNameMain).m_effect;
 }
 
 Effect *
 Material::effect()
 {
-    return m_effect;
+    return effectBinding(Effect::kOffscreenOwnerNameMain).m_effect;
+}
+
+const Material::EffectBindingMap &
+Material::effectBindings() const NANOEM_DECL_NOEXCEPT
+{
+    return m_effectBindings;
+}
+
+const Material::EffectBinding &
+Material::effectBinding(const String &target) const NANOEM_DECL_NOEXCEPT
+{
+    static const EffectBinding kInherit;
+    if (m_effectBindings.empty()) {
+        return kInherit;
+    }
+    const auto it = m_effectBindings.find(target);
+    return it != m_effectBindings.end() ? it->second : kInherit;
 }
 
 void
-Material::setEffect(Effect *value)
+Material::setEffectBinding(const String &target, const EffectBinding &value)
 {
-    m_effect = value;
+    if (value.m_effect || value.m_useDefault || !value.m_enabled) {
+        m_effectBindings[target] = value;
+    }
+    else {
+        const auto it = m_effectBindings.find(target);
+        if (it != m_effectBindings.end()) {
+            m_effectBindings.erase(it);
+        }
+    }
+}
+
+void
+Material::setEffectEnabled(const String &target, bool value)
+{
+    EffectBinding binding(effectBinding(target));
+    binding.m_enabled = value;
+    setEffectBinding(target, binding);
+}
+
+void
+Material::removeEffect(Effect *value)
+{
+    for (auto &item : m_effectBindings) {
+        if (item.second.m_effect == value) {
+            item.second.m_effect = nullptr;
+        }
+    }
 }
 
 UInt32HashMap
@@ -398,8 +442,7 @@ Material::destroy(void *opaque, nanoem_model_object_t * /* material */) NANOEM_D
     nanoem_delete(self);
 }
 
-Material::Material(sg_image fallbackImage) NANOEM_DECL_NOEXCEPT : m_effect(nullptr),
-                                                                  m_diffuseImagePtr(nullptr),
+Material::Material(sg_image fallbackImage) NANOEM_DECL_NOEXCEPT : m_diffuseImagePtr(nullptr),
                                                                   m_sphereMapImagePtr(nullptr),
                                                                   m_toonImagePtr(nullptr),
                                                                   m_toonColor(1),

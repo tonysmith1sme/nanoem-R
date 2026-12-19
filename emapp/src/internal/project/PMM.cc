@@ -92,8 +92,8 @@ struct PMM::Context {
         void attachOffscreenRenderTargetEffect(Effect *effect, const String &offscreenOwnerName, const String &filePath,
             IDrawable *drawable, Progress &progress, Error &error);
         IDrawable *findDrawable(const String &filePath) const;
-        void setOffscreenEffectProperty(const String &offscreenOwnerName, const String &key, const char *p,
-            const String &value, Progress &progress, Error &error);
+        void applyMaterialAndVisibilityProperties(const String &target, const StringMap &properties,
+            Progress &progress, Error &error);
 
         Project *m_project;
         StringMap m_effectPropertyKey2FilePaths;
@@ -280,29 +280,17 @@ PMM::Context::EffectMap::attachAllOffscreenRenderTargetAttachmentEffects(
                 }
             }
         }
-        // Apply visibility after assignments. A "none" binding creates a
-        // built-in slot and must not undo an earlier .show=false.
-        for (const auto &property : properties) {
-            const String &key = property.first;
-            if (const char *dot = StringUtils::indexOf(key, '.')) {
-                setOffscreenEffectProperty(name, key, dot, property.second, progress, error);
-            }
-        }
+        applyMaterialAndVisibilityProperties(name, properties, progress, error);
     }
 }
 
 void
 PMM::Context::EffectMap::attachAllOffscreenOwnerMainAttachmentEffects(Progress &progress, Error &error)
 {
-    const auto it = m_offscreenEffectProperties.find(Effect::kOffscreenOwnerNameMain);
+    const String &name = Effect::kOffscreenOwnerNameMain;
+    const auto it = m_offscreenEffectProperties.find(name);
     if (it != m_offscreenEffectProperties.end()) {
-        for (const auto &property : it->second) {
-            const String &key = property.first;
-            if (m_effectPropertyKey2FilePaths.find(key) == m_effectPropertyKey2FilePaths.end()) {
-                setOffscreenEffectProperty(Effect::kOffscreenOwnerNameMain, key, StringUtils::indexOf(key, '.'),
-                    property.second, progress, error);
-            }
-        }
+        applyMaterialAndVisibilityProperties(name, it->second, progress, error);
     }
 }
 
@@ -519,57 +507,73 @@ PMM::Context::EffectMap::attachOffscreenRenderTargetEffect(Effect *effect, const
 }
 
 void
-PMM::Context::EffectMap::setOffscreenEffectProperty(const String &offscreenOwnerName, const String &key,
-    const char *name, const String &value, Progress &progress, Error &error)
+PMM::Context::EffectMap::applyMaterialAndVisibilityProperties(
+    const String &target, const StringMap &properties, Progress &progress, Error &error)
 {
-    String newKey, propertyName;
-    if (name) {
-        newKey = String(key.c_str(), name - key.c_str());
-        propertyName = String(name + 1);
-    }
-    else {
-        newKey = key;
-    }
-    int materialOffset = -1;
-    if (const char *blockStart = StringUtils::indexOf(newKey, '[')) {
-        if (const char *blockEnd = StringUtils::indexOf(blockStart, ']')) {
-            const char *offsetString = blockStart + 1;
-            const String materialOffsetString(offsetString, blockEnd - offsetString);
-            newKey = String(newKey.c_str(), blockStart - newKey.c_str());
-            materialOffset = StringUtils::parseInteger(materialOffsetString, nullptr);
-        }
-    }
-    StringMap::const_iterator it = m_effectPropertyKey2FilePaths.find(newKey);
-    if (it != m_effectPropertyKey2FilePaths.end()) {
-        const URI &fileURI = URI::createFromFilePath(it->second);
-        Model *modelPtr = nullptr;
-        IDrawable *drawable = nullptr;
-        if (Accessory *accessory = m_project->findAccessoryByURI(fileURI)) {
-            drawable = accessory;
-        }
-        else if (Model *model = m_project->findModelByURI(fileURI)) {
-            drawable = model;
-            modelPtr = model;
-        }
-        if (drawable) {
-            if (StringUtils::equalsIgnoreCase(propertyName.c_str(), "show") && materialOffset == -1) {
-                drawable->setOffscreenPassiveRenderTargetEffectEnabled(
-                    offscreenOwnerName, StringUtils::equalsIgnoreCase(value.c_str(), "true"));
+    // EMM stores object assignments, per-material overrides and visibility in
+    // the same section. Visibility must win regardless of INI/hash iteration order.
+    for (int pass = 0; pass < 2; ++pass) {
+        const bool visibility = pass == 1;
+        for (const auto &item : properties) {
+            const char *key = item.first.c_str(), *dot = StringUtils::indexOf(key, '.');
+            const char *bracket = StringUtils::indexOf(key, '[');
+            if (visibility != (dot != nullptr) || (dot && !StringUtils::equalsIgnoreCase(dot + 1, "show")) ||
+                (!bracket && !dot)) {
+                continue;
             }
-            else if (materialOffset != -1 && modelPtr) {
-                nanoem_rsize_t numMaterials;
-                nanoem_model_material_t *const *materials =
-                    nanoemModelGetAllMaterialObjects(modelPtr->data(), &numMaterials);
-                if (materialOffset >= 0 && materialOffset < Inline::saturateInt32(numMaterials)) {
-                    Error innerError;
-                    if (Effect *innerEffect =
-                            compileEffect(value, effect::kAttachmentTypeOffscreenPassive, progress, innerError)) {
-                        model::Material *material = model::Material::cast(materials[materialOffset]);
-                        m_project->attachModelMaterialEffect(material, innerEffect);
-                    }
-                    if (innerError.hasReason()) {
-                        error = innerError;
-                    }
+            const auto file = m_effectPropertyKey2FilePaths.find(String(key, (bracket ? bracket : dot) - key));
+            if (file == m_effectPropertyKey2FilePaths.end()) {
+                continue;
+            }
+            IDrawable *drawable = findDrawable(file->second);
+            if (!drawable) {
+                continue;
+            }
+            const String &value = item.second;
+            const bool enabled =
+                StringUtils::equalsIgnoreCase(value.c_str(), "true") || StringUtils::equals(value.c_str(), "1");
+            if (!bracket) {
+                if (enabled && !drawable->findOffscreenPassiveRenderTargetEffect(target)) {
+                    m_project->setOffscreenDefaultRenderTargetEffect(target, drawable, true);
+                }
+                drawable->setOffscreenPassiveRenderTargetEffectEnabled(target, enabled);
+                continue;
+            }
+            Model *model = m_project->findModelByHandle(drawable->handle());
+            if (!model || !bx::isNumeric(bracket[1])) {
+                continue;
+            }
+            char *end = nullptr;
+            const int index = StringUtils::parseInteger(bracket + 1, &end);
+            if (!end || *end != ']' || (dot ? end + 1 != dot : end[1] != 0) || index < 0) {
+                continue;
+            }
+            nanoem_rsize_t numMaterials;
+            const auto materials = nanoemModelGetAllMaterialObjects(model->data(), &numMaterials);
+            if (nanoem_rsize_t(index) >= numMaterials) {
+                continue;
+            }
+            model::Material *material = model::Material::cast(materials[index]);
+            if (!material) {
+                continue;
+            }
+            if (visibility) {
+                material->setEffectEnabled(target, enabled);
+            }
+            else if (StringUtils::equalsIgnoreCase(value.c_str(), "hide")) {
+                material->setEffectEnabled(target, false);
+            }
+            else if (StringUtils::equalsIgnoreCase(value.c_str(), "none")) {
+                m_project->attachModelMaterialEffect(material, target, nullptr, true);
+            }
+            else if (!value.empty()) {
+                const auto type = target == Effect::kOffscreenOwnerNameMain ? effect::kAttachmentTypeMaterial
+                                                                           : effect::kAttachmentTypeOffscreenPassive;
+                if (Effect *effect = compileEffect(value, type, progress, error)) {
+                    m_project->attachModelMaterialEffect(material, target, effect);
+                }
+                if (error.isCancelled() || error.hasReason()) {
+                    return;
                 }
             }
         }
