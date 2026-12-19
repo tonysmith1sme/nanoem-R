@@ -1274,7 +1274,31 @@ ParserContext::acceptTernaryStatement(atom_t condExpr, atom_t trueExpr, atom_t f
                 falseExprNode = handleSingleConstructorCall(trueExprNode->getAsTyped(), falseExprNode->getAsTyped());
             }
         }
-        selectionNode = new TIntermSelection(condExprNode, trueExprNode, falseExprNode, selectionType);
+        const auto comparison = m_vectorComparisons.find(condExprNode);
+        if (comparison != m_vectorComparisons.end()) {
+            condExprNode = comparison->second;
+        }
+        // HLSL vector predicates select per component even with two scalar arms.
+        // Widen before SPIR-V lowering so the condition is not reduced to all().
+        if (condExprNode->isVector() && selectionType.isScalar() && trueTypedNode && falseTypedNode) {
+            const TType lanes(selectionType.getBasicType(), EvqTemporary, condExprNode->getVectorSize());
+            trueExprNode = handleSingleConstructorCall(lanes, condExprNode, trueExprNode->getAsTyped());
+            falseExprNode = handleSingleConstructorCall(lanes, condExprNode, falseExprNode->getAsTyped());
+            selectionType.shallowCopy(lanes);
+        }
+        if (condExprNode->isVector() && selectionType.isVector() &&
+            condExprNode->getVectorSize() == selectionType.getVectorSize()) {
+            // Boolean mix emits OpSelect without duplicating either expression.
+            auto *mix = new TIntermAggregate(EOpMix);
+            mix->getSequence().push_back(falseExprNode);
+            mix->getSequence().push_back(trueExprNode);
+            mix->getSequence().push_back(condExprNode);
+            mix->setType(selectionType);
+            selectionNode = mix;
+        }
+        else {
+            selectionNode = new TIntermSelection(condExprNode, trueExprNode, falseExprNode, selectionType);
+        }
         selectionNode->setLoc(condExprNode->getLoc());
     }
     return allocateIntermNode(selectionNode);
@@ -1729,6 +1753,8 @@ ParserContext::acceptBinaryOperation(atom_t left, atom_t op, atom_t right)
                 argumentsNode = nullptr;
                 m_context->handleFunctionArgument(all, argumentsNode, callNode);
                 exprNode = m_context->handleFunctionCall(leftNode->getLoc(), all, argumentsNode);
+                // Retain the unreduced mask for component-wise conditional expressions.
+                m_vectorComparisons[exprNode] = callNode;
             }
         }
         else if (rightNode) {

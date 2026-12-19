@@ -483,6 +483,7 @@ private:
         m_vertexShadreBuiltInVariableConversions;
     glslang::TUnorderedMap<int, glslang::TStorageQualifier> m_pixelShaderBuiltInVariableConversions;
     NodeMap m_uniformNodes;
+    std::unordered_map<glslang::TIntermTyped *, glslang::TIntermTyped *> m_vectorComparisons;
     NodeMap m_constantNodes;
     SamplerNodeMap m_samplerNodes;
     glslang::TUnorderedMap<const glslang::TSymbol *, glslang::TIntermTyped *> m_localSamplerAliases;
