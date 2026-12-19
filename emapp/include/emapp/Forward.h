@@ -1077,6 +1077,9 @@ typedef sg_shader(APIENTRY *PFN_sgx_alloc_shader)(void);
 extern PFN_sgx_alloc_shader alloc_shader;
 typedef sg_shader(APIENTRY *PFN_sgx_make_shader)(const sg_shader_desc *desc);
 extern PFN_sgx_make_shader make_shader;
+typedef void(APIENTRY *PFN_sgx_set_shader_sampler)(
+    sg_shader shader, sg_shader_stage stage, int slot, const sg_image_desc *desc);
+extern PFN_sgx_set_shader_sampler set_shader_sampler;
 typedef sg_shader_desc(APIENTRY *PFN_sgx_query_shader_defaults)(const sg_shader_desc *desc);
 extern PFN_sgx_query_shader_defaults query_shader_defaults;
 typedef sg_shader_info(APIENTRY *PFN_sgx_query_shader_info)(sg_shader shd);

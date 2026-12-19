@@ -57,6 +57,8 @@ extern sg_resource_state APIENTRY sgx_query_pipeline_state(sg_pipeline pip);
 extern sg_resource_state APIENTRY sgx_query_shader_state(sg_shader shd);
 extern sg_shader APIENTRY sgx_alloc_shader(void);
 extern sg_shader APIENTRY sgx_make_shader(const sg_shader_desc *desc);
+extern void APIENTRY sgx_set_shader_sampler(
+    sg_shader shader, sg_shader_stage stage, int slot, const sg_image_desc *desc);
 extern sg_shader_desc APIENTRY sgx_query_shader_defaults(const sg_shader_desc *desc);
 extern sg_shader_info APIENTRY sgx_query_shader_info(sg_shader shd);
 extern sg_trace_hooks APIENTRY sgx_install_trace_hooks(const sg_trace_hooks *trace_hooks);
@@ -213,6 +215,7 @@ PFN_sgx_make_image_view make_image_view = nullptr;
 PFN_sgx_make_pass make_pass = nullptr;
 PFN_sgx_make_pipeline make_pipeline = nullptr;
 PFN_sgx_make_shader make_shader = nullptr;
+PFN_sgx_set_shader_sampler set_shader_sampler = nullptr;
 PFN_sgx_map_buffer map_buffer = nullptr;
 PFN_sgx_pop_group pop_group = nullptr;
 PFN_sgx_push_group push_group = nullptr;
@@ -317,6 +320,7 @@ openSharedLibrary(const char *dllPath)
     make_pass = sgx_make_pass;
     make_pipeline = sgx_make_pipeline;
     make_shader = sgx_make_shader;
+    set_shader_sampler = sgx_set_shader_sampler;
     map_buffer = sgx_map_buffer;
     pop_group = sgx_pop_group;
     push_group = sgx_push_group;
@@ -419,6 +423,8 @@ openSharedLibrary(const char *dllPath)
         make_pass = reinterpret_cast<PFN_sgx_make_pass>(bx::dlsym(handle, "sgx_make_pass"));
         make_pipeline = reinterpret_cast<PFN_sgx_make_pipeline>(bx::dlsym(handle, "sgx_make_pipeline"));
         make_shader = reinterpret_cast<PFN_sgx_make_shader>(bx::dlsym(handle, "sgx_make_shader"));
+        set_shader_sampler =
+            reinterpret_cast<PFN_sgx_set_shader_sampler>(bx::dlsym(handle, "sgx_set_shader_sampler"));
         map_buffer = reinterpret_cast<PFN_sgx_map_buffer>(bx::dlsym(handle, "sgx_map_buffer"));
         pop_group = reinterpret_cast<PFN_sgx_pop_group>(bx::dlsym(handle, "sgx_pop_group"));
         push_group = reinterpret_cast<PFN_sgx_push_group>(bx::dlsym(handle, "sgx_push_group"));

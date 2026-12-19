@@ -78,6 +78,7 @@ EXPORTS
     sgx_query_shader_info
     sgx_query_shader_state
     sgx_reset_state_cache
+    sgx_set_shader_sampler
     sgx_setup
     sgx_read_image
     sgx_read_pass

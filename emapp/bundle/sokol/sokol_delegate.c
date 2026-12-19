@@ -43,6 +43,9 @@ static sgx_logger_t g_sgx_logger = sgx_logger_default;
 
 #if defined(SOKOL_D3D11)
 static void sgx_release_readback(sg_pass pass);
+static void sgx_release_shader_samplers(sg_shader shader);
+static void sgx_release_context_samplers(sg_context context);
+static void sgx_apply_shader_samplers(void);
 static sg_image sgx_make_shared_texture(const sg_image_desc *desc);
 #endif
 
@@ -182,6 +185,17 @@ sgx_make_pass(const sg_pass_desc *desc)
     return sg_make_pass(desc);
 }
 
+#if !defined(SOKOL_D3D11)
+SGX_API_DECL void APIENTRY
+sgx_set_shader_sampler(sg_shader shader, sg_shader_stage stage, int slot, const sg_image_desc *desc)
+{
+    _SOKOL_UNUSED(shader);
+    _SOKOL_UNUSED(stage);
+    _SOKOL_UNUSED(slot);
+    _SOKOL_UNUSED(desc);
+}
+#endif
+
 SGX_API_DECL void APIENTRY
 sgx_destroy_buffer(sg_buffer buf)
 {
@@ -197,6 +211,9 @@ sgx_destroy_image(sg_image img)
 SGX_API_DECL void APIENTRY
 sgx_destroy_shader(sg_shader shd)
 {
+#if defined(SOKOL_D3D11)
+    sgx_release_shader_samplers(shd);
+#endif
     sg_destroy_shader(shd);
 }
 
@@ -292,6 +309,9 @@ SGX_API_DECL void APIENTRY
 sgx_apply_bindings(const sg_bindings *bindings)
 {
     sg_apply_bindings(bindings);
+#if defined(SOKOL_D3D11)
+    sgx_apply_shader_samplers();
+#endif
 }
 
 SGX_API_DECL void APIENTRY
@@ -551,6 +571,9 @@ sgx_activate_context(sg_context ctx_id)
 SGX_API_DECL void APIENTRY
 sgx_discard_context(sg_context ctx_id)
 {
+#if defined(SOKOL_D3D11)
+    sgx_release_context_samplers(ctx_id);
+#endif
     sg_discard_context(ctx_id);
 }
 
@@ -599,6 +622,9 @@ sgx_uninit_image(sg_image img_id)
 SGX_API_DECL void APIENTRY
 sgx_uninit_shader(sg_shader shd_id)
 {
+#if defined(SOKOL_D3D11)
+    sgx_release_shader_samplers(shd_id);
+#endif
     sg_uninit_shader(shd_id);
 }
 

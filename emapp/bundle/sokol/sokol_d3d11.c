@@ -10,6 +10,124 @@ const GUID WKPDID_D3DDebugObjectNameW = { 0x4cca5fd8, 0x921f, 0x42c8, { 0x85, 0x
 #include <d3d11_1.h>
 #include <bcrypt.h>
 
+/* The same SRV may appear in several registers with independent sampler states.
+ * Keep the image bindings intact for render target hazard checks and resolves. */
+typedef struct {
+    sg_shader shader;
+    ID3D11SamplerState *states[SG_NUM_SHADER_STAGES][SG_MAX_SHADERSTAGE_IMAGES];
+    int count[SG_NUM_SHADER_STAGES];
+} sgx_shader_samplers;
+static sgx_shader_samplers *g_shader_samplers;
+
+static void
+sgx_release_shader_samplers(sg_shader shader)
+{
+    if (!g_shader_samplers || !shader.id) {
+        return;
+    }
+    sgx_shader_samplers *entry = &g_shader_samplers[_sg_slot_index(shader.id)];
+    if (entry->shader.id == shader.id) {
+        for (int stage = 0; stage < SG_NUM_SHADER_STAGES; ++stage) {
+            for (int i = 0; i < entry->count[stage]; ++i) {
+                if (entry->states[stage][i]) {
+                    _sg_d3d11_Release(entry->states[stage][i]);
+                }
+            }
+        }
+        memset(entry, 0, sizeof(*entry));
+    }
+}
+
+static void
+sgx_release_context_samplers(sg_context context)
+{
+    if (g_shader_samplers) {
+        for (int i = 1; i < _sg.pools.shader_pool.size; ++i) {
+            if (!context.id || _sg.pools.shaders[i].slot.ctx_id == context.id) {
+                sgx_release_shader_samplers(g_shader_samplers[i].shader);
+            }
+        }
+    }
+}
+
+SGX_API_DECL void APIENTRY
+sgx_set_shader_sampler(sg_shader shader, sg_shader_stage stage, int slot, const sg_image_desc *desc)
+{
+    if (!g_shader_samplers || !desc || (stage != SG_SHADERSTAGE_VS && stage != SG_SHADERSTAGE_FS) ||
+        slot < 0 || slot >= SG_MAX_SHADERSTAGE_IMAGES || !shader.id ||
+        sg_query_shader_state(shader) != SG_RESOURCESTATE_VALID) {
+        return;
+    }
+    sgx_shader_samplers *entry = &g_shader_samplers[_sg_slot_index(shader.id)];
+    if (entry->shader.id != shader.id) {
+        sgx_release_shader_samplers(entry->shader);
+        entry->shader = shader;
+    }
+    const sg_image_desc image = sg_query_image_defaults(desc);
+    D3D11_SAMPLER_DESC state = { 0 };
+    state.Filter = _sg_d3d11_filter(image.min_filter, image.mag_filter, image.max_anisotropy);
+    state.AddressU = _sg_d3d11_address_mode(image.wrap_u);
+    state.AddressV = _sg_d3d11_address_mode(image.wrap_v);
+    state.AddressW = _sg_d3d11_address_mode(image.wrap_w);
+    if (image.border_color == SG_BORDERCOLOR_OPAQUE_WHITE) {
+        state.BorderColor[0] = state.BorderColor[1] = state.BorderColor[2] = state.BorderColor[3] = 1.0f;
+    }
+    else if (image.border_color == SG_BORDERCOLOR_OPAQUE_BLACK) {
+        state.BorderColor[3] = 1.0f;
+    }
+    state.MaxAnisotropy = image.max_anisotropy;
+    state.ComparisonFunc = D3D11_COMPARISON_NEVER;
+    state.MinLOD = image.min_lod;
+    /* D3D9 MIPFILTER=NONE must not pick a coarser level of a shared mip chain. */
+    state.MaxLOD = desc->num_mipmaps == 1 ? state.MinLOD : image.max_lod;
+    ID3D11SamplerState *sampler = NULL;
+    if (FAILED(_sg_d3d11_CreateSamplerState(_sg.d3d11.dev, &state, &sampler))) {
+        _SG_ERROR(D3D11_CREATE_SAMPLER_STATE_FAILED);
+        return;
+    }
+    if (entry->states[stage][slot]) {
+        _sg_d3d11_Release(entry->states[stage][slot]);
+    }
+    entry->states[stage][slot] = sampler;
+    if (entry->count[stage] <= slot) {
+        entry->count[stage] = slot + 1;
+    }
+}
+
+static void
+sgx_apply_shader_samplers(void)
+{
+    const _sg_pipeline_t *pipeline = _sg.d3d11.cur_pipeline;
+    if (!g_shader_samplers || !_sg.bindings_valid || !_sg.next_draw_valid || !pipeline) {
+        return;
+    }
+    const sg_shader shader = pipeline->cmn.shader_id;
+    const sgx_shader_samplers *entry = &g_shader_samplers[_sg_slot_index(shader.id)];
+    if (entry->shader.id != shader.id) {
+        return;
+    }
+    /* Leave holes and fallback slots on the sampler just bound by sokol. */
+    for (int stage = 0; stage < SG_NUM_SHADER_STAGES; ++stage) {
+        ID3D11SamplerState *const *states = entry->states[stage];
+        for (int i = 0, n = entry->count[stage]; i < n;) {
+            if (!states[i]) {
+                ++i;
+                continue;
+            }
+            const int first = i++;
+            while (i < n && states[i]) {
+                ++i;
+            }
+            if (stage == SG_SHADERSTAGE_VS) {
+                _sg_d3d11_VSSetSamplers(_sg.d3d11.ctx, first, i - first, states + first);
+            }
+            else {
+                _sg_d3d11_PSSetSamplers(_sg.d3d11.ctx, first, i - first, states + first);
+            }
+        }
+    }
+}
+
 /* Weak handles only. Sokol owns the texture and SRV references for each sampler. */
 typedef struct {
     sg_image handle;
@@ -201,12 +319,20 @@ SGX_API_DECL void APIENTRY
 sgx_setup(const sg_desc *desc)
 {
     sg_setup(desc);
+    g_shader_samplers = (sgx_shader_samplers *) _sg_malloc_clear(
+        sizeof(*g_shader_samplers) * _sg.pools.shader_pool.size);
     BCryptOpenAlgorithmProvider(&g_sha256, BCRYPT_SHA256_ALGORITHM, NULL, 0);
 }
 
 SGX_API_DECL void APIENTRY
 sgx_shutdown(void)
 {
+    const sg_context all = { SG_INVALID_ID };
+    sgx_release_context_samplers(all);
+    if (g_shader_samplers) {
+        _sg_free(g_shader_samplers);
+        g_shader_samplers = NULL;
+    }
     sgx_release_readback(g_readback_pass);
     memset(g_textures, 0, sizeof(g_textures));
     if (g_sha256) {
