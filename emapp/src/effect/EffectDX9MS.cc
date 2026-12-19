@@ -792,67 +792,22 @@ retrieveShaderSymbols(const Fx9__Effect__Dx9ms__Shader *shaderPtr, RegisterIndex
 }
 
 void
-retrievePixelShaderSamplers(const Fx9__Effect__Dx9ms__Pass *pass, sg_shader_image_desc *shaderSamplers,
-    ImageDescriptionMap &textureDescriptions, SamplerRegisterIndexMap &shaderRegisterIndices)
+retrieveShaderSamplers(const Fx9__Effect__Dx9ms__Pass *pass, sg_shader_stage stage,
+    sg_shader_image_desc *images, ImageDescriptionMap &textures, SamplerRegisterIndexMap &registers,
+    PassSamplerDescriptions &samplers)
 {
-    Fx9__Effect__Dx9ms__Texture *const *textures = pass->textures;
-    const Fx9__Effect__Dx9ms__Shader *shaderPtr = pass->pixel_shader;
-    const size_t numTextures = pass->n_textures, numSamplers = shaderPtr->n_samplers;
-    setImageTypesFromSampler(shaderPtr, shaderSamplers);
-    for (size_t i = 0; i < numTextures; i++) {
-        const Fx9__Effect__Dx9ms__Texture *texturePtr = textures[i];
-        const String name(texturePtr->name);
-        const nanoem_u32_t samplerIndex = texturePtr->sampler_index;
-        if (samplerIndex < numSamplers) {
-            if (shaderRegisterIndices.find(name) == shaderRegisterIndices.end()) {
-                SamplerRegisterIndex index;
-                index.m_indices.push_back(samplerIndex);
-                index.m_type = FX9__EFFECT__DX9MS__PARAMETER_TYPE__PT_TEXTURE;
-                shaderRegisterIndices.insert(tinystl::make_pair(name, index));
-            }
-            if (textureDescriptions.find(name) == textureDescriptions.end()) {
-                sg_image_desc desc;
-                Inline::clearZeroMemory(desc);
-                convertImageDescription<Fx9__Effect__Dx9ms__Texture, Fx9__Effect__Dx9ms__SamplerState>(
-                    texturePtr, desc);
-                if (samplerIndex < SG_MAX_SHADERSTAGE_IMAGES) {
-                    desc.type = shaderSamplers[samplerIndex].image_type;
-                }
-                textureDescriptions.insert(tinystl::make_pair(name, desc));
-            }
-        }
-    }
-}
-
-void
-retrieveVertexShaderSamplers(const Fx9__Effect__Dx9ms__Pass *pass, sg_shader_image_desc *shaderSamplers,
-    ImageDescriptionMap &textureDescriptions, SamplerRegisterIndexMap &shaderRegisterIndices)
-{
-    Fx9__Effect__Dx9ms__Texture *const *textures = pass->vertex_textures;
-    const Fx9__Effect__Dx9ms__Shader *shaderPtr = pass->vertex_shader;
-    const size_t numTextures = pass->n_vertex_textures, numSamplers = shaderPtr->n_samplers;
-    setImageTypesFromSampler(shaderPtr, shaderSamplers);
-    for (size_t i = 0; i < numTextures; i++) {
-        const Fx9__Effect__Dx9ms__Texture *texturePtr = textures[i];
-        const String name(texturePtr->name);
-        const nanoem_u32_t samplerIndex = texturePtr->sampler_index;
-        if (samplerIndex < numSamplers) {
-            if (shaderRegisterIndices.find(name) == shaderRegisterIndices.end()) {
-                SamplerRegisterIndex index;
-                index.m_indices.push_back(samplerIndex);
-                index.m_type = FX9__EFFECT__DX9MS__PARAMETER_TYPE__PT_TEXTURE;
-                shaderRegisterIndices.insert(tinystl::make_pair(name, index));
-            }
-            if (textureDescriptions.find(name) == textureDescriptions.end()) {
-                sg_image_desc desc;
-                Inline::clearZeroMemory(desc);
-                convertImageDescription<Fx9__Effect__Dx9ms__Texture, Fx9__Effect__Dx9ms__SamplerState>(
-                    texturePtr, desc);
-                if (samplerIndex < SG_MAX_SHADERSTAGE_IMAGES) {
-                    desc.type = shaderSamplers[samplerIndex].image_type;
-                }
-                textureDescriptions.insert(tinystl::make_pair(name, desc));
-            }
+    const bool vertex = stage == SG_SHADERSTAGE_VS;
+    const Fx9__Effect__Dx9ms__Shader *shader = vertex ? pass->vertex_shader : pass->pixel_shader;
+    Fx9__Effect__Dx9ms__Texture *const *sources = vertex ? pass->vertex_textures : pass->textures;
+    const size_t count = vertex ? pass->n_vertex_textures : pass->n_textures;
+    setImageTypesFromSampler(shader, images);
+    for (size_t i = 0; i < count; ++i) {
+        const Fx9__Effect__Dx9ms__Texture *texture = sources[i];
+        const nanoem_u32_t slot = texture->sampler_index;
+        // Sparse shader registers can have an index greater than the number of samplers.
+        if (slot < SG_MAX_SHADERSTAGE_IMAGES && images[slot].image_type != _SG_IMAGETYPE_DEFAULT) {
+            registerImageSampler<Fx9__Effect__Dx9ms__Texture, Fx9__Effect__Dx9ms__SamplerState>(
+                texture, stage, slot, images[slot], String(texture->name), textures, registers, samplers);
         }
     }
 }

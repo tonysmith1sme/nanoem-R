@@ -8,6 +8,7 @@
 
 #include "emapp/effect/Common.h"
 #include "emapp/effect/Technique.h"
+#include "../../src/effect/EffectCommon.inl"
 
 using namespace nanoem;
 
@@ -148,6 +149,65 @@ TEST_CASE("effect_dx9rt_scissor_and_srgb", "[emapp][effect][dx9rt]")
     effect::applyDX9StateVector(pd);
     CHECK((pd.m_body.colors[0].write_mask & SG_COLORMASK_R) != 0);
     CHECK((pd.m_body.colors[0].write_mask & SG_COLORMASK_G) == 0);
+}
+
+TEST_CASE("effect_sampler_registers_keep_independent_filters_addressing_and_mip_ranges", "[emapp][effect]")
+{
+    using namespace nanoem::effect;
+    char name[] = "Map", first[] = "Point", second[] = "Linear";
+    Fx9__Effect__Dx9ms__Sampler point = {}, linear = {};
+    point.name = first;
+    point.index = 1;
+    linear.name = second;
+    linear.index = 3;
+    Fx9__Effect__Dx9ms__Sampler *declared[] = { &point, &linear };
+    Fx9__Effect__Dx9ms__Shader pixel = {};
+    pixel.n_samplers = 2;
+    pixel.samplers = declared;
+    Fx9__Effect__Dx9ms__SamplerState minPoint = {}, minLinear = {}, border = {}, clamp = {}, mip = {};
+    minPoint.key = minLinear.key = 6;
+    minPoint.value = 1;
+    minLinear.value = 2;
+    border.key = clamp.key = 1;
+    border.value = 4;
+    clamp.value = 3;
+    mip.key = 7;
+    mip.value = 2;
+    Fx9__Effect__Dx9ms__SamplerState *pointStates[] = { &minPoint, &border };
+    Fx9__Effect__Dx9ms__SamplerState *linearStates[] = { &mip, &minLinear, &clamp };
+    Fx9__Effect__Dx9ms__Texture a = {}, b = {}, unused = {};
+    a.name = b.name = unused.name = name;
+    a.sampler_index = point.index;
+    a.n_sampler_states = 2;
+    a.sampler_states = pointStates;
+    b.sampler_index = linear.index;
+    b.n_sampler_states = 3;
+    b.sampler_states = linearStates;
+    unused.sampler_index = 2;
+    Fx9__Effect__Dx9ms__Texture *textures[] = { &a, &unused, &b };
+    Fx9__Effect__Dx9ms__Pass pass = {};
+    pass.pixel_shader = &pixel;
+    pass.n_textures = 3;
+    pass.textures = textures;
+    sg_shader_image_desc images[SG_MAX_SHADERSTAGE_IMAGES] = {};
+    ImageDescriptionMap resources;
+    SamplerRegisterIndexMap registers;
+    PassSamplerDescriptions samplers(true);
+    dx9ms::retrieveShaderSamplers(&pass, SG_SHADERSTAGE_FS, images, resources, registers, samplers);
+    REQUIRE(resources.size() == 1);
+    CHECK(resources[name].num_mipmaps == 0);
+    REQUIRE(registers[name].m_indices.size() == 2);
+    CHECK(registers[name].m_indices[0] == 1);
+    CHECK(registers[name].m_indices[1] == 3);
+    auto &slots = samplers.m_stages[SG_SHADERSTAGE_FS];
+    REQUIRE(slots.size() == 2);
+    CHECK(slots[1].min_filter == SG_FILTER_NEAREST);
+    CHECK(slots[1].wrap_u == SG_WRAP_CLAMP_TO_BORDER);
+    CHECK(slots[1].num_mipmaps == 1);
+    CHECK(slots[3].min_filter == SG_FILTER_LINEAR_MIPMAP_LINEAR);
+    CHECK(slots[3].wrap_u == SG_WRAP_CLAMP_TO_EDGE);
+    CHECK(slots[3].num_mipmaps == 0);
+    CHECK(samplers.m_stages[SG_SHADERSTAGE_VS].empty());
 }
 
 TEST_CASE("effect_mip_filter_accepts_anisotropic_material_samplers_and_none", "[emapp][effect]")

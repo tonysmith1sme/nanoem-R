@@ -14,7 +14,32 @@ namespace nanoem {
 namespace effect {
 
 typedef tinystl::unordered_map<uint32_t, sg_image_desc, TinySTLAllocator> SamplerIndexDescriptionMap;
-typedef tinystl::unordered_map<uint32_t, uint32_t, TinySTLAllocator> SamplerIndexTextureIndexMap;
+/* Only needed while creating one shader. Keep the resource dimensions and
+ * format independent of the sampler assigned to each shader register. */
+struct PassSamplerDescriptions {
+    explicit PassSamplerDescriptions(bool enabled)
+        : m_enabled(enabled)
+    {
+    }
+    void apply(sg_shader shader, nanoem_u32_t maxAnisotropy) const
+    {
+        for (int stage = 0; stage < SG_NUM_SHADER_STAGES; ++stage) {
+            for (const auto &entry : m_stages[stage]) {
+                sg_image_desc desc(entry.second);
+                desc.max_anisotropy = glm::min(desc.max_anisotropy, maxAnisotropy);
+                sg::set_shader_sampler(shader, static_cast<sg_shader_stage>(stage), entry.first, &desc);
+            }
+        }
+    }
+    SamplerIndexDescriptionMap m_stages[SG_NUM_SHADER_STAGES];
+    bool m_enabled;
+};
+
+namespace dx9ms {
+void retrieveShaderSamplers(const Fx9__Effect__Dx9ms__Pass *pass, sg_shader_stage stage,
+    sg_shader_image_desc *images, ImageDescriptionMap &textures, SamplerRegisterIndexMap &registers,
+    PassSamplerDescriptions &samplers);
+} /* namespace dx9ms */
 
 template <typename TPass, typename TState>
 static void
@@ -95,6 +120,37 @@ convertImageDescription(const TTexture *texturePtr, sg_image_desc &desc)
             break;
         }
         lowerBound = nextKey + 1;
+    }
+}
+
+template <typename TTexture, typename TSamplerState>
+static void
+registerImageSampler(const TTexture *source, sg_shader_stage stage, nanoem_u32_t slot,
+    const sg_shader_image_desc &image, const String &name, ImageDescriptionMap &textures,
+    SamplerRegisterIndexMap &registers, PassSamplerDescriptions &samplers)
+{
+    SamplerRegisterIndex &index = registers[name];
+    if (index.m_indices.empty()) {
+        index.m_type = FX9__EFFECT__DX9MS__PARAMETER_TYPE__PT_TEXTURE;
+        index.m_name = image.name ? image.name : "";
+    }
+    index.m_indices.push_back(slot);
+    ImageDescriptionMap::iterator it = textures.find(name);
+    if (it == textures.end() || samplers.m_enabled) {
+        sg_image_desc desc = {};
+        convertImageDescription<TTexture, TSamplerState>(source, desc);
+        desc.type = image.image_type;
+        if (it == textures.end()) {
+            textures.insert(tinystl::make_pair(name, desc));
+        }
+        else if (desc.num_mipmaps != 1 && it->second.num_mipmaps == 1) {
+            // Allocate a chain if any sampler uses it. Non-mip slots clamp to LOD zero.
+            it->second.num_mipmaps = desc.num_mipmaps;
+            it->second.min_filter = desc.min_filter;
+        }
+        if (samplers.m_enabled) {
+            samplers.m_stages[stage][slot] = desc;
+        }
     }
 }
 

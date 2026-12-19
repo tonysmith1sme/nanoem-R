@@ -287,10 +287,9 @@ public:
         UniformBufferOffsetMap &uniformBufferOffsetMap);
     static void setImageTypesFromSampler(
         const Fx9__Effect__Shader *shaderPtr, sg_shader_image_desc *shaderSamplers) NANOEM_DECL_NOEXCEPT;
-    static void retrievePixelShaderSamplers(const Fx9__Effect__Pass *pass, sg_shader_image_desc *shaderSamplers,
-        ImageDescriptionMap &textureDescriptions, SamplerRegisterIndexMap &shaderRegisterIndices);
-    static void retrieveVertexShaderSamplers(const Fx9__Effect__Pass *pass, sg_shader_image_desc *shaderSamplers,
-        ImageDescriptionMap &textureDescriptions, SamplerRegisterIndexMap &shaderRegisterIndices);
+    static void retrieveShaderSamplers(const Fx9__Effect__Shader *shader, sg_shader_stage stage,
+        sg_shader_image_desc *images, ImageDescriptionMap &textures, SamplerRegisterIndexMap &registers,
+        PassSamplerDescriptions &samplers);
     static void fillShaderImageDescriptions(const char *prefix, sg_shader_image_desc *desc, StringList &names);
     static void parseSubsetString(char *ptr, int numMaterials, Effect::MaterialIndexSet &output);
     static bool hasShaderSource(const sg_shader_desc &desc) NANOEM_DECL_NOEXCEPT;
@@ -1118,73 +1117,18 @@ PrivateEffectUtils::setImageTypesFromSampler(
 }
 
 void
-PrivateEffectUtils::retrievePixelShaderSamplers(const Fx9__Effect__Pass *pass, sg_shader_image_desc *shaderSamplers,
-    ImageDescriptionMap &textureDescriptions, SamplerRegisterIndexMap &shaderRegisterIndices)
+PrivateEffectUtils::retrieveShaderSamplers(const Fx9__Effect__Shader *shader, sg_shader_stage stage,
+    sg_shader_image_desc *images, ImageDescriptionMap &textures, SamplerRegisterIndexMap &registers,
+    PassSamplerDescriptions &samplers)
 {
-    const Fx9__Effect__Shader *shaderPtr = pass->pixel_shader;
-    setImageTypesFromSampler(shaderPtr, shaderSamplers);
-    for (size_t i = 0, numSamplers = shaderPtr->n_samplers; i < numSamplers; i++) {
-        const Fx9__Effect__Sampler *samplerPtr = shaderPtr->samplers[i];
-        const String name(samplerPtr->texture_name);
-        const nanoem_u32_t samplerIndex = samplerPtr->index;
-        if (!name.empty()) {
-            SamplerRegisterIndexMap::iterator it = shaderRegisterIndices.find(name);
-            if (it != shaderRegisterIndices.end()) {
-                SamplerRegisterIndex &samplerRegisterIndex = it->second;
-                samplerRegisterIndex.m_indices.push_back(samplerIndex);
-            }
-            else {
-                SamplerRegisterIndex samplerRegisterIndex;
-                samplerRegisterIndex.m_indices.push_back(samplerIndex);
-                samplerRegisterIndex.m_type = FX9__EFFECT__DX9MS__PARAMETER_TYPE__PT_TEXTURE;
-                samplerRegisterIndex.m_name = samplerPtr->sampler_name;
-                shaderRegisterIndices.insert(tinystl::make_pair(name, samplerRegisterIndex));
-            }
-            if (textureDescriptions.find(name) == textureDescriptions.end()) {
-                sg_image_desc desc;
-                Inline::clearZeroMemory(desc);
-                convertImageDescription<Fx9__Effect__Sampler, Fx9__Effect__SamplerState>(samplerPtr, desc);
-                if (samplerIndex < SG_MAX_SHADERSTAGE_IMAGES) {
-                    desc.type = shaderSamplers[samplerIndex].image_type;
-                }
-                textureDescriptions.insert(tinystl::make_pair(name, desc));
-            }
-        }
-    }
-}
-
-void
-PrivateEffectUtils::retrieveVertexShaderSamplers(const Fx9__Effect__Pass *pass, sg_shader_image_desc *shaderSamplers,
-    ImageDescriptionMap &textureDescriptions, SamplerRegisterIndexMap &shaderRegisterIndices)
-{
-    const Fx9__Effect__Shader *shaderPtr = pass->vertex_shader;
-    setImageTypesFromSampler(shaderPtr, shaderSamplers);
-    for (size_t i = 0, numSamplers = shaderPtr->n_samplers; i < numSamplers; i++) {
-        const Fx9__Effect__Sampler *samplerPtr = shaderPtr->samplers[i];
-        const String name(samplerPtr->texture_name);
-        const nanoem_u32_t samplerIndex = samplerPtr->index;
-        if (!name.empty()) {
-            SamplerRegisterIndexMap::iterator it = shaderRegisterIndices.find(name);
-            if (it != shaderRegisterIndices.end()) {
-                SamplerRegisterIndex &samplerRegisterIndex = it->second;
-                samplerRegisterIndex.m_indices.push_back(samplerIndex);
-            }
-            else {
-                SamplerRegisterIndex samplerRegisterIndex;
-                samplerRegisterIndex.m_indices.push_back(samplerIndex);
-                samplerRegisterIndex.m_type = FX9__EFFECT__DX9MS__PARAMETER_TYPE__PT_TEXTURE;
-                samplerRegisterIndex.m_name = samplerPtr->sampler_name;
-                shaderRegisterIndices.insert(tinystl::make_pair(name, samplerRegisterIndex));
-            }
-            if (textureDescriptions.find(name) == textureDescriptions.end()) {
-                sg_image_desc desc;
-                Inline::clearZeroMemory(desc);
-                convertImageDescription<Fx9__Effect__Sampler, Fx9__Effect__SamplerState>(samplerPtr, desc);
-                if (samplerIndex < SG_MAX_SHADERSTAGE_IMAGES) {
-                    desc.type = shaderSamplers[samplerIndex].image_type;
-                }
-                textureDescriptions.insert(tinystl::make_pair(name, desc));
-            }
+    setImageTypesFromSampler(shader, images);
+    for (size_t i = 0; i < shader->n_samplers; ++i) {
+        const Fx9__Effect__Sampler *sampler = shader->samplers[i];
+        const nanoem_u32_t slot = sampler->index;
+        const String name(sampler->texture_name);
+        if (!name.empty() && slot < SG_MAX_SHADERSTAGE_IMAGES) {
+            registerImageSampler<Fx9__Effect__Sampler, Fx9__Effect__SamplerState>(
+                sampler, stage, slot, images[slot], name, textures, registers, samplers);
         }
     }
 }
@@ -1268,10 +1212,6 @@ void createHLSLShader(const Fx9__Effect__Dx9ms__Shader *shaderPtr, sg_shader_des
     StringMap &shaderOutputVariables);
 void retrieveShaderSymbols(const Fx9__Effect__Dx9ms__Shader *shaderPtr, RegisterIndexMap &registerIndices,
     UniformBufferOffsetMap &uniformBufferOffsetMap);
-void retrievePixelShaderSamplers(const Fx9__Effect__Dx9ms__Pass *pass, sg_shader_image_desc *pixelShaderSamplers,
-    ImageDescriptionMap &pixelShaderSamplerFlags, SamplerRegisterIndexMap &shaderRegisterIndices);
-void retrieveVertexShaderSamplers(const Fx9__Effect__Dx9ms__Pass *pass, sg_shader_image_desc *vertexShaderSamplers,
-    ImageDescriptionMap &vertexShaderSamplerFlags, SamplerRegisterIndexMap &shaderRegisterIndices);
 void parsePreshader(const Fx9__Effect__Dx9ms__Shader *shaderPtr, Preshader &preshader, GlobalUniform::Buffer &buffer,
     RegisterIndexMap &registerIndices);
 
@@ -1993,6 +1933,7 @@ Effect::load(const nanoem_u8_t *data, size_t size, Progress &progress, Error &er
                     PipelineDescriptor pd;
                     pd.m_body.depth.write_enabled = true;
                     PassRegisterIndexMap passRegisterIndices;
+                    PassSamplerDescriptions samplers(sg::set_shader_sampler && sg::query_backend() == SG_BACKEND_D3D11);
                     char itemName[Inline::kLongNameStackBufferSize];
                     StringUtils::format(itemName, sizeof(itemName), "Effects/%s/%s/%s", nameConstString(),
                         techniquePtr->name, passPtr->name);
@@ -2013,8 +1954,8 @@ Effect::load(const nanoem_u8_t *data, size_t size, Progress &progress, Error &er
                                 passRegisterIndices.m_vertexPreshader);
                             dx9ms::retrieveShaderSymbols(vertexShader, passRegisterIndices.m_vertexShader,
                                 vertexShaderRegisterUniformBufferOffsetMap);
-                            dx9ms::retrieveVertexShaderSamplers(dx9ms, shaderDescription.vs.images, m_imageDescriptions,
-                                passRegisterIndices.m_vertexShaderSamplers);
+                            dx9ms::retrieveShaderSamplers(dx9ms, SG_SHADERSTAGE_VS, shaderDescription.vs.images,
+                                m_imageDescriptions, passRegisterIndices.m_vertexShaderSamplers, samplers);
                             String vertexShaderHeaderComment(commonHeaderComment);
                             PrivateEffectUtils::appendShaderVariablesHeaderComment<Fx9__Effect__Dx9ms__Shader,
                                 Fx9__Effect__Dx9ms__Symbol, Fx9__Effect__Dx9ms__Uniform, Fx9__Effect__Dx9ms__Attribute>(
@@ -2045,8 +1986,8 @@ Effect::load(const nanoem_u8_t *data, size_t size, Progress &progress, Error &er
                                 m_globalUniformPtr->m_preshaderPixelShaderBuffer, passRegisterIndices.m_pixelPreshader);
                             dx9ms::retrieveShaderSymbols(pixelShader, passRegisterIndices.m_pixelShader,
                                 pixelShaderRegisterUniformBufferOffsetMap);
-                            dx9ms::retrievePixelShaderSamplers(dx9ms, shaderDescription.fs.images, m_imageDescriptions,
-                                passRegisterIndices.m_pixelShaderSamplers);
+                            dx9ms::retrieveShaderSamplers(dx9ms, SG_SHADERSTAGE_FS, shaderDescription.fs.images,
+                                m_imageDescriptions, passRegisterIndices.m_pixelShaderSamplers, samplers);
                             String pixelShaderHeaderComment(commonHeaderComment);
                             PrivateEffectUtils::appendShaderVariablesHeaderComment<Fx9__Effect__Dx9ms__Shader,
                                 Fx9__Effect__Dx9ms__Symbol, Fx9__Effect__Dx9ms__Uniform, Fx9__Effect__Dx9ms__Attribute>(
@@ -2101,14 +2042,16 @@ Effect::load(const nanoem_u8_t *data, size_t size, Progress &progress, Error &er
                                                   *pixelShader = passPtr->pixel_shader;
                         PrivateEffectUtils::retrieveShaderSymbols(vertexShader, passRegisterIndices.m_vertexShader,
                             vertexShaderRegisterUniformBufferOffsetMap);
-                        PrivateEffectUtils::retrieveVertexShaderSamplers(passPtr, shaderDescription.vs.images,
-                            m_imageDescriptions, passRegisterIndices.m_vertexShaderSamplers);
+                        PrivateEffectUtils::retrieveShaderSamplers(vertexShader, SG_SHADERSTAGE_VS,
+                            shaderDescription.vs.images, m_imageDescriptions, passRegisterIndices.m_vertexShaderSamplers,
+                            samplers);
                         PrivateEffectUtils::attachShaderSource(vertexShader, techniquePtr->name, passPtr->name,
                             shaderDescription.vs, vertexShaderCode, error);
                         PrivateEffectUtils::retrieveShaderSymbols(
                             pixelShader, passRegisterIndices.m_pixelShader, pixelShaderRegisterUniformBufferOffsetMap);
-                        PrivateEffectUtils::retrievePixelShaderSamplers(passPtr, shaderDescription.fs.images,
-                            m_imageDescriptions, passRegisterIndices.m_pixelShaderSamplers);
+                        PrivateEffectUtils::retrieveShaderSamplers(pixelShader, SG_SHADERSTAGE_FS,
+                            shaderDescription.fs.images, m_imageDescriptions, passRegisterIndices.m_pixelShaderSamplers,
+                            samplers);
                         const size_t numRenderStates = passPtr->n_render_states;
                         typedef tinystl::vector<Fx9__Effect__RenderState *, TinySTLAllocator> RenderStateList;
                         RenderStateList states(numRenderStates);
@@ -2161,7 +2104,8 @@ Effect::load(const nanoem_u8_t *data, size_t size, Progress &progress, Error &er
                         shaderDescription.attrs[5] = sg_shader_attr_desc { "a_texcoord3", "TEXCOORD", 3 };
                         shaderDescription.attrs[6] = sg_shader_attr_desc { "a_texcoord4", "TEXCOORD", 4 };
                         shaderDescription.attrs[7] = sg_shader_attr_desc { "a_color0", "COLOR", 0 };
-                        const nanoem_rsize_t numSemantics = passPtr->vertex_shader->n_semantics;
+                        const nanoem_rsize_t numSemantics =
+                            passPtr->vertex_shader ? passPtr->vertex_shader->n_semantics : 0;
                         if (numSemantics > 0) {
                             for (nanoem_rsize_t i = 0; i < numSemantics; i++) {
                                 const Fx9__Effect__Semantic *semantic = passPtr->vertex_shader->semantics[i];
@@ -2222,6 +2166,7 @@ Effect::load(const nanoem_u8_t *data, size_t size, Progress &progress, Error &er
                         shaderDescription.label = label;
                         sg_shader shader = sg::make_shader(&shaderDescription);
                         if (sg::query_shader_state(shader) == SG_RESOURCESTATE_VALID) {
+                            samplers.apply(shader, m_project->maxAnisotropyValue());
                             setShaderLabel(shader, label);
                             pd.m_body.shader = shader;
                             effect::Pass *pass = nanoem_new(Pass(this, passPtr->name, pd, passRegisterIndices,
