@@ -732,15 +732,19 @@ nanoemDocumentCameraParse(nanoem_document_camera_t *camera, nanoem_buffer_t *buf
         nanoemBufferReadFloat32x3LittleEndian(buffer, &camera->angle, status);
         camera->is_perspective = nanoemBufferReadByte(buffer, status) == 0;
         camera->all_camera_keyframes_ptr = (nanoem_document_camera_keyframe_t **) nanoem_calloc(1 + camera->num_camera_keyframes, sizeof(*camera->all_camera_keyframes_ptr), status);
-        camera->all_camera_keyframes_ptr[0] = camera->initial_camera_keyframe;
-        nanoem_crt_memcpy(camera->all_camera_keyframes_ptr + 1, camera->camera_keyframes, sizeof(*camera->all_camera_keyframes_ptr) * camera->num_camera_keyframes);
+        if (nanoem_is_not_null(camera->all_camera_keyframes_ptr)) {
+            camera->all_camera_keyframes_ptr[0] = camera->initial_camera_keyframe;
+            if (camera->num_camera_keyframes > 0) {
+                nanoem_crt_memcpy(camera->all_camera_keyframes_ptr + 1, camera->camera_keyframes, sizeof(*camera->all_camera_keyframes_ptr) * camera->num_camera_keyframes);
+            }
+        }
     }
 }
 
 nanoem_document_camera_keyframe_t *const *APIENTRY
 nanoemDocumentCameraGetAllCameraKeyframeObjects(const nanoem_document_camera_t *camera, nanoem_rsize_t *num_objects)
 {
-    if (nanoem_is_not_null(camera) && camera->camera_keyframes) {
+    if (nanoem_is_not_null(camera) && camera->all_camera_keyframes_ptr) {
         *num_objects = camera->num_camera_keyframes + 1;
         return camera->all_camera_keyframes_ptr;
     }
@@ -1157,15 +1161,19 @@ nanoemDocumentLightParse(nanoem_document_light_t *light, nanoem_buffer_t *buffer
         nanoemBufferReadFloat32x3LittleEndian(buffer, &light->color, status);
         nanoemBufferReadFloat32x3LittleEndian(buffer, &light->direction, status);
         light->all_light_keyframes_ptr = (nanoem_document_light_keyframe_t **) nanoem_calloc(1 + light->num_light_keyframes, sizeof(*light->all_light_keyframes_ptr), status);
-        light->all_light_keyframes_ptr[0] = light->initial_light_keyframe;
-        nanoem_crt_memcpy(light->all_light_keyframes_ptr + 1, light->light_keyframes, sizeof(*light->all_light_keyframes_ptr) * light->num_light_keyframes);
+        if (nanoem_is_not_null(light->all_light_keyframes_ptr)) {
+            light->all_light_keyframes_ptr[0] = light->initial_light_keyframe;
+            if (light->num_light_keyframes > 0) {
+                nanoem_crt_memcpy(light->all_light_keyframes_ptr + 1, light->light_keyframes, sizeof(*light->all_light_keyframes_ptr) * light->num_light_keyframes);
+            }
+        }
     }
 }
 
 nanoem_document_light_keyframe_t *const *APIENTRY
 nanoemDocumentLightGetAllLightKeyframeObjects(const nanoem_document_light_t *light, nanoem_rsize_t *num_objects)
 {
-    if (nanoem_is_not_null(light) && light->light_keyframes) {
+    if (nanoem_is_not_null(light) && light->all_light_keyframes_ptr) {
         *num_objects = light->num_light_keyframes + 1;
         return light->all_light_keyframes_ptr;
     }

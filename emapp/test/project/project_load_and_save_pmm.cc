@@ -7,8 +7,11 @@
 #include "../common.h"
 
 #include "emapp/Accessory.h"
+#include "emapp/CommandRegistrator.h"
 #include "emapp/Effect.h"
 #include "emapp/FileUtils.h"
+#include "emapp/ICamera.h"
+#include "emapp/ILight.h"
 #include "emapp/Model.h"
 #include "emapp/internal/project/PMM.h"
 #include "emapp/model/Material.h"
@@ -72,6 +75,54 @@ TEST_CASE("project_load_pmm", "[emapp][project][test]")
     }
     internal::project::PMM pmm(project);
     pmm.load(bytes.data(), bytes.size(), error, nullptr);
+}
+
+TEST_CASE("project_load_pmm_uses_lone_camera_and_light_keyframes_instead_of_editor_state", "[emapp][project]")
+{
+    TestScope scope;
+    Error error;
+    ByteArray bytes;
+    const Vector3 lookAt(-0.45f, 17.2f, 0.5f), angle(0.1f, 0.2f, 0.3f);
+    const Vector3 color(0.75f, 0.65f, 0.55f), direction(0.25f, -0.5f, 0.35f);
+    {
+        ProjectPtr first = scope.createProject();
+        Project *project = first->m_project;
+        CommandRegistrator registrator(project);
+        ICamera *camera = project->globalCamera();
+        camera->setLookAt(lookAt);
+        camera->setAngle(angle);
+        camera->setDistance(27);
+        camera->setFov(38);
+        registrator.registerAddCameraKeyframesCommandByCurrentLocalFrameIndex();
+        ILight *light = project->globalLight();
+        light->setColor(color);
+        light->setDirection(direction);
+        registrator.registerAddLightKeyframesCommandByCurrentLocalFrameIndex();
+        REQUIRE(project->cameraMotion()->countAllKeyframes() == 1);
+        REQUIRE(project->lightMotion()->countAllKeyframes() == 1);
+        // PMM stores the editor state separately from the registered values at frame zero.
+        camera->setLookAt(Vector3(0));
+        camera->setAngle(Vector3(0));
+        camera->setDistance(15);
+        camera->setFov(30);
+        light->setColor(Vector3(0.5f));
+        light->setDirection(Vector3(-1));
+        internal::project::PMM pmm(project);
+        REQUIRE(pmm.save(bytes, error));
+    }
+    ProjectPtr second = scope.createProject();
+    Project *project = second->m_project;
+    internal::project::PMM pmm(project);
+    REQUIRE(pmm.load(bytes.data(), bytes.size(), error, nullptr));
+    for (auto frame : { 0, 1, 0 }) {
+        project->seek(frame, true);
+        CHECK_THAT(project->globalCamera()->lookAt(), Equals(lookAt));
+        CHECK_THAT(project->globalCamera()->angle(), Equals(angle));
+        CHECK(project->globalCamera()->distance() == Approx(27));
+        CHECK(project->globalCamera()->fov() == 38);
+        CHECK_THAT(project->globalLight()->color(), Equals(color));
+        CHECK_THAT(project->globalLight()->direction(), Equals(direction));
+    }
 }
 
 TEST_CASE("project_load_pmm_preserves_portrait_aspect_during_first_layout", "[emapp][project]")
