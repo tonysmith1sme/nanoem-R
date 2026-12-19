@@ -4513,7 +4513,7 @@ Effect::handleRenderDepthStencilTargetSemantic(
             container->setImageDescription(it->second);
         }
         int sampleCount = resolveMMEEffectRenderTargetSampleCount(self->m_project, enableAA);
-        container->create(self, size, scaleFactor, numMipLevels, sampleCount, format);
+        container->configure(size, scaleFactor, numMipLevels, sampleCount, format);
         self->m_renderTargetDepthStencilUniforms.insert(name);
         self->m_renderTargetDepthStencilImages.insert(tinystl::make_pair(name, container));
     }

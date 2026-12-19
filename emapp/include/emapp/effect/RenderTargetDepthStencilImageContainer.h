@@ -18,17 +18,13 @@ namespace effect {
 
 class RenderTargetDepthStencilImageContainer NANOEM_DECL_SEALED : private NonCopyable {
 public:
-    typedef tinystl::vector<sg_image, TinySTLAllocator> SGImageList;
     typedef tinystl::unordered_map<nanoem_u32_t, sg_image, TinySTLAllocator> DepthStencilImageMap;
-    typedef tinystl::unordered_map<nanoem_u32_t, SGImageList, TinySTLAllocator> DepthStencilImageListMap;
 
     RenderTargetDepthStencilImageContainer(const String &name);
     RenderTargetDepthStencilImageContainer(const RenderTargetDepthStencilImageContainer &value);
 
     sg_image findImage(const Effect *effect, const sg_image_desc &colorImageDescription);
-    const SGImageList *findMipmapImages(const Effect *effect, const sg_image_desc &colorImageDescription);
-    void create(Effect *effect);
-    void create(Effect *effect, const Vector2UI16 &size, const Vector2 &scaleFactor, int numMipLevels, int sampleCount,
+    void configure(const Vector2UI16 &size, const Vector2 &scaleFactor, int numMipLevels, int sampleCount,
         sg_pixel_format format);
     void resizeWithScale(const Vector2UI16 &size, int maxImageSize);
     void setSampleCount(int value);
@@ -41,7 +37,6 @@ public:
 
 private:
     const String m_name;
-    DepthStencilImageListMap m_allDepthStencilMipmapImages;
     DepthStencilImageMap m_allDepthStencilImages;
     Vector2 m_scaleFactor;
     sg_image_desc m_depthStencilImageDescription;
