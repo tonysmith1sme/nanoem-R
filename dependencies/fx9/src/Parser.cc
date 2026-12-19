@@ -2729,6 +2729,9 @@ ParserContext::createSRGBEncodeNode(TIntermTyped *colorNode)
 TIntermNode *
 ParserContext::createAlphaTestDiscardNode(TIntermTyped *colorNode)
 {
+    if (!m_pixelShaderAlphaTestEnabled || m_pixelShaderAlphaTestCompareFunc == 8) {
+        return nullptr;
+    }
     /* D3D9 rejects the fragment when the output alpha fails ALPHAFUNC against ALPHAREF/255;
        build the inverted comparison directly so no logical-not node is needed */
     TIntermTyped *alphaNode = indexVectorNode(colorNode, 3);
@@ -4230,8 +4233,11 @@ ParserContext::createBuiltInPixelShaderOutputAssignmentNode(const TType &outputT
                     const bool isColorOutput = builtIn == EbvColor || builtIn == EbvFrontColor ||
                         builtIn == EbvBackColor || builtIn == EbvFrontSecondaryColor || builtIn == EbvBackSecondaryColor;
                     if (isColorOutput && fieldType->isVector() && fieldType->getVectorSize() >= 4) {
-                        if (TIntermNode *discardNode = createAlphaTestDiscardNode(derefIn)) {
-                            aggregateNode = m_intermediate.growAggregate(aggregateNode, discardNode);
+                        // MRT alpha testing uses oC0, even when another output stores a mask or depth.
+                        if (builtIn == EbvColor || builtIn == EbvFrontColor) {
+                            if (TIntermNode *discardNode = createAlphaTestDiscardNode(derefIn)) {
+                                aggregateNode = m_intermediate.growAggregate(aggregateNode, discardNode);
+                            }
                         }
                         if (m_pixelShaderSRGBWriteEnabled) {
                             if (TIntermTyped *encodedNode = createSRGBEncodeNode(derefIn)) {
@@ -4253,20 +4259,32 @@ ParserContext::createBuiltInPixelShaderOutputAssignmentNode(const TType &outputT
         if (it != m_pixelShaderBuiltInVariableConversions.end()) {
             if (TIntermTyped *derefOut = createOutputNode(&outputType, builtIn, it->second)) {
                 TIntermTyped *valueNode = node;
-                TIntermNode *statementNode = nullptr;
-                if (outputType.getVectorSize() >= 4) {
-                    if (TIntermNode *discardNode = createAlphaTestDiscardNode(node)) {
-                        statementNode = discardNode;
+                TIntermAggregate *sequenceNode = nullptr;
+                const bool testAlpha = m_pixelShaderAlphaTestEnabled && m_pixelShaderAlphaTestCompareFunc != 8 &&
+                    (builtIn == EbvColor || builtIn == EbvFrontColor);
+                if (outputType.getVectorSize() >= 4 && (testAlpha || m_pixelShaderSRGBWriteEnabled)) {
+                    // Evaluate the entry point once before reading its alpha and encoding its RGB.
+                    TType variableType;
+                    variableType.shallowCopy(outputType);
+                    variableType.makeTemporary();
+                    TString *variableName = newAnonymousVariableString();
+                    m_context->declareVariable(TSourceLoc(), *variableName, variableType);
+                    valueNode = m_context->handleVariable(TSourceLoc(), variableName);
+                    sequenceNode = m_intermediate.growAggregate(
+                        nullptr, m_context->handleAssign(TSourceLoc(), EOpAssign, valueNode, node));
+                    if (testAlpha) {
+                        if (TIntermNode *discardNode = createAlphaTestDiscardNode(valueNode)) {
+                            sequenceNode = m_intermediate.growAggregate(sequenceNode, discardNode);
+                        }
                     }
                     if (m_pixelShaderSRGBWriteEnabled) {
-                        if (TIntermTyped *encodedNode = createSRGBEncodeNode(node)) {
+                        if (TIntermTyped *encodedNode = createSRGBEncodeNode(valueNode)) {
                             valueNode = encodedNode;
                         }
                     }
                 }
                 TIntermTyped *assignStatementNode = m_intermediate.addAssign(EOpAssign, derefOut, valueNode, TSourceLoc());
-                if (statementNode != nullptr) {
-                    TIntermAggregate *sequenceNode = m_intermediate.growAggregate(nullptr, statementNode);
+                if (sequenceNode) {
                     sequenceNode = m_intermediate.growAggregate(sequenceNode, assignStatementNode);
                     sequenceNode->setOperator(EOpSequence);
                     assignmentNode = sequenceNode;

@@ -158,6 +158,79 @@ technique Main {
     REQUIRE_FALSE(product.message.empty());
 }
 
+TEST_CASE("fx9 applies alpha test once to COLOR0 only when enabled", "[fx9][output]")
+{
+    const auto language = GENERATE(Compiler::kLanguageTypeHLSL, Compiler::kLanguageTypeMSL, Compiler::kLanguageTypeGLSL);
+    const char *source = R"(
+float4 tint;
+float4 vs(float4 pos : POSITION) : POSITION { return pos; }
+float4 ps() : COLOR0 { return tint; }
+struct Outputs { float4 a : COLOR0; float4 b : COLOR1; };
+Outputs mrt() { Outputs r; r.a = tint; r.b = 1 - tint; return r; }
+technique Main {
+    pass Disabled {
+        AlphaTestEnable = false; AlphaFunc = GREATER; AlphaRef = 128;
+        VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps();
+    }
+    pass Enabled {
+        AlphaTestEnable = true; AlphaFunc = GREATER; AlphaRef = 128; SRGBWriteEnable = true;
+        VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps();
+    }
+    pass Multiple {
+        AlphaTestEnable = true; AlphaFunc = GREATER; AlphaRef = 128;
+        VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 mrt();
+    }
+    pass Always {
+        AlphaTestEnable = true; AlphaFunc = ALWAYS; AlphaRef = 128;
+        VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps();
+    }
+}
+)";
+    Compiler::initialize();
+    Compiler::EffectProduct product;
+    bool compiled = false;
+    {
+        Compiler compiler(ECoreProfile, EShMsgDefault);
+        compiler.setTargetLanguage(language);
+        compiled = compiler.compile(source, "alpha.fx", product);
+    }
+    Compiler::terminate();
+    CAPTURE(language);
+    INFO(product.sink.info);
+    REQUIRE(compiled);
+    auto release = [](Fx9__Effect__Effect *effect) { fx9__effect__effect__free_unpacked(effect, nullptr); };
+    std::unique_ptr<Fx9__Effect__Effect, decltype(release)> effect(
+        fx9__effect__effect__unpack(nullptr, product.message.size(), product.message.data()), release);
+    REQUIRE(effect);
+    bool hasOutputState = false;
+    for (size_t i = 0; i < effect->n_metadata; ++i) {
+        const auto *item = effect->metadata[i];
+        if (std::string(item->name) == "pixelShaderOutputState") {
+            hasOutputState = std::string(item->value) == "1";
+        }
+    }
+    CHECK(hasOutputState);
+    REQUIRE(effect->n_techniques == 1);
+    REQUIRE(effect->techniques[0]->n_passes == 4);
+    for (size_t i = 0; i < 4; ++i) {
+        const auto *shader = effect->techniques[0]->passes[i]->pixel_shader;
+        REQUIRE(shader);
+        const std::string code = language == Compiler::kLanguageTypeHLSL ? shader->hlsl :
+            language == Compiler::kLanguageTypeMSL ? shader->msl : shader->glsl;
+        INFO(code);
+        const auto first = code.find("discard");
+        if (i == 1 || i == 2) {
+            REQUIRE(first != std::string::npos);
+            CHECK(code.find("discard", first + 1) == std::string::npos);
+            CHECK(code.find("0.50196") != std::string::npos);
+        }
+        else {
+            CHECK(first == std::string::npos);
+        }
+        CHECK((code.find("pow(") != std::string::npos) == (i == 1));
+    }
+}
+
 TEST_CASE("syntax")
 {
     static const std::vector<std::string> kEffectNames = {

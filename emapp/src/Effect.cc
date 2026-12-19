@@ -1863,6 +1863,14 @@ Effect::load(const nanoem_u8_t *data, size_t size, Progress &progress, Error &er
     bool succeeded = false;
     if (Fx9__Effect__Effect *effect = fx9__effect__effect__unpack(g_protobufc_allocator, size, data)) {
         PassList passes;
+        bool compiledOutputState = false;
+        for (size_t i = 0; i < effect->n_metadata; ++i) {
+            const Fx9__Effect__Metadata *item = effect->metadata[i];
+            if (StringUtils::equals(item->name, "pixelShaderOutputState") && StringUtils::equals(item->value, "1")) {
+                compiledOutputState = true;
+                break;
+            }
+        }
         const size_t numTechniques = effect->n_techniques;
         initializeD3DCompiler();
         for (size_t i = 0; i < numTechniques; i++) {
@@ -2090,7 +2098,8 @@ Effect::load(const nanoem_u8_t *data, size_t size, Progress &progress, Error &er
                         }
                         if (!error.hasReason()) {
                             const bool outputStateInjected = PrivateEffectUtils::attachShaderSource(pixelShader,
-                                techniquePtr->name, passPtr->name, shaderDescription.fs, pixelShaderCode, error, &pd);
+                                techniquePtr->name, passPtr->name, shaderDescription.fs, pixelShaderCode, error,
+                                compiledOutputState ? nullptr : &pd);
                             if (!outputStateInjected && !error.hasReason() &&
                                 ((pd.m_hasAlphaTestEnabled && pd.m_alphaTestEnabled) ||
                                     (pd.m_hasSRGBWriteEnabled && pd.m_srgbWriteEnabled))) {

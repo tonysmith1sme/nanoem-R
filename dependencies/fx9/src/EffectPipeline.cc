@@ -1608,7 +1608,6 @@ EffectPipeline::GLSLPassShader::configureParserContext(ParserContext &parser)
     Fx9__Effect__Pass *message = static_cast<Fx9__Effect__Pass *>(m_opaque);
     configurePointSizeAssignment(parser, message);
     configurePixelShaderOutputState(parser, message);
-    configurePixelShaderOutputState(parser, message);
 }
 
 bool
@@ -2225,6 +2224,7 @@ EffectPipeline::compile(const std::string &source, const char *filename, EffectP
             compileAllTechniques(parser.techniques(), filename, inputSource, effectProduct, &message);
             TUnorderedMap<TString, TString> metadata;
             metadata.insert(std::make_pair("generator", "fx9"));
+            metadata.insert(std::make_pair("pixelShaderOutputState", "1"));
             convertMetadata(metadata, &message);
             BaseParameterConverter converter(parser, this, effectProduct, &message);
             converter.convertAll();
