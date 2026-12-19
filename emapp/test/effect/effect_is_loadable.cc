@@ -19,6 +19,26 @@
 
 using namespace nanoem;
 
+TEST_CASE("effect_log_opens_once_per_distinct_error", "[emapp][effect]")
+{
+    test::TestScope scope;
+    auto context = scope.createProject();
+    Project *project = context->m_project;
+    const URI uri(URI::createFromFilePath("Materials/Toon.fx"));
+    CHECK_FALSE(project->isEffectLogVisible());
+    project->reportEffectError(uri, "missing file");
+    CHECK(project->isEffectLogVisible());
+    project->setEffectLogVisible(false);
+    project->reportEffectError(uri, "missing file");
+    CHECK_FALSE(project->isEffectLogVisible());
+    CHECK(project->effectErrors().size() == 1);
+    project->reportEffectError(uri, "compile failed");
+    CHECK(project->isEffectLogVisible());
+    CHECK(project->effectErrors().size() == 2);
+    project->clearEffectErrors();
+    CHECK(project->effectErrors().empty());
+}
+
 TEST_CASE("effect_is_loadable", "[emapp][effect]")
 {
     CHECK(Effect::isLoadableExtension("fx"));
