@@ -909,7 +909,7 @@ private:
     bool loadAttachedDrawableEffect(IDrawable *drawable, bool enableSourceCache, Progress &progress, Error &error);
     URI resolveSourceEffectCachePath(const URI &fileURI);
     bool findSourceEffectCache(const URI &fileURI, ByteArray &cache);
-    void setSourceEffectCache(const URI &fileURI, const ByteArray &cache);
+    void setSourceEffectCache(const Effect *effect, const ByteArray &cache);
     void addLoadedEffectSet(Effect *value);
     bool continuesPlaying();
 

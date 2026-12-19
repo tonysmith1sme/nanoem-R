@@ -59,7 +59,7 @@ TEST_CASE("effect_loads_main_and_offscreen_sources_when_the_cache_is_unavailable
 }
 
 #if BX_PLATFORM_OS_DESKTOP
-TEST_CASE("effect_cache_stores_a_compact_typed_header_and_a_compressed_program", "[emapp][effect]")
+TEST_CASE("effect_cache_stores_a_compact_typed_header_and_checks_included_sources", "[emapp][effect]")
 {
     test::TestScope scope;
     String directory;
@@ -74,7 +74,26 @@ TEST_CASE("effect_cache_stores_a_compact_typed_header_and_a_compressed_program",
     project->setCompiledEffectCacheEnabled(true);
     Progress progress(project, 0);
     Error error;
-    const URI source = URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/effects/main.fx");
+    String sourcePath(directory);
+    sourcePath.append(".fx");
+    const URI source = URI::createFromFilePath(sourcePath);
+    const URI include = Effect::resolveURI(source, "fxsub");
+    auto writeFile = [&](const URI &uri, const String &contents) {
+        FileWriterScope writer;
+        REQUIRE(writer.open(uri, error));
+        FileUtils::write(writer.writer(), contents, error);
+        writer.commit(error);
+        REQUIRE_FALSE(error.hasReason());
+    };
+    String program;
+    StringUtils::format(program,
+        "#include \"%s\"\n"
+        "float4 vs(float4 p : POSITION) : POSITION { return p; }\n"
+        "float4 ps() : COLOR0 { return kColor; }\n"
+        "technique T { pass P { VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps(); } }\n",
+        include.lastPathComponent().c_str());
+    writeFile(source, program);
+    writeFile(include, String("#define kColor float4(0.8, 0.4, 0.1, 1)\n"));
     URI resolved;
     Effect *effect = project->createEffect();
     REQUIRE(project->loadEffectFromSource(source, effect, resolved, progress, error));
@@ -93,13 +112,21 @@ TEST_CASE("effect_cache_stores_a_compact_typed_header_and_a_compressed_program",
     {
         FileReaderScope reader(project->translator());
         REQUIRE(reader.open(URI::createFromFilePath(path.getCPtr()), error));
-        nanoem_u32_t header[3] = {};
+        nanoem_u32_t header[4] = {};
         REQUIRE(FileUtils::readTyped(reader.reader(), header, error) == sizeof(header));
-        CHECK(header[0] == nanoem_fourcc('n', 'm', 'C', 'E'));
+        CHECK(header[0] == nanoem_fourcc('n', 'm', 'C', 'I'));
         CHECK(header[1] > 0);
         CHECK(header[2] > 0);
-        CHECK(reader.reader()->size() == sizeof(header) + 32 + header[2]);
+        CHECK(header[3] == sizeof(nanoem_u64_t) + include.lastPathComponent().size() + 1);
+        CHECK(reader.reader()->size() == sizeof(header) + 32 + header[2] + header[3]);
     }
+    // The entry file is unchanged. A stale program must not mask a missing include.
+    REQUIRE(FileUtils::deleteFile(include));
+    Effect *retry = project->createEffect();
+    CHECK_FALSE(project->loadEffectFromSource(source, retry, resolved, progress, error));
+    CHECK(error.hasReason());
+    project->destroyEffect(retry);
+    scope.deleteFile(source.absolutePathConstString());
     scope.deleteFile(path.getCPtr());
     CHECK(bx::remove(directory.c_str()));
 }

@@ -1467,7 +1467,7 @@ Project::loadResolvedEffectFromSource(const URI &resolvedURI, Effect *effect, ef
                 succeeded = effect->upload(type, progress, error);
             }
             if (succeeded && enableCache && !hitCache) {
-                setSourceEffectCache(resolvedURI, output);
+                setSourceEffectCache(effect, output);
             }
         }
     }
@@ -6750,7 +6750,7 @@ Project::loadOffscreenRenderTargetEffect(Effect *ownerEffect, const Archiver *ar
                                 addLoadedEffectSet(targetEffect);
                             }
                             if (enableSourceCache && !hitCache) {
-                                setSourceEffectCache(resolvedURI, output);
+                                setSourceEffectCache(targetEffect, output);
                             }
                         }
                         else {
@@ -7754,22 +7754,27 @@ Project::findSourceEffectCache(const URI &fileURI, ByteArray &cache)
         return false;
     }
     IFileReader *reader = scope.reader();
-    nanoem_u32_t signature = 0, inflatedSize = 0, deflatedSize = 0;
+    nanoem_u32_t signature = 0, inflatedSize = 0, deflatedSize = 0, includeSize = 0;
     nanoem_u8_t expectedDigest[SHA256_BLOCK_SIZE];
-    const size_t headerSize = sizeof(signature) + sizeof(inflatedSize) + sizeof(deflatedSize) + sizeof(expectedDigest);
+    const size_t headerSize =
+        sizeof(signature) + sizeof(inflatedSize) + sizeof(deflatedSize) + sizeof(includeSize) + sizeof(expectedDigest);
     if (reader->size() < headerSize || FileUtils::readTyped(reader, signature, error) != sizeof(signature) ||
-        signature != nanoem_fourcc('n', 'm', 'C', 'E') ||
+        signature != nanoem_fourcc('n', 'm', 'C', 'I') ||
         FileUtils::readTyped(reader, inflatedSize, error) != sizeof(inflatedSize) ||
         FileUtils::readTyped(reader, deflatedSize, error) != sizeof(deflatedSize) ||
+        FileUtils::readTyped(reader, includeSize, error) != sizeof(includeSize) ||
         FileUtils::readTyped(reader, expectedDigest, error) != sizeof(expectedDigest) || !inflatedSize ||
         inflatedSize > LZ4_MAX_INPUT_SIZE || !deflatedSize ||
         deflatedSize > nanoem_u32_t(LZ4_compressBound(int(inflatedSize))) ||
-        deflatedSize != reader->size() - headerSize) {
+        nanoem_u64_t(deflatedSize) + includeSize != reader->size() - headerSize || includeSize > INT_MAX) {
         return false;
     }
-    ByteArray deflated;
+    ByteArray deflated, includes;
     deflated.resize(deflatedSize);
-    if (FileUtils::read(reader, deflated.data(), deflatedSize, error) != int(deflatedSize) || error.hasReason()) {
+    includes.resize(includeSize);
+    if (FileUtils::read(reader, deflated.data(), deflatedSize, error) != int(deflatedSize) ||
+        (includeSize && FileUtils::read(reader, includes.data(), includeSize, error) != int(includeSize)) ||
+        error.hasReason()) {
         return false;
     }
     SHA256_CTX ctx;
@@ -7777,10 +7782,30 @@ Project::findSourceEffectCache(const URI &fileURI, ByteArray &cache)
     nanoem_u64_t timestamp = FileUtils::timestamp(fileURI);
     sha256_update(&ctx, reinterpret_cast<const nanoem_u8_t *>(&timestamp), sizeof(timestamp));
     sha256_update(&ctx, deflated.data(), deflatedSize);
+    if (includeSize) {
+        sha256_update(&ctx, includes.data(), includeSize);
+    }
     nanoem_u8_t actualDigest[SHA256_BLOCK_SIZE];
     sha256_final(&ctx, actualDigest);
-    if (memcmp(actualDigest, expectedDigest, sizeof(actualDigest)) != 0) {
+    if (!timestamp || memcmp(actualDigest, expectedDigest, sizeof(actualDigest)) != 0) {
         return false;
+    }
+    // FX9 reports paths relative to the entry file, including nested #includes.
+    // Each entry stores the last write time followed by a NUL-terminated UTF-8 path.
+    for (size_t offset = 0; offset < includeSize;) {
+        nanoem_u64_t lastWriteTime;
+        if (includeSize - offset <= sizeof(lastWriteTime)) {
+            return false;
+        }
+        memcpy(&lastWriteTime, includes.data() + offset, sizeof(lastWriteTime));
+        offset += sizeof(lastWriteTime);
+        const char *path = reinterpret_cast<const char *>(includes.data() + offset);
+        const char *end = static_cast<const char *>(memchr(path, 0, includeSize - offset));
+        if (!end || end == path || !lastWriteTime ||
+            FileUtils::timestamp(resolveArchiveURI(fileURI, String(path))) != lastWriteTime) {
+            return false;
+        }
+        offset += size_t(end - path) + 1;
     }
     cache.resize(inflatedSize);
     const int actualSize = LZ4_decompress_safe(reinterpret_cast<const char *>(deflated.data()),
@@ -7793,10 +7818,30 @@ Project::findSourceEffectCache(const URI &fileURI, ByteArray &cache)
 }
 
 void
-Project::setSourceEffectCache(const URI &fileURI, const ByteArray &cache)
+Project::setSourceEffectCache(const Effect *effect, const ByteArray &cache)
 {
+    const URI fileURI(effect->fileURI());
     const URI cacheURI(resolveSourceEffectCachePath(fileURI));
     if (cacheURI.isEmpty() || cache.empty() || cache.size() > LZ4_MAX_INPUT_SIZE) {
+        return;
+    }
+    const nanoem_u64_t timestamp = FileUtils::timestamp(fileURI);
+    if (!timestamp) {
+        return;
+    }
+    // Cache writes must never invalidate a successfully uploaded effect.
+    Error error;
+    ByteArray includes;
+    MemoryWriter metadata(&includes);
+    for (const String &path : effect->allIncludePaths()) {
+        const nanoem_u64_t lastWriteTime = FileUtils::timestamp(resolveArchiveURI(fileURI, path));
+        if (!lastWriteTime || path.empty()) {
+            return;
+        }
+        FileUtils::writeTyped(&metadata, lastWriteTime, error);
+        FileUtils::write(&metadata, path.c_str(), path.size() + 1, error);
+    }
+    if (error.hasReason() || includes.size() > INT_MAX) {
         return;
     }
     const int inflatedSize = int(cache.size());
@@ -7807,23 +7852,27 @@ Project::setSourceEffectCache(const URI &fileURI, const ByteArray &cache)
     if (deflatedSize <= 0) {
         return;
     }
-    // Cache writes must never invalidate a successfully uploaded effect.
-    Error error;
     FileWriterScope scope;
     if (scope.open(cacheURI, error)) {
         SHA256_CTX ctx;
         sha256_init(&ctx);
-        nanoem_u64_t timestamp = FileUtils::timestamp(fileURI);
         sha256_update(&ctx, reinterpret_cast<const nanoem_u8_t *>(&timestamp), sizeof(timestamp));
         sha256_update(&ctx, deflated.data(), deflatedSize);
+        if (!includes.empty()) {
+            sha256_update(&ctx, includes.data(), nanoem_u32_t(includes.size()));
+        }
         nanoem_u8_t digest[SHA256_BLOCK_SIZE];
         sha256_final(&ctx, digest);
         ISeekableWriter *writer = scope.writer();
-        FileUtils::writeTyped(writer, nanoem_u32_t(nanoem_fourcc('n', 'm', 'C', 'E')), error);
+        FileUtils::writeTyped(writer, nanoem_u32_t(nanoem_fourcc('n', 'm', 'C', 'I')), error);
         FileUtils::writeTyped(writer, nanoem_u32_t(inflatedSize), error);
         FileUtils::writeTyped(writer, nanoem_u32_t(deflatedSize), error);
+        FileUtils::writeTyped(writer, nanoem_u32_t(includes.size()), error);
         FileUtils::write(writer, digest, BX_COUNTOF(digest), error);
         FileUtils::write(writer, deflated.data(), deflatedSize, error);
+        if (!includes.empty()) {
+            FileUtils::write(writer, includes, error);
+        }
         if (!error.hasReason()) {
             scope.commit(error);
         }
