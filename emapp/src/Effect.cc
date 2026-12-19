@@ -47,6 +47,7 @@ pfn_D3DCompile g_D3DCompile = nullptr;
 #include "emapp/effect/AnimatedImageContainer.h"
 #include "emapp/effect/RenderTargetMipmapGenerator.h"
 #include "emapp/effect/RenderTargetNormalizer.h"
+#include "emapp/effect/TextureUtils.h"
 #include "emapp/model/Morph.h"
 #include "emapp/private/CommonInclude.h"
 
@@ -121,22 +122,26 @@ static bool
 isMetalEffectResourceConstrained() NANOEM_DECL_NOEXCEPT
 {
     const char *value = getenv("NANOEM_DISABLE_METAL_EFFECT_MEMORY_OPTIMIZATION");
-    return sg::is_backend_metal(sg::query_backend()) && (!value || StringUtils::equals(value, "0"));
+    return sg::is_backend_metal(sg::query_backend()) && value && StringUtils::equals(value, "0");
 }
 
 static int
 metalEffectMaxRenderTargetSize() NANOEM_DECL_NOEXCEPT
 {
+    if (!sg::is_backend_metal(sg::query_backend())) {
+        return 0;
+    }
     const char *value = getenv("NANOEM_EFFECT_METAL_MAX_RENDER_TARGET_SIZE");
-    const int size = value ? atoi(value) : 4096;
-    return glm::clamp(size, 1024, 8192);
+    const int limit = sg::query_limits().max_image_size_2d;
+    const int size = value ? atoi(value) : (isMetalEffectResourceConstrained() ? 4096 : limit);
+    return glm::clamp(size, 1, glm::max(limit, 1));
 }
 
 static int
 metalEffectMaxRenderTargetMipmaps() NANOEM_DECL_NOEXCEPT
 {
     const char *value = getenv("NANOEM_EFFECT_METAL_MAX_RENDER_TARGET_MIPMAPS");
-    const int numMipmaps = value ? atoi(value) : 1;
+    const int numMipmaps = value ? atoi(value) : (isMetalEffectResourceConstrained() ? 1 : int(SG_MAX_MIPMAPS));
     return glm::clamp(numMipmaps, 1, int(SG_MAX_MIPMAPS));
 }
 
@@ -144,35 +149,34 @@ static int
 metalEffectMaxTextureMipmaps() NANOEM_DECL_NOEXCEPT
 {
     const char *value = getenv("NANOEM_EFFECT_METAL_MAX_TEXTURE_MIPMAPS");
-    const int numMipmaps = value ? atoi(value) : 1;
+    const int numMipmaps = value ? atoi(value) : (isMetalEffectResourceConstrained() ? 1 : int(SG_MAX_MIPMAPS));
     return glm::clamp(numMipmaps, 1, int(SG_MAX_MIPMAPS));
 }
 
 static Vector4
-constrainMetalEffectRenderTargetSize(const Vector4 &value, Vector2 &scaleFactor) NANOEM_DECL_NOEXCEPT
+constrainMetalEffectRenderTargetSize(const Vector4 &value) NANOEM_DECL_NOEXCEPT
 {
     Vector4 result(value);
-    if (isMetalEffectResourceConstrained()) {
-        const nanoem_f32_t maxSize = nanoem_f32_t(metalEffectMaxRenderTargetSize());
+    const nanoem_f32_t maxSize = nanoem_f32_t(metalEffectMaxRenderTargetSize());
+    if (maxSize > 0) {
         const nanoem_f32_t currentMaxSize = glm::max(result.x, result.y);
         if (currentMaxSize > maxSize) {
             const nanoem_f32_t ratio = maxSize / currentMaxSize;
             result.x = glm::max(glm::floor(result.x * ratio), 1.0f);
             result.y = glm::max(glm::floor(result.y * ratio), 1.0f);
-            if (scaleFactor.x > 0 && scaleFactor.y > 0) {
-                scaleFactor *= ratio;
-            }
         }
     }
     return result;
 }
 
-static nanoem_u8_t
-constrainMetalEffectRenderTargetMipLevels(nanoem_u8_t value) NANOEM_DECL_NOEXCEPT
+static int
+constrainMetalEffectRenderTargetMipLevels(int value, sg_pixel_format format) NANOEM_DECL_NOEXCEPT
 {
-    return isMetalEffectResourceConstrained()
-        ? Inline::saturateInt32(glm::min(int(value), metalEffectMaxRenderTargetMipmaps()))
-        : value;
+    if (sg::is_backend_metal(sg::query_backend())) {
+        const sg_pixelformat_info info = sg::query_pixelformat(format);
+        return info.filter && info.render && !info.depth ? glm::min(value, metalEffectMaxRenderTargetMipmaps()) : 1;
+    }
+    return value;
 }
 
 static int
@@ -191,11 +195,12 @@ resolveMMEEffectRenderTargetSampleCount(const Project *project, bool enableAA) N
 static void
 constrainMetalEffectTextureMipLevels(sg_image_desc &desc) NANOEM_DECL_NOEXCEPT
 {
-    if (isMetalEffectResourceConstrained() && desc.num_mipmaps > 1) {
+    if (sg::is_backend_metal(sg::query_backend()) && desc.num_mipmaps > 1) {
         const int numMipmaps = glm::min(desc.num_mipmaps, metalEffectMaxTextureMipmaps());
-        for (int i = numMipmaps; i < desc.num_mipmaps; i++) {
-            desc.data.subimage[0][i].ptr = nullptr;
-            desc.data.subimage[0][i].size = 0;
+        for (int face = 0; face < SG_CUBEFACE_NUM; ++face) {
+            for (int i = numMipmaps; i < desc.num_mipmaps; i++) {
+                desc.data.subimage[face][i] = sg_range {};
+            }
         }
         desc.num_mipmaps = numMipmaps;
     }
@@ -1741,15 +1746,26 @@ Effect::createImageResource(const void *ptr, size_t size, const ImageResourcePar
         imageDescription.max_anisotropy = m_project->maxAnisotropyValue();
         imageDescription.data.subimage[0][0].ptr = ptr;
         imageDescription.data.subimage[0][0].size = size;
+        ByteArray mipmaps[SG_MAX_MIPMAPS];
+        TextureUtils::generateMipmaps(imageDescription, mipmaps);
+        if (imageDescription.num_mipmaps == 1) {
+            RenderState::normalizeMinFilter(imageDescription.min_filter);
+        }
         if (Inline::isDebugLabelEnabled()) {
             StringUtils::format(label, sizeof(label), "Effects/%s/%s", nameConstString(), parameter.m_filename.c_str());
             imageDescription.label = label;
         }
         sg_image image = sg::make_image(&imageDescription);
         nanoem_assert(sg::query_image_state(image) == SG_RESOURCESTATE_VALID, "image must be valid");
-        if (sg::is_valid(image)) {
-            registerImageResource(image, parameter);
+        if (sg::query_image_state(image) == SG_RESOURCESTATE_VALID) {
+            ImageResourceParameter resource(parameter);
+            resource.m_desc.num_mipmaps = imageDescription.num_mipmaps;
+            resource.m_desc.min_filter = imageDescription.min_filter;
+            registerImageResource(image, resource);
             registered = true;
+        }
+        else if (sg::is_valid(image)) {
+            sg::destroy_image(image);
         }
     }
     if (!registered) {
@@ -2399,7 +2415,7 @@ Effect::resizeAllRenderTargetImages(
     SG_PUSH_GROUPF("Effect::resizeAllRenderTargetImages(name=%s)", nameConstString());
     bool enableAA = RenderTargetColorImageContainer::kAntialiasEnabled;
     const int sampleCount = resolveMMEEffectRenderTargetSampleCount(m_project, enableAA);
-    const int maxImageSize = isMetalEffectResourceConstrained() ? metalEffectMaxRenderTargetSize() : 0;
+    const int maxImageSize = metalEffectMaxRenderTargetSize();
     for (DrawableNamedRenderTargetColorImageContainerMap::iterator it = m_drawableNamedRenderTargetColorImages.begin(),
                                                                    end = m_drawableNamedRenderTargetColorImages.end();
          it != end; ++it) {
@@ -2407,11 +2423,13 @@ Effect::resizeAllRenderTargetImages(
         for (NamedRenderTargetColorImageContainerMap::iterator it2 = containers.begin(), end2 = containers.end();
              it2 != end2; ++it2) {
             RenderTargetColorImageContainer *container = it2->second;
-            container->resizeWithScale(size, maxImageSize);
-            container->setSampleCount(sampleCount);
-            container->invalidate(this);
             if (container->isSharedTexture()) {
-                sharedRenderColorImageNames.insert(container->nameConstString());
+                sharedRenderColorImageNames.insert(it2->first);
+            }
+            else {
+                container->resizeWithScale(size, maxImageSize);
+                container->setSampleCount(sampleCount);
+                container->invalidate(this);
             }
         }
     }
@@ -2427,9 +2445,11 @@ Effect::resizeAllRenderTargetImages(
                                                           end = m_offscreenRenderTargetImages.end();
          it != end; ++it) {
         OffscreenRenderTargetImageContainer *container = it->second;
-        container->resizeWithScale(this, size, maxImageSize);
         if (container->isSharedTexture()) {
-            sharedOffscreenImageNames.insert(container->nameConstString());
+            sharedOffscreenImageNames.insert(it->first);
+        }
+        else {
+            container->resizeWithScale(this, size, maxImageSize, sampleCount);
         }
     }
     for (StagingBufferMap::const_iterator it = m_imageStagingBuffers.begin(), end = m_imageStagingBuffers.end();
@@ -2533,8 +2553,7 @@ Effect::createAllDrawableRenderTargetColorImages(const IDrawable *drawable)
                 destContainer->share(sourceContainer);
             }
             else {
-                destContainer->setColorImageDescription(sourceContainer->colorImageDescription());
-                destContainer->setScaleFactor(sourceContainer->scaleFactor());
+                destContainer->copyDescription(sourceContainer);
                 destContainer->create(this);
             }
         }
@@ -2574,7 +2593,7 @@ void
 Effect::generateOffscreenMipmapImagesChain(const effect::OffscreenRenderTargetOption &option)
 {
     const sg_image_desc &colorImageDesc = option.m_colorImageDescription;
-    if (colorImageDesc.num_mipmaps > 1) {
+    if (colorImageDesc.num_mipmaps > 1 && !sg::is_backend_metal(sg::query_backend())) {
         const String &name = option.m_name;
         OffscreenRenderTargetImageContainerMap::const_iterator it = m_offscreenRenderTargetImages.find(name);
         if (it != m_offscreenRenderTargetImages.end()) {
@@ -4446,12 +4465,11 @@ Effect::handleRenderColorTargetSemantic(
             Vector2 scaleFactor(0);
             const AnnotationMap &annotations = parameter.m_annotations;
             const Vector4 size(constrainMetalEffectRenderTargetSize(
-                self->determineImageSize(annotations, self->scaledViewportImageSize(Vector2(1)), scaleFactor),
-                scaleFactor));
+                self->determineImageSize(annotations, self->scaledViewportImageSize(Vector2(1)), scaleFactor)));
             const sg_pixel_format format =
                 self->determinePixelFormat(annotations, self->m_project->viewportPixelFormat());
-            const nanoem_u8_t numMipLevels =
-                constrainMetalEffectRenderTargetMipLevels(self->determineMipLevels(annotations, size, 1));
+            const int numMipLevels =
+                constrainMetalEffectRenderTargetMipLevels(self->determineMipLevels(annotations, 1), format);
             // Shared attachments can switch between MRT slots and RT0 in an offscreen pass.
             // Match its single-sample depth by default, unless the effect opts into MSAA.
             bool enableAA = !parameter.m_shared && RenderTargetColorImageContainer::kAntialiasEnabled;
@@ -4459,6 +4477,7 @@ Effect::handleRenderColorTargetSemantic(
             if (it2 != annotations.end()) {
                 enableAA = it2->second.toBool();
             }
+            enableAA = enableAA && (!sg::is_backend_metal(sg::query_backend()) || sg::query_pixelformat(format).msaa);
             container->setAntialiasEnabled(enableAA);
             self->setNormalizedColorImageContainer(parameter.m_name, numMipLevels, container);
             int sampleCount = resolveMMEEffectRenderTargetSampleCount(project, enableAA);
@@ -4484,11 +4503,11 @@ Effect::handleRenderDepthStencilTargetSemantic(
         Vector2 scaleFactor(0);
         const AnnotationMap &annotations = parameter.m_annotations;
         const Vector4 size(constrainMetalEffectRenderTargetSize(
-            self->determineImageSize(annotations, self->scaledViewportImageSize(Vector2(1)), scaleFactor), scaleFactor));
+            self->determineImageSize(annotations, self->scaledViewportImageSize(Vector2(1)), scaleFactor)));
         const sg_pixel_format format =
             self->determineDepthStencilPixelFormat(annotations, SG_PIXELFORMAT_DEPTH_STENCIL);
-        const nanoem_u8_t numMipLevels =
-            constrainMetalEffectRenderTargetMipLevels(self->determineMipLevels(annotations, size, 1));
+        // Depth attachments are allocated separately for each color mip level.
+        const int numMipLevels = 1;
         const String &name = parameter.m_name;
         bool enableAA = RenderTargetColorImageContainer::kAntialiasEnabled;
         RenderTargetDepthStencilImageContainer *container = nanoem_new(RenderTargetDepthStencilImageContainer(name));
@@ -4572,11 +4591,10 @@ Effect::handleOffscreenRenderTargetSemantic(
             Vector2 scaleFactor(0);
             const AnnotationMap &annotations = parameter.m_annotations;
             const Vector4 size(constrainMetalEffectRenderTargetSize(
-                self->determineImageSize(annotations, self->scaledViewportImageSize(Vector2(1)), scaleFactor),
-                scaleFactor));
+                self->determineImageSize(annotations, self->scaledViewportImageSize(Vector2(1)), scaleFactor)));
             const sg_pixel_format format = self->determinePixelFormat(annotations, SG_PIXELFORMAT_RGBA8);
-            const nanoem_u8_t numMipLevels =
-                constrainMetalEffectRenderTargetMipLevels(self->determineMipLevels(annotations, size, 1));
+            const int numMipLevels =
+                constrainMetalEffectRenderTargetMipLevels(self->determineMipLevels(annotations, 1), format);
             AnnotationMap::const_iterator it;
             String description;
             Vector4 clearColor(Constants::kZeroV3, 1.0f);
@@ -4617,6 +4635,8 @@ Effect::handleOffscreenRenderTargetSemantic(
                         tinystl::make_pair(StringUtils::skipWhiteSpaces(ptr), StringUtils::skipWhiteSpaces(q)));
                 }
             }
+            enableAA = enableAA && (!sg::is_backend_metal(sg::query_backend()) || sg::query_pixelformat(format).msaa);
+            container->setAntialiasEnabled(enableAA);
             self->setNormalizedColorImageContainer(parameter.m_name, numMipLevels, container);
             int sampleCount = resolveMMEEffectRenderTargetSampleCount(project, enableAA);
             container->create(self, size, scaleFactor, numMipLevels, sampleCount, format);
@@ -4769,26 +4789,17 @@ Effect::determineImageType(const AnnotationMap &annotations, ParameterType param
     return type;
 }
 
-nanoem_u8_t
-Effect::determineMipLevels(const AnnotationMap &annotations, const Vector2 &size, int defaultLevel)
+int
+Effect::determineMipLevels(const AnnotationMap &annotations, int defaultLevel)
 {
     AnnotationMap::const_iterator it = annotations.findAnnotation(kMiplevelsKeyLiteral);
-    int numMipLevels = 1, maxMipLevels = glm::min(int(glm::log2(glm::max(size.x, size.y))), int(SG_MAX_MIPMAPS));
-    if (it != annotations.end()) {
-        int value = it->second.toInt();
-        numMipLevels = value > 0 ? value : maxMipLevels;
+    if (it == annotations.end()) {
+        it = annotations.findAnnotation(kLevelsKeyLiteral);
     }
-    else {
-        AnnotationMap::const_iterator it2 = annotations.findAnnotation(kLevelsKeyLiteral);
-        if (it2 != annotations.end()) {
-            int value = it2->second.toInt();
-            numMipLevels = value > 0 ? value : maxMipLevels;
-        }
-        else {
-            numMipLevels = defaultLevel;
-        }
-    }
-    return glm::clamp(numMipLevels, 0, maxMipLevels);
+    // Zero requests the complete chain. Its length depends on the decoded
+    // image or the current viewport, not the placeholder dimensions.
+    const int value = it != annotations.end() ? it->second.toInt() : defaultLevel;
+    return value > 0 ? glm::min(value, int(SG_MAX_MIPMAPS)) : int(SG_MAX_MIPMAPS);
 }
 
 const Effect::NamedRenderTargetColorImageContainerMap *
@@ -4931,8 +4942,7 @@ Effect::createImageResourceParameter(
     desc.pixel_format = determinePixelFormat(annotations, defaultPixelFormat);
     desc.type = determineImageType(annotations, parameter.m_type);
     if (desc.num_mipmaps == 0) {
-        desc.num_mipmaps = determineMipLevels(
-            annotations, size, isMetalEffectResourceConstrained() ? 1 : int(SG_MAX_MIPMAPS));
+        desc.num_mipmaps = determineMipLevels(annotations, SG_MAX_MIPMAPS);
     }
     constrainMetalEffectTextureMipLevels(desc);
     return ImageResourceParameter(parameter.m_name, fileURI, filename, desc, parameter.m_shared);
@@ -4941,7 +4951,10 @@ Effect::createImageResourceParameter(
 void
 Effect::createBlankImageResource(const TypedSemanticParameter &parameter)
 {
-    const ImageResourceParameter resourceParameter(createImageResourceParameter(parameter));
+    ImageResourceParameter resourceParameter(createImageResourceParameter(parameter));
+    resourceParameter.m_desc.num_mipmaps = 1;
+    resourceParameter.m_desc.usage = SG_USAGE_DYNAMIC;
+    RenderState::normalizeMinFilter(resourceParameter.m_desc.min_filter);
     registerImageResource(sg::make_image(&resourceParameter.m_desc), resourceParameter);
 }
 
@@ -6149,7 +6162,7 @@ void
 Effect::generateRenderTargetMipmapImagesChain(const IDrawable *drawable, const String &colorContainerName,
     const String &depthContainerName, const sg_image_desc &imageDescription)
 {
-    if (imageDescription.num_mipmaps > 1) {
+    if (imageDescription.num_mipmaps > 1 && !sg::is_backend_metal(sg::query_backend())) {
         const NamedRenderTargetColorImageContainerMap *containers =
             findNamedRenderTargetColorImageContainerMap(drawable);
         NamedRenderTargetColorImageContainerMap::const_iterator it = containers->find(colorContainerName);

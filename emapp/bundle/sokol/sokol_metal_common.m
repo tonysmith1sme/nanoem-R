@@ -1,7 +1,42 @@
 #import <Metal/Metal.h>
 
 #define SOKOL_IMPL
+#define SGX_CUSTOM_END_PASS
+// Sokol's offscreen MSAA surfaces use private storage. MME can load the
+// same surface in a later pass, so keep its samples as well as the resolve.
+#if defined(SOKOL_METAL_MACOS)
+#define MTLStoreActionMultisampleResolve MTLStoreActionStoreAndMultisampleResolve
+#endif
 #include "./sokol_delegate.c"
+#undef MTLStoreActionMultisampleResolve
+
+SGX_API_DECL void APIENTRY
+sgx_end_pass(void)
+{
+    const _sg_pass_t *pass = _sg.pass_valid && _sg.mtl.pass_valid && _sg.cur_pass.id != SG_INVALID_ID
+        ? _sg_lookup_pass(&_sg.pools, _sg.cur_pass.id)
+        : NULL;
+    sg_end_pass();
+    if (pass) {
+        // Downsample the resolved texture on the same command buffer. Rendering
+        // a smaller mip against a full-size multisample surface is invalid.
+        id<MTLBlitCommandEncoder> blit = nil;
+        for (int i = 0; i < pass->cmn.num_color_atts; ++i) {
+            const _sg_image_t *image = pass->mtl.color_atts[i].image;
+            if (pass->cmn.color_atts[i].mip_level == 0 && image->cmn.num_mipmaps > 1 &&
+                _sg.formats[image->cmn.pixel_format].filter) {
+                id<MTLTexture> texture = _sg_mtl_id(image->mtl.tex[image->cmn.active_slot]);
+                if (texture.mipmapLevelCount > 1) {
+                    if (!blit) {
+                        blit = [_sg.mtl.cmd_buffer blitCommandEncoder];
+                    }
+                    [blit generateMipmapsForTexture:texture];
+                }
+            }
+        }
+        [blit endEncoding];
+    }
+}
 
 static void
 sgx_read_image_core(const _sg_image_t *image_ptr, sg_buffer buffer, void *data, size_t size)
@@ -45,6 +80,17 @@ SGX_API_DECL void APIENTRY
 sgx_setup(const sg_desc *desc)
 {
     sg_setup(desc);
+#if defined(SOKOL_METAL_MACOS)
+    // The bundled Sokol assumes all Mac GPUs can filter and resolve FP32.
+    if (@available(macOS 11.0, *)) {
+        const sg_pixel_format formats[] = { SG_PIXELFORMAT_R32F, SG_PIXELFORMAT_RG32F, SG_PIXELFORMAT_RGBA32F };
+        for (size_t i = 0; i < sizeof(formats) / sizeof(formats[0]); ++i) {
+            sg_pixelformat_info *info = &_sg.formats[formats[i]];
+            info->filter = _sg.mtl.device.supports32BitFloatFiltering;
+            info->msaa = _sg.mtl.device.supports32BitMSAA;
+        }
+    }
+#endif
 }
 
 SGX_API_DECL void APIENTRY

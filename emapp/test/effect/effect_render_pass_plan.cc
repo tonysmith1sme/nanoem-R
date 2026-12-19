@@ -7,9 +7,56 @@
 #include "emapp/Effect.h"
 #include "emapp/effect/RenderTargetColorImageContainer.h"
 #include "emapp/effect/RenderTargetNormalizer.h"
+#include "emapp/effect/TextureUtils.h"
 #include "emapp/internal/RenderPassOrder.h"
 
 using namespace nanoem;
+
+TEST_CASE("effect_mip_levels_follow_the_decoded_size_and_survive_resize", "[emapp][effect]")
+{
+    CHECK(effect::TextureUtils::mipLevels(1, 1, 0) == 1);
+    CHECK(effect::TextureUtils::mipLevels(1, 8, 0) == 4);
+    CHECK(effect::TextureUtils::mipLevels(15, 3, 99) == 4);
+    CHECK(effect::TextureUtils::mipLevels(8, 8, 2) == 2);
+    effect::RenderTargetColorImageContainer target("MipChain");
+    sg_image_desc desc = {};
+    desc.num_mipmaps = 5;
+    target.setColorImageDescription(desc);
+    target.setScaleFactor(Vector2(1));
+    target.resizeWithScale(Vector2UI16(1, 1), 4096);
+    CHECK(target.colorImageDescription().num_mipmaps == 1);
+    target.resizeWithScale(Vector2UI16(32, 16), 8);
+    CHECK(target.colorImageDescription().width == 8);
+    CHECK(target.colorImageDescription().height == 4);
+    CHECK(target.colorImageDescription().num_mipmaps == 4);
+    target.resizeWithScale(Vector2UI16(32, 16), 4096);
+    CHECK(target.colorImageDescription().num_mipmaps == 5);
+}
+
+TEST_CASE("effect_immutable_mipmaps_include_odd_edges_and_filter_in_linear_space", "[emapp][effect]")
+{
+    const nanoem_u8_t pixels[] = { 0, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 0 };
+    ByteArray storage[SG_MAX_MIPMAPS];
+    sg_image_desc desc = {};
+    desc.width = 3;
+    desc.height = 1;
+    desc.pixel_format = SG_PIXELFORMAT_RGBA8;
+    desc.num_mipmaps = SG_MAX_MIPMAPS;
+    desc.data.subimage[0][0] = sg_range { pixels, sizeof(pixels) };
+    effect::TextureUtils::generateMipmaps(desc, storage);
+    CHECK(desc.num_mipmaps == 2);
+    CHECK(desc.data.subimage[0][1].size == 4);
+    CHECK(desc.data.subimage[0][1].ptr == storage[1].data());
+    CHECK(storage[1][0] == 85);
+    desc.width = 2;
+    desc.pixel_format = SG_PIXELFORMAT_SRGB8A8;
+    effect::TextureUtils::generateMipmaps(desc, storage);
+    CHECK(storage[1][0] == 188);
+    CHECK(storage[1][3] == 128);
+    desc.data.subimage[0][0].size = 4;
+    effect::TextureUtils::generateMipmaps(desc, storage);
+    CHECK(desc.num_mipmaps == 1);
+}
 
 TEST_CASE("effect_shared_color_targets_keep_their_sampling_policy_on_resize", "[emapp][effect]")
 {

@@ -36,6 +36,7 @@ public:
     void setSampleCount(int value);
     void invalidate(Effect *effect);
     void share(const RenderTargetColorImageContainer *value);
+    void copyDescription(const RenderTargetColorImageContainer *value);
     void inherit(const RenderTargetColorImageContainer *shared);
     void setMipmapGenerator(RenderTargetMipmapGenerator *value);
     void setColorImageDescription(const sg_image_desc &value);
@@ -60,6 +61,7 @@ private:
     Vector2 m_scaleFactor;
     sg_image m_colorImage;
     sg_image_desc m_colorImageDescription;
+    int m_requestedMipLevels;
     bool m_antialiasEnabled;
     bool m_sharedTexture;
     bool m_dirty;

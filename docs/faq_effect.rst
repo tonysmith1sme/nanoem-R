@@ -77,6 +77,14 @@ ray-mmd は使えますか？
 macOS の場合レンダラを Metal に切り替える必要があるので「設定」よりレンダラを Metal に切り替えてください。
 （Metal 非対応の場合は切り替え不可）
 
+Metal ではエフェクトの Mipmap とアンチエイリアスの指定を GPU が対応する範囲で使用します。
+ray-mmd の影の設定はメモリ使用量を抑えるため、レベル 3 を上限とします。より低い設定はそのまま使用します。
+メモリが不足する場合は起動前に次の環境変数で上限を変更できます。
+
+* ``NANOEM_EFFECT_METAL_MAX_RENDER_TARGET_SIZE`` は描画先の長辺の上限をピクセル単位で指定します。
+* ``NANOEM_EFFECT_METAL_MAX_RENDER_TARGET_MIPMAPS`` と ``NANOEM_EFFECT_METAL_MAX_TEXTURE_MIPMAPS`` はそれぞれ描画先と入力画像の Mipmap の最大段数です。1 で縮小画像を無効にします。
+* ``NANOEM_DISABLE_METAL_EFFECT_MEMORY_OPTIMIZATION=0`` で従来の省メモリ設定（長辺 4096、1 段、エフェクトの描画先は MSAA なし）を使用できます。
+
 注意書きにあるとおり ray-mmd は特性上、性能要件が非常に高いのでお使いのマシンを確認してください。
 要件が外れてる場合 nanoem が非常に重くなりまともに操作できなくなって再起動せざるを得なくなるおそれがあります。
 

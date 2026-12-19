@@ -249,11 +249,13 @@ sgx_draw(int base_element, int num_elements, int num_instances)
     sg_draw(base_element, num_elements, num_instances);
 }
 
+#if !defined(SGX_CUSTOM_END_PASS)
 SGX_API_DECL void APIENTRY
 sgx_end_pass(void)
 {
     sg_end_pass();
 }
+#endif
 
 SGX_API_DECL void APIENTRY
 sgx_commit(void)

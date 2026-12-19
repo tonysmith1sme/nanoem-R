@@ -9,6 +9,7 @@
 #include "emapp/Effect.h"
 #include "emapp/StringUtils.h"
 #include "emapp/effect/RenderTargetMipmapGenerator.h"
+#include "emapp/effect/TextureUtils.h"
 #include "emapp/private/CommonInclude.h"
 
 namespace nanoem {
@@ -22,7 +23,7 @@ RenderTargetColorImageContainer::setDescription(
 {
     desc.width = size.x;
     desc.height = size.y;
-    desc.num_mipmaps = numMipLevels;
+    desc.num_mipmaps = TextureUtils::mipLevels(size.x, size.y, numMipLevels);
     desc.pixel_format = format;
     desc.sample_count = sampleCount;
     desc.render_target = true;
@@ -32,6 +33,7 @@ RenderTargetColorImageContainer::RenderTargetColorImageContainer(const String &n
     : m_name(name)
     , m_mipmapGenerator(nullptr)
     , m_scaleFactor(0)
+    , m_requestedMipLevels(1)
     , m_antialiasEnabled(kAntialiasEnabled)
     , m_sharedTexture(false)
     , m_dirty(false)
@@ -49,6 +51,7 @@ RenderTargetColorImageContainer::RenderTargetColorImageContainer(const RenderTar
     , m_scaleFactor(value.m_scaleFactor)
     , m_colorImage(value.m_colorImage)
     , m_colorImageDescription(value.m_colorImageDescription)
+    , m_requestedMipLevels(value.m_requestedMipLevels)
     , m_antialiasEnabled(value.m_antialiasEnabled)
     , m_sharedTexture(value.m_sharedTexture)
     , m_dirty(false)
@@ -81,7 +84,7 @@ void
 RenderTargetColorImageContainer::create(Effect *effect, const Vector2UI16 &size, const Vector2 &scaleFactor,
     int numMipLevels, int sampleCount, sg_pixel_format format)
 {
-    setDescription(size, numMipLevels, sampleCount, format, m_colorImageDescription);
+    setColorImageDescription(size, numMipLevels, sampleCount, format);
     create(effect);
     m_scaleFactor = scaleFactor;
 }
@@ -140,8 +143,16 @@ RenderTargetColorImageContainer::share(const RenderTargetColorImageContainer *va
 void
 RenderTargetColorImageContainer::inherit(const RenderTargetColorImageContainer *shared)
 {
-    m_antialiasEnabled = shared->m_antialiasEnabled;
+    copyDescription(shared);
     m_colorImage = shared->m_colorImage;
+}
+
+void
+RenderTargetColorImageContainer::copyDescription(const RenderTargetColorImageContainer *shared)
+{
+    m_antialiasEnabled = shared->m_antialiasEnabled;
+    m_requestedMipLevels = shared->m_requestedMipLevels;
+    m_scaleFactor = shared->m_scaleFactor;
     m_colorImageDescription = shared->m_colorImageDescription;
 }
 
@@ -155,6 +166,7 @@ void
 RenderTargetColorImageContainer::setColorImageDescription(const sg_image_desc &value)
 {
     m_colorImageDescription = value;
+    m_requestedMipLevels = glm::max(value.num_mipmaps, 1);
     if (m_colorImageDescription.num_mipmaps == 1) {
         RenderState::normalizeMinFilter(m_colorImageDescription.min_filter);
     }
@@ -230,6 +242,7 @@ void
 RenderTargetColorImageContainer::setColorImageDescription(
     const Vector2SI32 &size, int numMipLevels, int sampleCount, sg_pixel_format format)
 {
+    m_requestedMipLevels = numMipLevels;
     setDescription(size, numMipLevels, sampleCount, format, m_colorImageDescription);
 }
 
@@ -238,11 +251,7 @@ RenderTargetColorImageContainer::resizeColorImageDescription(int width, int heig
 {
     m_colorImageDescription.width = width;
     m_colorImageDescription.height = height;
-    if (m_colorImageDescription.num_mipmaps > 1) {
-        const Vector2 sizeF(width, height);
-        const int maxMipLevels = glm::min(int(glm::log2(glm::max(sizeF.x, sizeF.y))), int(SG_MAX_MIPMAPS));
-        m_colorImageDescription.num_mipmaps = glm::min(m_colorImageDescription.num_mipmaps, maxMipLevels);
-    }
+    m_colorImageDescription.num_mipmaps = TextureUtils::mipLevels(width, height, m_requestedMipLevels);
 }
 
 } /* namespace effect */

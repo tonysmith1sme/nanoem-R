@@ -322,8 +322,7 @@ private:
     static sg_image_type determineImageType(const effect::AnnotationMap &annotations);
     static sg_image_type determineImageType(
         const effect::AnnotationMap &annotations, effect::ParameterType parameterType);
-    static nanoem_u8_t determineMipLevels(
-        const effect::AnnotationMap &annotations, const Vector2 &size, int defaultLevel);
+    static int determineMipLevels(const effect::AnnotationMap &annotations, int defaultLevel);
 
     const NamedRenderTargetColorImageContainerMap *findNamedRenderTargetColorImageContainerMap(
         const IDrawable *drawable) const;
