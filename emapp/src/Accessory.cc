@@ -373,7 +373,8 @@ Accessory::uploadArchive(const String &entryPoint, const Archiver &archiver, Pro
                     break;
                 }
                 else if (archiver.findEntry(filename, entry, error) && archiver.extract(entry, bytes, error)) {
-                    imageLoader->decode(bytes, item->m_filename, this, SG_WRAP_REPEAT, 0, error);
+                    imageLoader->decode(
+                        bytes, item->m_filename, this, SG_WRAP_REPEAT, ImageLoader::kFlagsEnableMipmap, error);
                 }
                 else {
                     sg_image_desc desc;

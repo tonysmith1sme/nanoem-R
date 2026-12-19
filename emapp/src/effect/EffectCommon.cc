@@ -76,7 +76,8 @@ setMipFilter(nanoem_u32_t value, sg_filter &filter) NANOEM_DECL_NOEXCEPT
         filter = linear ? SG_FILTER_LINEAR_MIPMAP_NEAREST : SG_FILTER_NEAREST_MIPMAP_NEAREST;
         break;
     }
-    case 2: { /* D3DTEXF_LINEAR */
+    case 2: /* D3DTEXF_LINEAR */
+    case 3: { /* D3DTEXF_ANISOTROPIC, used as a mip filter by ray-mmd */
         filter = linear ? SG_FILTER_LINEAR_MIPMAP_LINEAR : SG_FILTER_NEAREST_MIPMAP_LINEAR;
         break;
     }

@@ -150,6 +150,18 @@ TEST_CASE("effect_dx9rt_scissor_and_srgb", "[emapp][effect][dx9rt]")
     CHECK((pd.m_body.colors[0].write_mask & SG_COLORMASK_G) == 0);
 }
 
+TEST_CASE("effect_mip_filter_accepts_anisotropic_material_samplers_and_none", "[emapp][effect]")
+{
+    sg_image_desc desc = {};
+    effect::RenderState::convertSamplerState(6, 3, desc);
+    effect::RenderState::convertSamplerState(7, 3, desc);
+    CHECK(desc.min_filter == SG_FILTER_LINEAR_MIPMAP_LINEAR);
+    CHECK(desc.num_mipmaps == 0);
+    effect::RenderState::convertSamplerState(7, 0, desc);
+    CHECK(desc.min_filter == SG_FILTER_LINEAR);
+    CHECK(desc.num_mipmaps == 1);
+}
+
 TEST_CASE("effect_dx9rt_sampler_defaults", "[emapp][effect][dx9rt]")
 {
     dx9rt::StateVector states;

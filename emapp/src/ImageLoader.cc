@@ -13,6 +13,7 @@
 #include "emapp/Project.h"
 #include "emapp/StringUtils.h"
 #include "emapp/URI.h"
+#include "emapp/effect/TextureUtils.h"
 #include "emapp/private/CommonInclude.h"
 
 #include "bx/endian.h"
@@ -1604,9 +1605,6 @@ ImageLoader::load(const URI &fileURI, IDrawable *drawable, sg_wrap wrap, nanoem_
             ByteArray bytes;
             FileUtils::read(scope, bytes, error);
             if (!error.hasReason()) {
-                if (!m_project->isMipmapEnabled()) {
-                    flags &= ~ImageLoader::kFlagsEnableMipmap;
-                }
                 const ImmutableImageContainer container(
                     filename, bytes, Vector2UI16(), wrap, m_project->maxAnisotropyValue(), flags);
                 imageView = decodeImageContainer(container, drawable, error);
@@ -1637,6 +1635,14 @@ ImageLoader::decodeImageContainer(const ImmutableImageContainer &container, IDra
         desc.mag_filter = desc.min_filter = SG_FILTER_LINEAR;
         desc.max_anisotropy = container.m_anisotropy;
         desc.wrap_u = desc.wrap_v = container.m_wrap;
+        ByteArray storage[SG_MAX_MIPMAPS];
+        if (m_project->isMipmapEnabled() && EnumUtils::isEnabled(container.m_flags, kFlagsEnableMipmap)) {
+            desc.num_mipmaps = effect::TextureUtils::mipLevels(desc.width, desc.height, 0);
+            effect::TextureUtils::generateMipmaps(desc, storage);
+            if (desc.num_mipmaps > 1) {
+                desc.min_filter = SG_FILTER_LINEAR_MIPMAP_LINEAR;
+            }
+        }
         imageView = drawable->uploadImage(container.m_name, desc);
         releaseDecodedImageWithSTB(&decodedImagePtr);
     }

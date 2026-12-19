@@ -6,6 +6,7 @@
 
 #include "../common.h"
 
+#include "emapp/Accessory.h"
 #include "emapp/ImageLoader.h"
 #include "emapp/StringUtils.h"
 #include "emapp/private/CommonInclude.h"
@@ -32,6 +33,53 @@ loadAPNG(const char *filename, Error &error)
 }
 
 } /* namespace anonymous */
+
+TEST_CASE("imageloader_diffuse_mipmaps_require_both_image_and_project_flags", "[emapp][effect]")
+{
+    TestScope scope;
+    for (int mode = 0; mode < 4; ++mode) {
+        ProjectPtr context = scope.createProject();
+        Project *project = context->m_project;
+        project->setMipmapEnabled((mode & 1) != 0);
+        Accessory *accessory = project->createAccessory();
+        const char mesh[] = "xof 0303txt 0032\nMesh plane {\n3;\n0;0;0;,\n1;0;0;,\n0;1;0;;\n1;\n3;0,1,2;;\n"
+                            "MeshMaterialList {\n1;\n1;\n0;\nMaterial {\n1;1;1;1;;\n1;\n0;0;0;;\n0;0;0;;\n"
+                            "TextureFilename {\n\"test.tga\";\n}\n}\n}\n}\n";
+        Error error;
+        REQUIRE(accessory->load(reinterpret_cast<const nanoem_u8_t *>(mesh), sizeof(mesh) - 1, error));
+        accessory->upload();
+        project->addAccessory(accessory);
+        // Uncompressed 4 x 2, 24-bit TGA. The last level must survive release of the temporary upload data.
+        ByteArray bytes(18 + 4 * 2 * 3, 0);
+        bytes[2] = 2;
+        bytes[12] = 4;
+        bytes[14] = 2;
+        bytes[16] = 24;
+        for (size_t i = 18; i < bytes.size(); i++) {
+            bytes[i] = 100;
+        }
+        const int flags = (mode & 2) ? ImageLoader::kFlagsEnableMipmap : 0;
+        IImageView *image =
+            project->sharedImageLoader()->decode(bytes, "test.tga", accessory, SG_WRAP_REPEAT, flags, error);
+        REQUIRE_FALSE(error.hasReason());
+        REQUIRE(image);
+        const sg_image_desc desc = image->description();
+        CHECK(desc.width == 4);
+        CHECK(desc.height == 2);
+        if (mode == 3) {
+            REQUIRE(desc.num_mipmaps == 3);
+            CHECK(desc.min_filter == SG_FILTER_LINEAR_MIPMAP_LINEAR);
+            REQUIRE(image->mipmapData(1)->size() == 4);
+            CHECK(desc.data.subimage[0][2].ptr == image->mipmapData(1)->data());
+            CHECK((*image->mipmapData(1))[0] == 100);
+        }
+        else {
+            CHECK(desc.num_mipmaps <= 1);
+            CHECK(desc.min_filter == SG_FILTER_LINEAR);
+            CHECK(image->mipmapData(0)->empty());
+        }
+    }
+}
 
 // based on https://philip.html5.org/tests/apng/tests.html
 TEST_CASE("imageloader_apng", "[emapp][misc]")

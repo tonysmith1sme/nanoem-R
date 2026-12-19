@@ -1237,6 +1237,8 @@ Project::initialize(Error &error)
     m_shadowCamera->initialize();
     const sg_backend backend = sg::query_backend();
     setShadowMapEnabled(backend != SG_BACKEND_GLES3);
+    // Samplers share the immutable model texture instead of duplicating its full mip chain.
+    setMipmapEnabled(backend == SG_BACKEND_D3D11 && sg::make_image_view != nullptr);
     setCameraMotion(createMotion());
     setLightMotion(createMotion());
     setSelfShadowMotion(createMotion());

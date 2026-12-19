@@ -5066,7 +5066,7 @@ Effect::createOverrideImage(const String &name, const IImageView *image, bool mi
                 resolveTexturePixelFormat(originImageDescription.pixel_format, overridenImageDescription.pixel_format);
             const sg_filter minFilterValue = overridenImageDescription.min_filter;
             const int numMipmaps = overridenImageDescription.num_mipmaps;
-            if (mipmap && m_project->isMipmapEnabled() && numMipmaps != 1) {
+            if (mipmap && m_project->isMipmapEnabled() && numMipmaps != 1 && imageDescription.num_mipmaps > 1) {
                 switch (minFilterValue) {
                 case SG_FILTER_LINEAR: {
                     imageDescription.min_filter = SG_FILTER_LINEAR_MIPMAP_LINEAR;
@@ -5090,9 +5090,7 @@ Effect::createOverrideImage(const String &name, const IImageView *image, bool mi
             else {
                 imageDescription.min_filter = minFilterValue;
                 RenderState::normalizeMinFilter(imageDescription.min_filter);
-            }
-            if (numMipmaps > 0) {
-                imageDescription.num_mipmaps = numMipmaps;
+                imageDescription.num_mipmaps = 1;
             }
             imageDescription.mag_filter = overridenImageDescription.mag_filter;
             imageDescription.wrap_u = overridenImageDescription.wrap_u;
