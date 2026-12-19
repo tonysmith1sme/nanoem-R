@@ -8,6 +8,62 @@ const GUID WKPDID_D3DDebugObjectNameW = { 0x4cca5fd8, 0x921f, 0x42c8, { 0x85, 0x
 #include "./sokol_delegate.c"
 
 #include <d3d11_1.h>
+#include <bcrypt.h>
+
+/* Weak handles only. Sokol owns the texture and SRV references for each sampler. */
+typedef struct {
+    sg_image handle;
+    unsigned char digest[32];
+} sgx_texture_entry;
+static sgx_texture_entry g_textures[256];
+static BCRYPT_ALG_HANDLE g_sha256;
+
+static sg_image
+sgx_make_shared_texture(const sg_image_desc *desc)
+{
+    const sg_range *data = &desc->data.subimage[0][0];
+    if (desc->render_target || desc->usage > SG_USAGE_IMMUTABLE || desc->type > SG_IMAGETYPE_2D ||
+        desc->num_mipmaps > 1 || desc->num_slices > 1 || desc->sample_count > 1 ||
+        desc->d3d11_texture || desc->d3d11_shader_resource_view || !data->ptr ||
+        data->size < 1024 * 1024 || data->size > UINT32_MAX || !g_sha256) {
+        return sg_make_image(desc);
+    }
+    unsigned char digest[32];
+    BCRYPT_HASH_HANDLE hash = NULL;
+    if (!BCRYPT_SUCCESS(BCryptCreateHash(g_sha256, &hash, NULL, 0, NULL, 0, 0))) {
+        return sg_make_image(desc);
+    }
+    const bool ok = BCRYPT_SUCCESS(BCryptHashData(hash, (PUCHAR)data->ptr, (ULONG)data->size, 0)) &&
+        BCRYPT_SUCCESS(BCryptFinishHash(hash, digest, sizeof(digest), 0));
+    BCryptDestroyHash(hash);
+    if (!ok) {
+        return sg_make_image(desc);
+    }
+    sgx_texture_entry *slot = NULL;
+    for (size_t i = 0; i < sizeof(g_textures) / sizeof(g_textures[0]); ++i) {
+        sgx_texture_entry *entry = &g_textures[i];
+        _sg_image_t *image = entry->handle.id ? _sg_lookup_image(&_sg.pools, entry->handle.id) : NULL;
+        if (!image) {
+            if (!slot) {
+                slot = entry;
+            }
+        }
+        else if (image->cmn.width == desc->width && image->cmn.height == desc->height &&
+            image->cmn.pixel_format == desc->pixel_format && !memcmp(entry->digest, digest, sizeof(digest))) {
+            sg_image_desc shared = *desc;
+            memset(&shared.data, 0, sizeof(shared.data));
+            shared.d3d11_texture = image->d3d11.tex2d;
+            shared.d3d11_shader_resource_view = image->d3d11.srv;
+            return sg_make_image(&shared);
+        }
+    }
+    sg_image result = sg_make_image(desc);
+    if (slot && sg_query_image_state(result) == SG_RESOURCESTATE_VALID) {
+        slot->handle = result;
+        memcpy(slot->digest, digest, sizeof(digest));
+    }
+    return result;
+}
 
 static ID3DUserDefinedAnnotation *g_annotation = 0;
 
@@ -69,11 +125,17 @@ SGX_API_DECL void APIENTRY
 sgx_setup(const sg_desc *desc)
 {
     sg_setup(desc);
+    BCryptOpenAlgorithmProvider(&g_sha256, BCRYPT_SHA256_ALGORITHM, NULL, 0);
 }
 
 SGX_API_DECL void APIENTRY
 sgx_shutdown(void)
 {
+    memset(g_textures, 0, sizeof(g_textures));
+    if (g_sha256) {
+        BCryptCloseAlgorithmProvider(g_sha256, 0);
+        g_sha256 = NULL;
+    }
     sg_shutdown();
 }
 

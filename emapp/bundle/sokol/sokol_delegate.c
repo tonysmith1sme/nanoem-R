@@ -41,6 +41,10 @@ static sgx_logger_t g_sgx_logger = sgx_logger_default;
 #define SOKOL_TRACE_HOOKS
 #include "sokol/sokol_gfx.h"
 
+#if defined(SOKOL_D3D11)
+static sg_image sgx_make_shared_texture(const sg_image_desc *desc);
+#endif
+
 static void *
 sgx_malloc_default(void *opaque, size_t size, const char *file, int line)
 {
@@ -123,7 +127,11 @@ sgx_make_buffer(const sg_buffer_desc *desc)
 SGX_API_DECL sg_image APIENTRY
 sgx_make_image(const sg_image_desc *desc)
 {
+#if defined(SOKOL_D3D11)
+    return sgx_make_shared_texture(desc);
+#else
     return sg_make_image(desc);
+#endif
 }
 
 SGX_API_DECL sg_shader APIENTRY
