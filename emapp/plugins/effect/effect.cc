@@ -6,10 +6,9 @@
 
 #define NOMINMAX
 #include "emapp/sdk/Effect.h"
+#include "fx9/Compiler.h"
 #ifdef NANOEM_USE_FX9_NEXT
 #include "fx9next/Compiler.h"
-#else
-#include "fx9/Compiler.h"
 #endif
 
 namespace {
@@ -269,6 +268,9 @@ nanoemApplicationPluginEffectCompilerGetABIVersion()
 void APIENTRY
 nanoemApplicationPluginEffectCompilerInitialize(void)
 {
+#ifdef NANOEM_USE_FX9_NEXT
+    fx9::Compiler::initialize();
+#endif
     Compiler::initialize();
 }
 
@@ -335,6 +337,23 @@ nanoemApplicationPluginEffectCompilerCreateBinaryFromMemory(
     return plugin && source ? plugin->compile(source, length, size) : nullptr;
 }
 
+nanoem_u8_t *APIENTRY
+nanoemApplicationPluginEffectCompilerTranslateDX9MSPassToMetal(
+    nanoem_application_plugin_effect_compiler_t *plugin, const nanoem_u8_t *data, nanoem_u32_t length, nanoem_u32_t *size)
+{
+    if (!size) {
+        return nullptr;
+    }
+    *size = 0;
+    if (!plugin) {
+        return nullptr;
+    }
+    Compiler::EffectProduct product;
+    const bool ok = fx9::pipeline::EffectPipeline::translateDX9MSPassToMetal(
+        data, length, product.message, product.sink.info);
+    return plugin->handleCompile(ok, product, size);
+}
+
 void APIENTRY
 nanoemApplicationPluginEffectCompilerAddIncludeSource(
     nanoem_application_plugin_effect_compiler_t *plugin, const char *path, const nanoem_u8_t *data, nanoem_u32_t size)
@@ -375,4 +394,7 @@ void APIENTRY
 nanoemApplicationPluginEffectCompilerTerminate(void)
 {
     Compiler::terminate();
+#ifdef NANOEM_USE_FX9_NEXT
+    fx9::Compiler::terminate();
+#endif
 }

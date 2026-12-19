@@ -16,3 +16,4 @@ EXPORTS
     nanoemApplicationPluginEffectCompilerInitialize
     nanoemApplicationPluginEffectCompilerSetOption
     nanoemApplicationPluginEffectCompilerTerminate
+    nanoemApplicationPluginEffectCompilerTranslateDX9MSPassToMetal

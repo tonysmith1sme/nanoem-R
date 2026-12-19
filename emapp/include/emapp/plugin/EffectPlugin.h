@@ -30,6 +30,7 @@ public:
     void setOption(nanoem_u32_t key, const char *value, Error &error);
     bool compile(const URI &fileURI, ByteArray &output);
     bool compile(const String &input, ByteArray &output);
+    bool translateDX9MSPassToMetal(const ByteArray &input, ByteArray &output, Error &error);
     void addIncludeSource(const String &path, const nanoem_u8_t *data, nanoem_rsize_t size);
     StringList availableExtensions() const;
 
@@ -51,6 +52,8 @@ private:
         nanoem_application_plugin_effect_compiler_t *, const char *, nanoem_u32_t *);
     typedef nanoem_u8_t *(APIENTRY *PFN_nanoemApplicationPluginEffectCompilerCreateBinaryFromMemory)(
         nanoem_application_plugin_effect_compiler_t *, const char *, nanoem_u32_t, nanoem_u32_t *);
+    typedef nanoem_u8_t *(APIENTRY *PFN_nanoemApplicationPluginEffectCompilerTranslateDX9MSPassToMetal)(
+        nanoem_application_plugin_effect_compiler_t *, const nanoem_u8_t *, nanoem_u32_t, nanoem_u32_t *);
     typedef void(APIENTRY *PFN_nanoemApplicationPluginEffectCompilerAddIncludeSource)(
         nanoem_application_plugin_effect_compiler_t *, const char *, const nanoem_u8_t *, nanoem_u32_t);
     typedef const char *(APIENTRY *PFN_nanoemApplicationPluginEffectCompilerGetFailureReason)(
@@ -71,6 +74,7 @@ private:
     PFN_nanoemApplicationPluginEffectCompilerGetAvailableExtensions _effectCompilerGetAvailableExtensions;
     PFN_nanoemApplicationPluginEffectCompilerCreateBinaryFromFile _effectCompilerCreateBinaryFromFile;
     PFN_nanoemApplicationPluginEffectCompilerCreateBinaryFromMemory _effectCompilerCreateBinaryFromMemory;
+    PFN_nanoemApplicationPluginEffectCompilerTranslateDX9MSPassToMetal _effectCompilerTranslateDX9MSPassToMetal;
     PFN_nanoemApplicationPluginEffectCompilerAddIncludeSource _effectCompilerAddIncludeSource;
     PFN_nanoemApplicationPluginEffectCompilerGetFailureReason _effectCompilerGetFailureReason;
     PFN_nanoemApplicationPluginEffectCompilerGetRecoverySuggestion _effectCompilerGetRecoverySuggestion;

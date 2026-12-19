@@ -20,7 +20,7 @@
  */
 
 #define NANOEM_APPLICATION_PLUGIN_EFFECT_COMPILER_ABI_VERSION_MAJOR 2
-#define NANOEM_APPLICATION_PLUGIN_EFFECT_COMPILER_ABI_VERSION_MINOR 0
+#define NANOEM_APPLICATION_PLUGIN_EFFECT_COMPILER_ABI_VERSION_MINOR 1
 #define NANOEM_APPLICATION_PLUGIN_EFFECT_COMPILER_ABI_VERSION                                                          \
     NANOEM_APPLICATION_PLUGIN_MAKE_ABI_VERSION(NANOEM_APPLICATION_PLUGIN_EFFECT_COMPILER_ABI_VERSION_MAJOR,            \
         NANOEM_APPLICATION_PLUGIN_EFFECT_COMPILER_ABI_VERSION_MINOR)
@@ -143,6 +143,16 @@ NANOEM_DECL_API nanoem_u8_t *APIENTRY nanoemApplicationPluginEffectCompilerCreat
  */
 NANOEM_DECL_API nanoem_u8_t *APIENTRY nanoemApplicationPluginEffectCompilerCreateBinaryFromMemory(
     nanoem_application_plugin_effect_compiler_t *plugin, const char *source, nanoem_u32_t length, nanoem_u32_t *size);
+
+/**
+ * \brief Translates a serialized fx9.effect.dx9ms.Pass to Metal shader bodies.
+ *
+ * The caller keeps the original DX9MS pass for reflection and render states.
+ * Release the returned fx9.effect.Pass with ::nanoemApplicationPluginEffectCompilerDestroyBinary.
+ * \since Effect Compiler Plugin ABI 2.1
+ */
+NANOEM_DECL_API nanoem_u8_t *APIENTRY nanoemApplicationPluginEffectCompilerTranslateDX9MSPassToMetal(
+    nanoem_application_plugin_effect_compiler_t *plugin, const nanoem_u8_t *data, nanoem_u32_t length, nanoem_u32_t *size);
 
 /**
  * \brief Adds \b #include directive source data corresponding path

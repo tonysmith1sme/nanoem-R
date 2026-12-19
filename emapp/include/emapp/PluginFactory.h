@@ -78,6 +78,7 @@ public:
 
         bool compile(const URI &fileURI, ByteArray &output);
         bool compile(const String &source, ByteArray &output);
+        bool translateDX9MSPassToMetal(const ByteArray &input, ByteArray &output, Error &error);
         void addIncludeSource(const String &path, const ByteArray &bytes);
         StringList availableExtensions() const;
         Error error() const;

@@ -233,6 +233,18 @@ PluginFactory::EffectPluginProxy::compile(const String &source, ByteArray &outpu
     return succeeded;
 }
 
+bool
+PluginFactory::EffectPluginProxy::translateDX9MSPassToMetal(const ByteArray &input, ByteArray &output, Error &error)
+{
+    if (!m_plugin) {
+        output.clear();
+        error = Error("The effect plugin is required to translate DX9MS shaders to Metal",
+            "Install the effect plugin or load the original .fx file", Error::kDomainTypePlugin);
+        return false;
+    }
+    return m_plugin->translateDX9MSPassToMetal(input, output, error);
+}
+
 void
 PluginFactory::EffectPluginProxy::addIncludeSource(const String &path, const ByteArray &bytes)
 {

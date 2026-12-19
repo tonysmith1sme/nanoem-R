@@ -27,6 +27,7 @@ EffectPlugin::EffectPlugin(IEventPublisher *publisher)
     , _effectCompilerGetAvailableExtensions(nullptr)
     , _effectCompilerCreateBinaryFromFile(nullptr)
     , _effectCompilerCreateBinaryFromMemory(nullptr)
+    , _effectCompilerTranslateDX9MSPassToMetal(nullptr)
     , _effectCompilerAddIncludeSource(nullptr)
     , _effectCompilerGetFailureReason(nullptr)
     , _effectCompilerGetRecoverySuggestion(nullptr)
@@ -54,6 +55,7 @@ EffectPlugin::load(const URI &fileURI)
     _effectCompilerGetAvailableExtensions = nanoemApplicationPluginEffectCompilerGetAvailableExtensions;
     _effectCompilerCreateBinaryFromFile = nanoemApplicationPluginEffectCompilerCreateBinaryFromFile;
     _effectCompilerCreateBinaryFromMemory = nanoemApplicationPluginEffectCompilerCreateBinaryFromMemory;
+    _effectCompilerTranslateDX9MSPassToMetal = nanoemApplicationPluginEffectCompilerTranslateDX9MSPassToMetal;
     _effectCompilerAddIncludeSource = nanoemApplicationPluginEffectCompilerAddIncludeSource;
     _effectCompilerGetFailureReason = nanoemApplicationPluginEffectCompilerGetFailureReason;
     _effectCompilerGetRecoverySuggestion = nanoemApplicationPluginEffectCompilerGetRecoverySuggestion;
@@ -83,6 +85,9 @@ EffectPlugin::load(const URI &fileURI)
                 _effectCompilerCreateBinaryFromFile, valid);
             Inline::resolveSymbol(handle, "nanoemApplicationPluginEffectCompilerCreateBinaryFromMemory",
                 _effectCompilerCreateBinaryFromMemory, valid);
+            // Optional since ABI 2.1. Older compilers can still handle ordinary .fx sources.
+            Inline::resolveSymbol(handle, "nanoemApplicationPluginEffectCompilerTranslateDX9MSPassToMetal",
+                _effectCompilerTranslateDX9MSPassToMetal);
             Inline::resolveSymbol(handle, "nanoemApplicationPluginEffectCompilerAddIncludeSource",
                 _effectCompilerAddIncludeSource, valid);
             Inline::resolveSymbol(handle, "nanoemApplicationPluginEffectCompilerGetFailureReason",
@@ -116,6 +121,7 @@ EffectPlugin::load(const URI &fileURI)
 void
 EffectPlugin::unload()
 {
+    _effectCompilerTranslateDX9MSPassToMetal = nullptr;
     if (_effectCompilerTerminate) {
         _effectCompilerTerminate();
         _effectCompilerTerminate = nullptr;
@@ -192,6 +198,27 @@ EffectPlugin::compile(const String &input, ByteArray &output)
     if (nanoem_u8_t *data = _effectCompilerCreateBinaryFromMemory(m_compiler, input.c_str(), input.size(), &size)) {
         output.assign(data, data + size);
         _effectCompilerDestroyBinary(m_compiler, data, size);
+    }
+    return !output.empty();
+}
+
+bool
+EffectPlugin::translateDX9MSPassToMetal(const ByteArray &input, ByteArray &output, Error &error)
+{
+    output.clear();
+    if (!m_compiler || !_effectCompilerTranslateDX9MSPassToMetal) {
+        error = Error("The effect plugin does not support legacy DX9MS shaders on Metal",
+            "Update the effect plugin or load the original .fx file", Error::kDomainTypePlugin);
+        return false;
+    }
+    nanoem_u32_t size = 0;
+    if (nanoem_u8_t *data = _effectCompilerTranslateDX9MSPassToMetal(
+            m_compiler, input.data(), Inline::saturateInt32U(input.size()), &size)) {
+        output.assign(data, data + size);
+        _effectCompilerDestroyBinary(m_compiler, data, size);
+    }
+    if (output.empty()) {
+        error = Error(failureReason(), recoverySuggestion(), Error::kDomainTypePlugin);
     }
     return !output.empty();
 }
