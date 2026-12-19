@@ -92,6 +92,7 @@ protected:
     bool prepareCapturingViewport(Project *project);
     void readPassImage();
     void blitOutputPass();
+    bool m_captureRGBA = false;
     void incrementAsyncCount();
     void decrementAsyncCount();
     bool canBlitTransition();

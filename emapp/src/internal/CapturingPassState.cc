@@ -47,6 +47,7 @@ nanoem_pragma_diagnostics_pop()
 #include "emapp/private/shaders/color_transform_fs_glsl_es3.h"
 #include "emapp/private/shaders/color_transform_fs_msl_macos.h"
 #include "emapp/private/shaders/color_transform_fs_spirv.h"
+#include "emapp/private/shaders/blit_ps_dxbc.h"
 #include "emapp/private/shaders/color_transform_ps_dxbc.h"
 #include "emapp/private/shaders/color_transform_vs_dxbc.h"
 #include "emapp/private/shaders/color_transform_vs_glsl_core33.h"
@@ -135,7 +136,7 @@ public:
     ImageBlitter(Project *project, bool flipY);
     ~ImageBlitter() NANOEM_DECL_NOEXCEPT;
 
-    void blit(sg_pass pass);
+    void blit(sg_pass pass, bool captureRGBA);
     void setRect(const Vector4 &rect);
 
 private:
@@ -145,6 +146,7 @@ private:
     const char *name() const NANOEM_DECL_NOEXCEPT_OVERRIDE;
 
     sg::QuadVertexUnit m_vertices[4];
+    bool m_captureRGBA = false;
 };
 
 CapturingPassState::ImageBlitter::ImageBlitter(Project *project, bool flipY)
@@ -169,8 +171,9 @@ CapturingPassState::ImageBlitter::~ImageBlitter() NANOEM_DECL_NOEXCEPT
 }
 
 void
-CapturingPassState::ImageBlitter::blit(sg_pass pass)
+CapturingPassState::ImageBlitter::blit(sg_pass pass, bool captureRGBA)
 {
+    m_captureRGBA = captureRGBA;
     sg_pipeline pipeline = { SG_INVALID_ID };
     PixelFormat format;
     format.setNumSamples(1);
@@ -224,8 +227,8 @@ CapturingPassState::ImageBlitter::setupShaderDescription(sg_shader_desc &desc)
 {
     const sg_backend backend = sg::query_backend();
     if (backend == SG_BACKEND_D3D11) {
-        desc.fs.bytecode.ptr = g_nanoem_color_transform_ps_dxbc_data;
-        desc.fs.bytecode.size = g_nanoem_color_transform_ps_dxbc_size;
+        desc.fs.bytecode.ptr = m_captureRGBA ? g_nanoem_blit_ps_dxbc_data : g_nanoem_color_transform_ps_dxbc_data;
+        desc.fs.bytecode.size = m_captureRGBA ? g_nanoem_blit_ps_dxbc_size : g_nanoem_color_transform_ps_dxbc_size;
         desc.vs.bytecode.ptr = g_nanoem_color_transform_vs_dxbc_data;
         desc.vs.bytecode.size = g_nanoem_color_transform_vs_dxbc_size;
         desc.fs.images[0] = sg_shader_image_desc { nullptr, SG_IMAGETYPE_2D, SG_SAMPLERTYPE_FLOAT };
@@ -1298,7 +1301,7 @@ CapturingPassState::blitOutputPass()
     sg_image primary = m_project->viewportOutputImage();
     fprintf(stderr, "[capture] blitOutputPass: primary=%d valid=%d outputPass=%d\n",
         primary.id, sg::is_valid(primary) ? 1 : 0, m_outputPass.id);
-    m_blitter->blit(m_outputPass);
+    m_blitter->blit(m_outputPass, m_captureRGBA);
 }
 
 void
@@ -1442,6 +1445,10 @@ CapturingPassAsVideoState::start(Error &error)
         const sg_image_desc desc(outputImageDescription());
         const nanoem_u32_t fps = exportFPS();
         const bool topLeft = sg::query_features().origin_top_left;
+        // Negotiate before the first blit. The plain shader writes RGBA straight to the RGBA8 target.
+        m_captureRGBA = sg::query_backend() == SG_BACKEND_D3D11 && !sg::read_pass_async &&
+            desc.pixel_format == SG_PIXELFORMAT_RGBA8 && m_encoderPluginPtr->trySetInputRGBA();
+        fprintf(stderr, "[capture] negotiated RGBA input=%d\n", int(m_captureRGBA));
         Project *project = stateController()->currentProject();
         m_encoderPluginPtr->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_FPS, fps, error);
         m_encoderPluginPtr->setOption(NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_DURATION, duration(), error);
@@ -1675,8 +1682,9 @@ CapturingPassAsVideoState::handleCaptureViaEncoderPlugin(Project *project, nanoe
                 project->viewportOutputPass(), frameStagingBuffer(), &AsyncReadHandler::handleReadPassAsync, handler);
         }
         else {
-            // color_transform already wrote BGRA bytes for FFmpeg. Only image writers need RGBA.
-            if (m_encoderPluginPtr && strstr(StringUtils::toLowerCase(m_encoderPluginPtr->name()).c_str(), "ffmpeg")) {
+            // Legacy FFmpeg plugins consume the swizzled BGRA output of color_transform.
+            if (m_captureRGBA ||
+                (m_encoderPluginPtr && strstr(StringUtils::toLowerCase(m_encoderPluginPtr->name()).c_str(), "ffmpeg"))) {
                 sg::read_pass(outputPass(), frameStagingBuffer(), mutableFrameImageDataPtr(), frameImageData().size());
             }
             else {

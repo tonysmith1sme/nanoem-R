@@ -161,6 +161,16 @@ EncoderPlugin::open(const URI &fileURI, Error &error)
     return ret != 0;
 }
 
+bool
+EncoderPlugin::trySetInputRGBA()
+{
+    const nanoem_u32_t enabled = 1;
+    int status = NANOEM_APPLICATION_PLUGIN_STATUS_SUCCESS;
+    _encoderSetOption(m_encoder, NANOEM_APPLICATION_PLUGIN_ENCODER_OPTION_VIDEO_INPUT_RGBA, &enabled,
+        sizeof(enabled), &status);
+    return status == NANOEM_APPLICATION_PLUGIN_STATUS_SUCCESS;
+}
+
 void
 EncoderPlugin::setOption(nanoem_u32_t key, int value, Error &error)
 {

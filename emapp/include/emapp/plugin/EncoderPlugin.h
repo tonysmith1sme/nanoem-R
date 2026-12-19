@@ -34,6 +34,7 @@ public:
 
     bool open(const URI &fileURI, Error &error);
     void setOption(nanoem_u32_t key, int value, Error &error);
+    bool trySetInputRGBA();
     void setOption(nanoem_u32_t key, nanoem_u32_t value, Error &error);
     void setOption(nanoem_u32_t key, const char *value, Error &error);
     bool encodeAudioFrame(
