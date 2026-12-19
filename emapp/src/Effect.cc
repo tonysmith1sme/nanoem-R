@@ -2583,7 +2583,7 @@ Effect::generateRenderTargetMipmapImagesChain()
             containers->find(m_currentNamedPrimaryRenderTargetColorImageDescription.first);
         if (it != containers->end()) {
             generateRenderTargetMipmapImagesChain(nullptr, m_currentNamedPrimaryRenderTargetColorImageDescription.first,
-                m_currentNamedDepthStencilImageDescription.first, it->second->colorImageDescription());
+                it->second->colorImageDescription());
         }
     }
 }
@@ -2600,7 +2600,7 @@ Effect::generateOffscreenMipmapImagesChain(const effect::OffscreenRenderTargetOp
             OffscreenRenderTargetImageContainer *offscreenContainer = it->second;
             PixelFormat format;
             format.setColorPixelFormat(colorImageDesc.pixel_format, 0);
-            format.setDepthPixelFormat(offscreenContainer->depthStencilImageDescription().pixel_format);
+            format.setDepthPixelFormat(SG_PIXELFORMAT_NONE);
             format.setNumSamples(colorImageDesc.sample_count);
             RenderTargetMipmapGenerator *generator = offscreenContainer->mipmapGenerator();
             if (!generator) {
@@ -6130,24 +6130,18 @@ Effect::internalDrawRenderPass(const IDrawable *drawable, effect::Pass *pass, in
 
 void
 Effect::generateRenderTargetMipmapImagesChain(const IDrawable *drawable, const String &colorContainerName,
-    const String &depthContainerName, const sg_image_desc &imageDescription)
+    const sg_image_desc &imageDescription)
 {
     if (imageDescription.num_mipmaps > 1 && !sg::is_backend_metal(sg::query_backend())) {
         const NamedRenderTargetColorImageContainerMap *containers =
             findNamedRenderTargetColorImageContainerMap(drawable);
         NamedRenderTargetColorImageContainerMap::const_iterator it = containers->find(colorContainerName);
-        RenderTargetDepthStencilImageContainerMap::iterator it2 =
-            m_renderTargetDepthStencilImages.find(depthContainerName);
         if (it != containers->end()) {
             SG_PUSH_GROUPF("Effect::generateRenderTargetMipmapImagesChain(numImages=%d)", imageDescription.num_mipmaps);
             RenderTargetColorImageContainer *colorImageContainer = it->second;
-            RenderTargetDepthStencilImageContainer *depthStencilImageContainer =
-                it2 != m_renderTargetDepthStencilImages.end() ? it2->second : nullptr;
             PixelFormat format;
             format.setColorPixelFormat(imageDescription.pixel_format, 0);
-            format.setDepthPixelFormat(depthStencilImageContainer
-                    ? depthStencilImageContainer->depthStencilImageDescription().pixel_format
-                    : SG_PIXELFORMAT_DEPTH_STENCIL);
+            format.setDepthPixelFormat(SG_PIXELFORMAT_NONE);
             format.setNumSamples(imageDescription.sample_count);
             RenderTargetMipmapGenerator *generator = colorImageContainer->mipmapGenerator();
             if (!generator) {
@@ -6159,7 +6153,7 @@ Effect::generateRenderTargetMipmapImagesChain(const IDrawable *drawable, const S
             const char *name = m_currentNamedPrimaryRenderTargetColorImageDescription.first.c_str();
             StringUtils::format(label, sizeof(label), "Effects/%s/%s", nameConstString(), name);
             generator->blitSourceImage(this, colorImageContainer->colorImageHandle(), format, label);
-            generator->generateAllMipmapImages(this, format, colorImageContainer, depthStencilImageContainer, label);
+            generator->generateAllMipmapImages(this, format, colorImageContainer, label);
             SG_POP_GROUP();
         }
     }
@@ -6407,7 +6401,6 @@ Effect::drawSceneRenderPass(const IDrawable *drawable, Pass *pass, sg_pipeline_d
 {
     if (internalDrawRenderPass(drawable, pass, 0, 4, pd, bindings, kScriptClassTypeScene)) {
         generateRenderTargetMipmapImagesChain(drawable, m_currentNamedPrimaryRenderTargetColorImageDescription.first,
-            m_currentNamedDepthStencilImageDescription.first,
             m_currentNamedPrimaryRenderTargetColorImageDescription.second);
     }
 }

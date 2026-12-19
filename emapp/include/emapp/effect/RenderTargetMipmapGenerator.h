@@ -37,7 +37,7 @@ public:
     void blitSourceImage(const Effect *effect, sg_image color, const PixelFormat &format, const char *name);
     void generateAllMipmapImages(const Effect *effect, const PixelFormat &format,
         RenderTargetColorImageContainer *colorImageContainer,
-        RenderTargetDepthStencilImageContainer *depthStencilImageContainer, const char *name);
+        const char *name);
     void generateAllMipmapImages(const Effect *effect, const PixelFormat &format,
         OffscreenRenderTargetImageContainer *offscreenImageContainer, const char *name);
     void generateAllMipmapImages(
@@ -50,7 +50,6 @@ private:
     SGPassList m_destPasses;
     SGPassList m_sourcePasses;
     SGImageList m_sourceColorImages;
-    SGImageList m_sourceDepthImages;
 };
 
 } /* namespace effect */

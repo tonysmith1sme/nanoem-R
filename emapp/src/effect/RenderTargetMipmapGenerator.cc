@@ -44,9 +44,9 @@ RenderTargetMipmapGenerator::RenderTargetMipmapGenerator(Effect *effect, const c
     , m_blitter(nullptr)
 {
     SG_PUSH_GROUP("effect::RenderTargetMipmapGenerator::ctor");
-    char label[Inline::kMarkerStringLength];
+    char label[Inline::kMarkerStringLength] = {};
     m_blitter = nanoem_new(internal::BlitPass(effect->project(), false));
-    for (int i = 0, numMipmaps = desc.num_mipmaps; i < numMipmaps; i++) {
+    for (int i = 0, numMipmaps = desc.num_mipmaps; i + 1 < numMipmaps; i++) {
         sg_image_desc mipmapImageDesc(desc);
         mipmapImageDesc.num_mipmaps = 1;
         mipmapImageDesc.width >>= i;
@@ -62,20 +62,9 @@ RenderTargetMipmapGenerator::RenderTargetMipmapGenerator(Effect *effect, const c
         nanoem_assert(sg::query_image_state(colorImage) == SG_RESOURCESTATE_VALID, "source color image must be valid");
         effect->setImageLabel(colorImage, label);
         m_sourceColorImages.push_back(colorImage);
-        mipmapImageDesc.pixel_format = SG_PIXELFORMAT_DEPTH_STENCIL;
-        if (Inline::isDebugLabelEnabled()) {
-            StringUtils::format(
-                label, sizeof(label), "Effects/%s/%s/Mipmaps/%d/Depth", effect->nameConstString(), name, i);
-            mipmapImageDesc.label = label;
-        }
-        sg_image depthImage = sg::make_image(&mipmapImageDesc);
-        nanoem_assert(sg::query_image_state(depthImage) == SG_RESOURCESTATE_VALID, "source depth image must be valid");
-        effect->setImageLabel(depthImage, label);
-        m_sourceDepthImages.push_back(depthImage);
         sg_pass_desc passDesc;
         Inline::clearZeroMemory(passDesc);
         passDesc.color_attachments[0].image = colorImage;
-        passDesc.depth_stencil_attachment.image = depthImage;
         if (Inline::isDebugLabelEnabled()) {
             StringUtils::format(
                 label, sizeof(label), "Effects/%s/%s/Mipmaps/%d/Pass", effect->nameConstString(), name, i);
@@ -99,11 +88,11 @@ RenderTargetMipmapGenerator::blitSourceImage(
 {
     SG_PUSH_GROUPF("effect::RenderTargetMipmapGenerator::blitSourceImage(name=%s)", name);
     static const Vector4 kRectCoordinate(0, 0, 1, 1);
-    char label[Inline::kMarkerStringLength];
+    char label[Inline::kMarkerStringLength] = {};
     sg::PassBlock::IDrawQueue *drawQueue = m_project->sharedSerialDrawQueue();
     // Downsample the previous single-level copy. Sampling the original at reduced
     // resolution can select a mip level that has not been written yet.
-    for (int i = 0, numMipmaps = Inline::saturateInt32(m_sourcePasses.size()); i + 1 < numMipmaps; i++) {
+    for (int i = 0, numMipmaps = Inline::saturateInt32(m_sourcePasses.size()); i < numMipmaps; i++) {
         const sg::NamedImage source(tinystl::make_pair(i == 0 ? color : m_sourceColorImages[i - 1], name));
         StringUtils::format(
             label, sizeof(label), "Effects/%s/%s/Mipmaps/Source/%d", effect->nameConstString(), name, i);
@@ -118,21 +107,16 @@ RenderTargetMipmapGenerator::blitSourceImage(
 void
 RenderTargetMipmapGenerator::generateAllMipmapImages(const Effect *effect, const PixelFormat &format,
     RenderTargetColorImageContainer *colorImageContainer,
-    RenderTargetDepthStencilImageContainer *depthStencilImageContainer, const char *name)
+    const char *name)
 {
     const sg_image_desc &colorImageDesc = colorImageContainer->colorImageDescription();
     if (m_destPasses.empty()) {
-        const SGImageList *depthImages = depthStencilImageContainer
-            ? depthStencilImageContainer->findMipmapImages(effect, colorImageDesc)
-            : nullptr;
-        char label[Inline::kMarkerStringLength];
+        char label[Inline::kMarkerStringLength] = {};
         for (int i = 1; i < colorImageDesc.num_mipmaps; i++) {
             sg_pass_desc passDesc;
             Inline::clearZeroMemory(passDesc);
             passDesc.color_attachments[0].image = colorImageContainer->colorImageHandle();
             passDesc.color_attachments[0].mip_level = i;
-            // A post-process pass can have no named depth target after ScriptExternal.
-            passDesc.depth_stencil_attachment.image = depthImages ? depthImages->data()[i - 1] : m_sourceDepthImages[i];
             if (Inline::isDebugLabelEnabled()) {
                 StringUtils::format(label, sizeof(label), "Effects/%s/%s/Mipmaps/%d/Pass", effect->nameConstString(),
                     colorImageContainer->nameConstString(), i);
@@ -152,14 +136,12 @@ RenderTargetMipmapGenerator::generateAllMipmapImages(const Effect *effect, const
 {
     const sg_image_desc &colorImageDesc = offscreenImageContainer->colorImageDescription();
     if (m_destPasses.empty()) {
-        char label[Inline::kMarkerStringLength];
-        offscreenImageContainer->generateDepthStencilMipmapImages(effect);
+        char label[Inline::kMarkerStringLength] = {};
         for (int i = 1; i < colorImageDesc.num_mipmaps; i++) {
             sg_pass_desc passDesc;
             Inline::clearZeroMemory(passDesc);
             passDesc.color_attachments[0].image = offscreenImageContainer->colorImageHandle();
             passDesc.color_attachments[0].mip_level = i;
-            passDesc.depth_stencil_attachment.image = offscreenImageContainer->mipmapDepthStencilImageHandleAt(i - 1);
             if (Inline::isDebugLabelEnabled()) {
                 StringUtils::format(label, sizeof(label), "Effects/%s/%s/Mipmaps/%d/Pass", effect->nameConstString(),
                     offscreenImageContainer->nameConstString(), i);
@@ -179,7 +161,7 @@ RenderTargetMipmapGenerator::generateAllMipmapImages(
 {
     SG_PUSH_GROUPF("effect::RenderTargetMipmapGenerator::generateAllMipmapImages(name=%s)", name);
     static const Vector4 kRectCoordinate(0, 0, 1, 1);
-    char label[Inline::kMarkerStringLength];
+    char label[Inline::kMarkerStringLength] = {};
     sg::PassBlock::IDrawQueue *drawQueue = m_project->sharedSerialDrawQueue();
     for (int i = 1; i < colorImageDesc.num_mipmaps; i++) {
         const int offset = i - 1;
@@ -206,14 +188,9 @@ RenderTargetMipmapGenerator::destroy(Effect *effect) NANOEM_DECL_NOEXCEPT
     destroyAllPasses(m_destPasses);
     if (effect) {
         destroyAllImages(effect, m_sourceColorImages);
-        destroyAllImages(effect, m_sourceDepthImages);
     }
     else {
         for (SGImageList::const_iterator it = m_sourceColorImages.begin(), end = m_sourceColorImages.end(); it != end;
-             ++it) {
-            sg::destroy_image(*it);
-        }
-        for (SGImageList::const_iterator it = m_sourceDepthImages.begin(), end = m_sourceDepthImages.end(); it != end;
              ++it) {
             sg::destroy_image(*it);
         }

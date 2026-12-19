@@ -404,7 +404,7 @@ private:
     bool internalDrawRenderPass(const IDrawable *drawable, effect::Pass *pass, int offset, int numIndices,
         sg_pipeline_desc &pd, sg_bindings &bindings, ScriptClassType classType);
     void generateRenderTargetMipmapImagesChain(const IDrawable *drawable, const String &colorContainerName,
-        const String &depthContainerName, const sg_image_desc &imageDescription);
+        const sg_image_desc &imageDescription);
     bool validateTechnique(const String &passType) const NANOEM_DECL_NOEXCEPT;
     void attachEffectIncludePathSet(FileEntityMap &allAttachments) const;
     void attachEffectImageResource(FileEntityMap &attachments) const;
