@@ -41,7 +41,7 @@ nanoemMutableModeVertexApplyChangeAllObjectIndices(nanoem_model_t *origin_model,
                 nanoemMutableModelObjectApplyChangeObjectIndex(&morph_vertex->vertex_index, vertex_index, delta);
             }
         }
-        else if (type == NANOEM_MODEL_MORPH_TYPE_UVA1 || type == NANOEM_MODEL_MORPH_TYPE_UVA2 || type == NANOEM_MODEL_MORPH_TYPE_UVA3 || type == NANOEM_MODEL_MORPH_TYPE_UVA4) {
+        else if (type >= NANOEM_MODEL_MORPH_TYPE_TEXTURE && type <= NANOEM_MODEL_MORPH_TYPE_UVA4) {
             num_items = morph->num_objects;
             for (j = 0; j < num_items; j++) {
                 morph_uv = morph->u.uvs[j];
@@ -5934,12 +5934,12 @@ nanoemMutableModelMorphInsertUVMorphObject(nanoem_mutable_model_morph_t *morph, 
     nanoem_model_morph_uv_t *origin_uv_morph;
     nanoem_model_morph_type_t type;
     if (nanoem_is_not_null(morph) && nanoem_is_not_null(value)) {
-        type = value->origin->base.parent.morph->type;
-        if (type < NANOEM_MODEL_MORPH_TYPE_UVA1 || type > NANOEM_MODEL_MORPH_TYPE_UVA4) {
+        type = morph->origin->type;
+        if (type < NANOEM_MODEL_MORPH_TYPE_TEXTURE || type > NANOEM_MODEL_MORPH_TYPE_UVA4) {
             nanoem_status_ptr_assign(status, NANOEM_STATUS_ERROR_MODEL_MORPH_TYPE_MISMATCH);
             return;
         }
-        parent_model = nanoemModelMorphGetParentModel(value->origin->base.parent.morph);
+        parent_model = nanoemModelMorphGetParentModel(morph->origin);
         if (!nanoemModelIsPMX(parent_model)) {
             nanoem_status_ptr_assign(status, NANOEM_STATUS_ERROR_MODEL_VERSION_INCOMPATIBLE);
             return;

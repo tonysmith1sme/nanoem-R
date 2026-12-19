@@ -528,6 +528,34 @@ TEST_CASE("mutable_morph_manipulate_uv", "[nanoem]")
     }
 }
 
+TEST_CASE("mutable_morph_base_uv_follows_vertex_indices", "[nanoem]")
+{
+    ModelScope scope;
+    nanoem_mutable_model_t *model = scope.newModel();
+    nanoemMutableModelSetFormatType(model, NANOEM_MODEL_FORMAT_TYPE_PMX_2_0);
+    nanoem_mutable_model_vertex_t *target = scope.appendedVertex();
+    nanoem_mutable_model_morph_t *morph = scope.appendedMorph();
+    nanoemMutableModelMorphSetType(morph, NANOEM_MODEL_MORPH_TYPE_TEXTURE);
+    nanoem_mutable_model_morph_uv_t *item = scope.newUVMorph();
+    nanoem_model_vertex_t *origin = nanoemMutableModelVertexGetOriginObject(target);
+    nanoemMutableModelMorphUVSetVertexObject(item, origin);
+    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+    nanoemMutableModelMorphInsertUVMorphObject(morph, item, -1, &status);
+    REQUIRE(status == NANOEM_STATUS_SUCCESS);
+    nanoem_model_morph_uv_t *uv = nanoemMutableModelMorphUVGetOriginObject(item);
+    CHECK(nanoemModelMorphUVGetVertexObject(uv) == origin);
+    nanoem_mutable_model_vertex_t *prefix = scope.newVertex();
+    nanoemMutableModelInsertVertexObject(model, prefix, 0, &status);
+    REQUIRE(status == NANOEM_STATUS_SUCCESS);
+    CHECK(nanoemModelMorphUVGetVertexObject(uv) == origin);
+    nanoemMutableModelRemoveVertexObject(model, prefix, &status);
+    REQUIRE(status == NANOEM_STATUS_SUCCESS);
+    CHECK(nanoemModelMorphUVGetVertexObject(uv) == origin);
+    nanoemMutableModelRemoveVertexObject(model, target, &status);
+    REQUIRE(status == NANOEM_STATUS_SUCCESS);
+    CHECK_FALSE(nanoemModelMorphUVGetVertexObject(uv));
+}
+
 TEST_CASE("mutable_morph_manipulate_vertex", "[nanoem]")
 {
     ModelScope scope;
