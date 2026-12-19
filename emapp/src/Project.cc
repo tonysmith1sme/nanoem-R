@@ -205,17 +205,19 @@ struct PassScope {
     PassScope(sg_pass &target, sg_pass value);
     ~PassScope() NANOEM_DECL_NOEXCEPT;
     sg_pass &m_target;
+    const sg_pass m_previous;
 };
 
 PassScope::PassScope(sg_pass &target, sg_pass value)
     : m_target(target)
+    , m_previous(target)
 {
     target = value;
 }
 
 PassScope::~PassScope() NANOEM_DECL_NOEXCEPT
 {
-    m_target = { SG_INVALID_ID };
+    m_target = m_previous;
 }
 
 struct EnumStringifyUtils : private NonCopyable {
@@ -7537,18 +7539,6 @@ Project::drawOffscreenRenderTarget(Effect *ownerEffect, const String &prefix)
         const effect::OffscreenRenderTargetOption *option = *it;
         String name(prefix);
         name.append(option->m_name.c_str());
-        // Render a passive effect's inputs before its parent consumes them.
-        if (prefix.empty()) {
-            for (IDrawable *drawable : m_drawableOrderList) {
-                Effect *child = upcastEffect(drawable->findOffscreenPassiveRenderTargetEffect(name));
-                if (child && child != ownerEffect && child->hasOffscreenTargets() && child->isEnabled() &&
-                    drawable->isOffscreenPassiveRenderTargetEffectEnabled(name)) {
-                    m_nestedOffscreenOwner = drawable;
-                    drawOffscreenRenderTarget(child, nestedOffscreenPrefix(drawable, name));
-                    m_nestedOffscreenOwner = nullptr;
-                }
-            }
-        }
         const sg_pass pass = registerOffscreenRenderPass(ownerEffect, *option);
         if (!prefix.empty() && sg::is_valid(pass)) {
             setRenderPassName(pass, name.c_str());
@@ -7564,12 +7554,22 @@ Project::drawOffscreenRenderTarget(Effect *ownerEffect, const String &prefix)
         const int numSamples = option->m_colorImageDescription.sample_count;
         const PixelFormat format(findRenderPassPixelFormat(pass, numSamples));
         clearRenderPass(sharedBatchDrawQueue(), pass, pa, format);
-        m_currentMaterialEffectTarget = name;
-        for (DrawableList::const_iterator it2 = m_drawableOrderList.begin(), end2 = m_drawableOrderList.end();
-             it2 != end2; ++it2) {
-            drawObjectToOffscreenRenderTarget(*it2, ownerEffect, name);
+        m_currentMaterialEffectTarget.swap(name);
+        const String &target = m_currentMaterialEffectTarget;
+        for (IDrawable *drawable : m_drawableOrderList) {
+            // Identical passive effects can share their render targets. Consume
+            // each owner's private inputs before the next owner overwrites them.
+            if (prefix.empty() && drawable->isOffscreenPassiveRenderTargetEffectEnabled(target)) {
+                Effect *child = upcastEffect(drawable->findOffscreenPassiveRenderTargetEffect(target));
+                if (child && child != ownerEffect && child->hasOffscreenTargets() && child->isEnabled()) {
+                    m_nestedOffscreenOwner = drawable;
+                    drawOffscreenRenderTarget(child, nestedOffscreenPrefix(drawable, target));
+                    m_nestedOffscreenOwner = nullptr;
+                }
+            }
+            drawObjectToOffscreenRenderTarget(drawable, ownerEffect, target);
         }
-        m_currentMaterialEffectTarget = String();
+        m_currentMaterialEffectTarget.swap(name);
         ownerEffect->generateOffscreenMipmapImagesChain(*option);
         SG_POP_GROUP();
     }
