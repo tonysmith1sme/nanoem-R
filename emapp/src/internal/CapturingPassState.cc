@@ -175,7 +175,7 @@ CapturingPassState::ImageBlitter::blit(sg_pass pass)
     PixelFormat format;
     format.setNumSamples(1);
     format.setColorPixelFormat(SG_PIXELFORMAT_RGBA8, 0);
-    format.setDepthPixelFormat(SG_PIXELFORMAT_DEPTH_STENCIL);
+    format.setDepthPixelFormat(SG_PIXELFORMAT_NONE);
     format.setNumColorAttachemnts(1);
     setupPipeline(format, pipeline);
     draw(pipeline, pass, m_project->viewportOutputImage());
@@ -213,7 +213,6 @@ CapturingPassState::ImageBlitter::draw(sg_pipeline pipeline, sg_pass dest, sg_im
     Inline::clearZeroMemory(pa);
     pa.colors[0].action = SG_ACTION_CLEAR;
     pa.colors[0].value = { 0.3f, 0.1f, 0.0f, 1.0f };
-    pa.depth.action = pa.stencil.action = SG_ACTION_CLEAR;
     m_bindings.fs_images[0] = source;
     sg::PassBlock pb(m_project->sharedBatchDrawQueue(), dest, pa);
     pb.applyPipelineBindings(pipeline, m_bindings);
@@ -1001,9 +1000,6 @@ void
 CapturingPassState::save(Project *project)
 {
     m_outputPassDescription.color_attachments[0].image = sg::make_image(&m_outputImageDescription);
-    sg_image_desc depthStencilDescription(m_outputImageDescription);
-    depthStencilDescription.pixel_format = SG_PIXELFORMAT_DEPTH_STENCIL;
-    m_outputPassDescription.depth_stencil_attachment.image = sg::make_image(&depthStencilDescription);
     m_outputPass = sg::make_pass(&m_outputPassDescription);
     fprintf(stderr, "[capture] save: outputPass created id=%d state=%d\n",
         m_outputPass.id, (int)sg::query_pass_state(m_outputPass));
@@ -1109,6 +1105,10 @@ CapturingPassState::setOutputImageSize(const Vector2UI16 &value)
     m_frameImageData.resize(nanoem_rsize_t(4) * sizeof(nanoem_u8_t) * value.x * value.y);
     sg_buffer_desc desc;
     Inline::clearZeroMemory(desc);
+    // D3D11 reads directly through a staging texture owned by the output pass.
+    if (sg::query_backend() == SG_BACKEND_D3D11) {
+        return;
+    }
     desc.size = m_frameImageData.size();
     desc.usage = SG_USAGE_STREAM;
     if (Inline::isDebugLabelEnabled()) {
@@ -1323,7 +1323,6 @@ void
 CapturingPassState::destroy()
 {
     sg::destroy_image(m_outputPassDescription.color_attachments[0].image);
-    sg::destroy_image(m_outputPassDescription.depth_stencil_attachment.image);
     sg::destroy_pass(m_outputPass);
     m_outputPass = { SG_INVALID_ID };
 }
