@@ -2222,7 +2222,7 @@ PMM::Context::saveAllBoneKeyframes(const Motion *motion, nanoem_mutable_document
         nanoemMutableDocumentModelBoneKeyframeSetOrientation(ko, nanoemMotionBoneKeyframeGetOrientation(keyframe));
         nanoemMutableDocumentModelBoneKeyframeSetTranslation(ko, nanoemMotionBoneKeyframeGetTranslation(keyframe));
         nanoemMutableDocumentModelBoneKeyframeSetPhysicsSimulationDisabled(
-            ko, nanoemMotionBoneKeyframeIsPhysicsSimulationEnabled(keyframe));
+            ko, !nanoemMotionBoneKeyframeIsPhysicsSimulationEnabled(keyframe));
         nanoemDocumentBaseKeyframeSetSelected(nanoemDocumentModelBoneKeyframeGetBaseKeyframeObjectMutable(
                                                   nanoemMutableDocumentModelBoneKeyframeGetOrigin(ko)),
             selection->contains(keyframe));

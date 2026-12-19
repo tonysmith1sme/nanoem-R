@@ -16,6 +16,7 @@
 #include "emapp/PhysicsEngine.h"
 #include "emapp/internal/project/PMM.h"
 #include "emapp/model/Material.h"
+#include "nanoem/ext/mutable.h"
 
 using namespace nanoem;
 using namespace test;
@@ -165,6 +166,48 @@ TEST_CASE("project_load_pmm_gravity_tracks_follow_seeks_and_survive_resaving", "
         project->seek(55, true);
         bytes.clear();
         REQUIRE(pmm.save(bytes, error));
+    }
+}
+
+TEST_CASE("project_load_pmm_bone_physics_preserves_enabled_and_disabled", "[emapp][project][physics]")
+{
+    TestScope scope;
+    Error error;
+    const URI uri = URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/bone-physics.pmm");
+    for (bool enabled : { false, true }) {
+        ByteArray bytes;
+        {
+            ProjectPtr context = scope.createProject();
+            Project *project = context->m_project;
+            project->setFileURI(uri);
+            Model *model = context->createModel();
+            project->addModel(model);
+            nanoem_rsize_t count;
+            auto frames = nanoemMotionGetAllBoneKeyframeObjects(project->resolveMotion(model)->data(), &count);
+            REQUIRE(count > 0);
+            nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+            for (nanoem_rsize_t i = 0; i < count; i++) {
+                auto *keyframe = nanoemMutableMotionBoneKeyframeCreateAsReference(frames[i], &status);
+                nanoemMutableMotionBoneKeyframeSetPhysicsSimulationEnabled(keyframe, enabled);
+                nanoemMutableMotionBoneKeyframeDestroy(keyframe);
+            }
+            REQUIRE(status == NANOEM_STATUS_SUCCESS);
+            internal::project::PMM pmm(project);
+            REQUIRE(pmm.save(bytes, error));
+        }
+        ProjectPtr context = scope.createProject();
+        Project *project = context->m_project;
+        project->setFileURI(uri);
+        internal::project::PMM pmm(project);
+        REQUIRE(pmm.load(bytes.data(), bytes.size(), error, nullptr));
+        REQUIRE(project->allModels()->size() == 1);
+        Motion *motion = project->resolveMotion(project->allModels()->front());
+        nanoem_rsize_t count;
+        auto frames = nanoemMotionGetAllBoneKeyframeObjects(motion->data(), &count);
+        REQUIRE(count > 0);
+        for (nanoem_rsize_t i = 0; i < count; i++) {
+            CHECK((nanoemMotionBoneKeyframeIsPhysicsSimulationEnabled(frames[i]) != 0) == enabled);
+        }
     }
 }
 
