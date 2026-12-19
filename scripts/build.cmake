@@ -157,6 +157,14 @@ endfunction()
 function(compile_bullet _cmake_build_type _generator _toolset_option _arch_option _triple_path)
   set(_source_path ${CMAKE_CURRENT_SOURCE_DIR}/dependencies/bullet3)
   set(_build_path ${base_build_path}/bullet3/out/${_triple_path})
+  # The Windows dependency flags replace CMake's optimization defaults.
+  # Keep Bullet's fixed simulation steps fast enough for real-time playback.
+  if(WIN32 AND NOT "${arch_item}" STREQUAL "arm64" AND NOT "${target_compiler}" STREQUAL "clang")
+    list(APPEND global_cmake_flags
+      "-DCMAKE_CXX_FLAGS_RELEASE=/MD -utf-8 /O2 /DNDEBUG"
+      "-DCMAKE_CXX_FLAGS_RELWITHDEBINFO=/MD -utf-8 /O2 /Zi /DNDEBUG"
+      "-DCMAKE_CXX_FLAGS_MINSIZEREL=/MD -utf-8 /O2 /DNDEBUG")
+  endif()
   file(MAKE_DIRECTORY ${_build_path})
   execute_process(COMMAND ${CMAKE_COMMAND} -E chdir ${_build_path}
                                            ${CMAKE_COMMAND}
