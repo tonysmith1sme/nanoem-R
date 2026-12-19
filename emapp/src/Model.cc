@@ -6235,7 +6235,7 @@ Model::isGroundShadowEnabled() const NANOEM_DECL_NOEXCEPT
 void
 Model::setGroundShadowEnabled(bool value)
 {
-    if (isShadowMapEnabled() != value) {
+    if (isGroundShadowEnabled() != value) {
         EnumUtils::setEnabled(kPrivateStateEnableGroundShadow, m_states, value);
     }
 }

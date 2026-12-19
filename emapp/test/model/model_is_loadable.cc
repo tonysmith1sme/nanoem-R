@@ -23,6 +23,21 @@ TEST_CASE("model_is_loadable", "[emapp][model]")
     CHECK(Model::isLoadableExtension("PMX"));
 }
 
+TEST_CASE("model_ground_shadow_toggle_is_independent_of_shadow_mapping", "[emapp][model][shadow]")
+{
+    test::TestScope scope;
+    auto context = scope.createProject();
+    Model *model = context->createModel();
+    for (bool shadowMap : { true, false }) {
+        model->setShadowMapEnabled(shadowMap);
+        model->setGroundShadowEnabled(!shadowMap);
+        CHECK(model->isGroundShadowEnabled() == !shadowMap);
+        model->setGroundShadowEnabled(shadowMap);
+        CHECK(model->isGroundShadowEnabled() == shadowMap);
+        CHECK(model->isShadowMapEnabled() == shadowMap);
+    }
+}
+
 TEST_CASE("model_vertex_edge_combines_material_and_vertex_scale_once", "[emapp][model]")
 {
     test::TestScope scope;
