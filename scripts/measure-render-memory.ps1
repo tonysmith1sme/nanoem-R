@@ -23,13 +23,20 @@ while (!$app.HasExited) {
     $memory = Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory
     $app.Refresh()
     if ($app.HasExited) { break }
+    # Windows PowerShell 5.1 cannot parse these conditional values inside the hash literal.
+    $dedicated = $null
+    $shared = $null
+    if ($gpu.Count) {
+        $dedicated = [math]::Round(($gpu | Measure-Object DedicatedUsage -Sum).Sum / 1MB)
+        $shared = [math]::Round(($gpu | Measure-Object SharedUsage -Sum).Sum / 1MB)
+    }
     $row = [pscustomobject]@{
         Time = (Get-Date).ToString('o')
         PID = $app.Id
         WorkingMiB = [math]::Round($app.WorkingSet64 / 1MB)
         PrivateMiB = [math]::Round($app.PrivateMemorySize64 / 1MB)
-        DedicatedMiB = if ($gpu.Count) { [math]::Round(($gpu | Measure-Object DedicatedUsage -Sum).Sum / 1MB) }
-        SharedMiB = if ($gpu.Count) { [math]::Round(($gpu | Measure-Object SharedUsage -Sum).Sum / 1MB) }
+        DedicatedMiB = $dedicated
+        SharedMiB = $shared
         AvailableMiB = $memory.AvailableMBytes
     }
     $row | Export-Csv -LiteralPath $OutputPath -NoTypeInformation -Append -Encoding UTF8
