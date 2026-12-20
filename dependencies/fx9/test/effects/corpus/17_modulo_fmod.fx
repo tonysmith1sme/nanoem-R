@@ -1,4 +1,4 @@
-// % on floats (rewritten to trunc(fmod)) and fmod builtin
+// Float % must preserve the fractional part of the remainder like fmod.
 float4 ps_main(float4 color : COLOR0) : COLOR0
 {
     float a = fmod(color.r * 100, 7);
