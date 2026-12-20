@@ -23,6 +23,30 @@ using namespace test;
 
 namespace {
 
+TEST_CASE("effect_particle_time_follows_capture_subframes", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    project->setUptimeSeconds(46.9);
+    project->seek(30, true);
+    CHECK(project->effectTimeSeconds(false).x == Approx(46.9));
+    CHECK(project->effectTimeSeconds(true).x == Approx(1.0));
+    project->setViewportCaptured(true);
+    CHECK(project->effectTimeSeconds(false).x == Approx(1.0));
+    project->setUptimeSeconds(90.0);
+    CHECK(project->effectTimeSeconds(false).x == Approx(1.0));
+    project->seek(30, 0.5f, true);
+    CHECK(project->effectTimeSeconds(false).x == Approx(61.0 / 60));
+    CHECK(project->effectTimeSeconds(false).y == Approx(1.0 / 60));
+    project->seek(31, true);
+    CHECK(project->effectTimeSeconds(true).y == Approx(1.0 / 60));
+    project->seek(0, true);
+    CHECK(project->effectTimeSeconds(false).y == 0.0);
+    project->setViewportCaptured(false);
+    CHECK(project->effectTimeSeconds(false).x == Approx(90.0));
+}
+
 static const Matrix4x4 kWorldMatrix = Matrix4x4(0.5);
 
 TEST_CASE("effect_model_texture_inherits_alpha_blending", "[emapp][effect]")
@@ -889,6 +913,24 @@ TEST_CASE("effect_viewport_pixel_size_tracks_supersampled_scene", "[emapp][effec
     effectModelEffectPass("effects/parameters/application.fx", context, uniforms);
     CHECK_THAT(extractVector4(uniforms, "viewport_size"), Equals(Vector4(1440, 720, 0, 0)));
     CHECK(project->deviceScaleUniformedViewportImageSize() == Vector2UI16(960, 480));
+}
+
+TEST_CASE("effect_capture_writes_fractional_time_uniforms", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    project->setViewportCaptured(true);
+    project->seek(30, true);
+    project->setUptimeSeconds(42);
+    project->seek(30, 0.5f, true);
+    Effect::NamedByteArrayMap uniforms;
+    effectModelEffectPass("effects/parameters/application.fx", context, uniforms);
+    CHECK(extractFloat(uniforms, "time") == Approx(61.0 / 60));
+    CHECK(extractFloat(uniforms, "elapsed_time") == Approx(1.0 / 60));
+    CHECK(extractFloat(uniforms, "time_sync_in_edit_mode") == Approx(61.0 / 60));
+    CHECK(extractFloat(uniforms, "elapsed_time_sync_in_edit_mode") == Approx(1.0 / 60));
+    project->setViewportCaptured(false);
 }
 
 TEST_CASE("effect_parameters_application", "[emapp][effect]")
