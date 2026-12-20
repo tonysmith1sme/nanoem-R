@@ -6466,6 +6466,33 @@ Effect::resetRenderPass(const IDrawable *drawable)
     return plan.m_handle;
 }
 
+sg_pass
+Effect::scriptExternalScenePass(sg_pass destination) const NANOEM_DECL_NOEXCEPT
+{
+    // Only the first ScriptExternal receives geometry. Its private screen texture
+    // remains single-sampled and receives the resolved scene in ScriptExternal::blit.
+    if (m_scriptOrder != kScriptOrderTypePostProcess || sg::is_valid(m_project->scriptExternalRenderPass()) ||
+        !m_project->isEffectResolveChainActive() || isMetalEffectResourceConstrained()) {
+        return destination;
+    }
+    const auto &target = m_currentNamedPrimaryRenderTargetColorImageDescription;
+    const auto it = m_parameters.find(target.first);
+    if (it == m_parameters.end() || it->second.m_shared ||
+        !it->second.m_annotations.triBooleanAnnotation(kAntiAliasKeyLiteral, 1) ||
+        m_project->findSharedRenderTargetImageContainer(target.first, nullptr)) {
+        return destination;
+    }
+    const sg_image_desc &desc = target.second;
+    const Vector2UI16 size(m_project->deviceScaleViewportPrimaryImageSize());
+    const sg_pixel_format format = m_project->viewportPixelFormat();
+    const bool compatible = desc.pixel_format == format ||
+        (desc.pixel_format == SG_PIXELFORMAT_RGBA8 && format == SG_PIXELFORMAT_BGRA8) ||
+        (desc.pixel_format == SG_PIXELFORMAT_BGRA8 && format == SG_PIXELFORMAT_RGBA8);
+    return compatible && desc.width == size.x && desc.height == size.y && desc.sample_count == 1
+        ? m_project->viewportPrimaryPass()
+        : destination;
+}
+
 void
 Effect::drawSceneRenderPass(const IDrawable *drawable, Pass *pass, sg_pipeline_desc &pd, sg_bindings &bindings)
 {

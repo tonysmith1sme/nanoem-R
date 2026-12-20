@@ -272,7 +272,8 @@ Technique::ScriptExternal::save(const IDrawable *drawable, bool captureScene)
     SG_PUSH_GROUPF("Technique::ScriptExternal::save(pass=%s)", project->findRenderPassName(pass));
     project->setRenderPassName(pass, name);
     if (captureScene) {
-        project->setScriptExternalRenderPass(pass, effect->clearColor(), effect->clearDepth());
+        project->setScriptExternalRenderPass(
+            effect->scriptExternalScenePass(pass), effect->clearColor(), effect->clearDepth());
     }
     SG_POP_GROUP();
 }

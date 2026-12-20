@@ -622,6 +622,51 @@ TEST_CASE("effect_first_external_pass_captures_the_scene", "[emapp][effect]")
     project->resetScriptExternalRenderPass();
 }
 
+TEST_CASE("effect_scene_capture_keeps_viewport_msaa_before_post_processing", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    project->setSampleLevel(2);
+    REQUIRE(project->resetAllPasses());
+    Accessory *accessory = context->createAccessory();
+    project->addAccessory(accessory);
+    Effect *owner = context->createSourceEffect(accessory, "effects/scene-capture.fx", true);
+    REQUIRE(owner);
+    REQUIRE(project->isEffectResolveChainActive());
+    const auto capture = [&](const char *name, bool useViewport) {
+        INFO(name);
+        owner->setRenderTargetDepthStencilImageDescription(String());
+        effect::AnnotationMap annotations;
+        String script("RenderColorTarget0=");
+        script.append(name);
+        script.append(";ScriptExternal=Color;RenderColorTarget0=;");
+        annotations["script"].m_string = script;
+        effect::Technique technique(owner, "Capture", annotations, effect::PassList());
+        technique.execute(accessory, true);
+        const sg_pass scene = project->scriptExternalRenderPass();
+        REQUIRE(sg::is_valid(scene));
+        CHECK(project->currentRenderPass().id == scene.id);
+        CHECK((scene.id == project->viewportPrimaryPass().id) == useViewport);
+        CHECK(project->currentRenderPassPixelFormat().numSamples() == (useViewport ? 4 : 1));
+        project->beginRenderPass(scene);
+        technique.execute(accessory, false);
+        CHECK_FALSE(sg::is_valid(project->scriptExternalRenderPass()));
+    };
+    capture("Scene", true);
+    capture("HalfSize", false);
+    capture("FullPrecision", false);
+    capture("SingleSample", false);
+    Effect::NamedRenderTargetColorImageContainerMap targets;
+    owner->getAllRenderTargetImageContainers(targets);
+    REQUIRE(targets.find("Scene") != targets.end());
+    CHECK(targets["Scene"]->colorImageDescription().sample_count == 1);
+    project->setSampleLevel(0);
+    REQUIRE(project->resetAllPasses());
+    CHECK_FALSE(project->isEffectResolveChainActive());
+    capture("Scene", false);
+}
+
 TEST_CASE("effect_main_visibility_controls_script_order", "[emapp][effect]")
 {
     TestScope scope;

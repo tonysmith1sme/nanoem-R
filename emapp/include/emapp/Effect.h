@@ -176,6 +176,7 @@ public:
     void setRenderTargetColorImageDescription(const IDrawable *drawable, size_t renderTargetIndex, const String &value);
     void setRenderTargetDepthStencilImageDescription(const String &value);
     sg_pass resetRenderPass(const IDrawable *drawable);
+    sg_pass scriptExternalScenePass(sg_pass destination) const NANOEM_DECL_NOEXCEPT;
     void drawSceneRenderPass(
         const IDrawable *drawable, effect::Pass *pass, sg_pipeline_desc &pd, sg_bindings &bindings);
     void drawGeometryRenderPass(const IDrawable *drawable, effect::Pass *pass, int offset, int numIndices,

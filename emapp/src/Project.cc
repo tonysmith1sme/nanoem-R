@@ -2978,6 +2978,9 @@ Project::drawViewport()
                    process effect chain runs at 1x like D3D9/MMD semantics dictate */
                 blitRenderPass(sharedBatchDrawQueue(), m_viewportResolvedPass.m_handle,
                     m_viewportPrimaryPass.m_handle, m_viewportPassBlitter);
+                if (m_lastDrawnRenderPass.id == m_viewportPrimaryPass.m_handle.id) {
+                    m_lastDrawnRenderPass = m_viewportResolvedPass.m_handle;
+                }
             }
             // Implicit and fallback geometry in post effects must continue on
             // the same image as scene passes. Otherwise the next ScriptExternal
