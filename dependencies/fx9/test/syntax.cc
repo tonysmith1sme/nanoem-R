@@ -518,6 +518,31 @@ technique T { pass P { VertexShader = compile vs_3_0 vs(); PixelShader = compile
     CHECK(code.find("u_tap / 8", integerDivision + 1) == std::string::npos);
 }
 
+TEST_CASE("fx9 links unindexed COLOR across shader stages", "[fx9][varying]")
+{
+    const auto language = GENERATE(Compiler::kLanguageTypeHLSL, Compiler::kLanguageTypeMSL);
+    const char *source = R"(
+struct V { float4 pos : POSITION; float2 uv : TEXCOORD1; float4 tint : COLOR; };
+V vs(float4 p : POSITION) { V o; o.pos = p; o.uv = p.xy; o.tint = p.zyxw; return o; }
+float4 ps(V i, uniform bool useTint) : COLOR { return useTint ? i.tint : i.uv.xyxy; }
+technique T { pass P { VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps(true); } }
+)";
+    Compiler::initialize();
+    Compiler::EffectProduct product;
+    bool compiled = false;
+    {
+        Compiler compiler(ECoreProfile, EShMsgDefault);
+        compiler.setTargetLanguage(language);
+        compiled = compiler.compile(source, "color-varying.fx", product);
+    }
+    Compiler::terminate();
+    INFO(product.sink.info);
+    REQUIRE(compiled);
+    REQUIRE(product.hasAllPassCompiled());
+    const std::string data(product.message.begin(), product.message.end());
+    CHECK(data.find("v_color0") != std::string::npos);
+}
+
 TEST_CASE("fx9 pads integer vertex outputs without floating constants", "[fx9][varying]")
 {
     const auto language = GENERATE(Compiler::kLanguageTypeHLSL, Compiler::kLanguageTypeMSL);

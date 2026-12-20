@@ -3907,6 +3907,9 @@ ParserContext::addVertexShaderOutputAssignment(
     const TType &outputType, TBuiltInVariable builtIn, TIntermTyped *callerNode)
 {
     TIntermNode *assignmentNode = nullptr;
+    if (builtIn == EbvColor) {
+        builtIn = EbvFrontColor; /* Unindexed COLOR shares the COLOR0 varying. */
+    }
     auto it = m_pixelShaderInputVariables.find(builtIn);
     if (it != m_pixelShaderInputVariables.end()) {
         TString *name = NewPoolTString(it->second.c_str());
@@ -4006,6 +4009,9 @@ void
 ParserContext::addPixelShaderEntryPointFunctionArgument(
     const TType &inputType, TBuiltInVariable builtIn, TFunction *declaration, TIntermTyped *&argumentsNode)
 {
+    if (builtIn == EbvColor && !inputType.getQualifier().isParamOutput()) {
+        builtIn = EbvFrontColor;
+    }
     TStorageQualifier storageQualifier = EvqTemporary;
     switch (builtIn) {
     case EbvVertex: {
