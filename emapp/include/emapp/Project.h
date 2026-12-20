@@ -597,6 +597,7 @@ public:
     void setViewportBackgroundColor(const Vector4 &value);
     nanoem_f64_t currentUptimeSeconds() const NANOEM_DECL_NOEXCEPT;
     nanoem_f64_t elapsedUptimeSeconds() const NANOEM_DECL_NOEXCEPT;
+    glm::dvec2 effectTimeSeconds(bool syncInEditMode) const NANOEM_DECL_NOEXCEPT;
     void setUptimeSeconds(nanoem_f64_t value);
     nanoem_f32_t deviceScaleViewportScaleFactor() const NANOEM_DECL_NOEXCEPT;
     nanoem_f32_t windowDevicePixelRatio() const NANOEM_DECL_NOEXCEPT;
@@ -1037,6 +1038,7 @@ private:
     tinystl::pair<nanoem_f32_t, nanoem_f32_t> m_windowDevicePixelRatio;
     tinystl::pair<nanoem_f32_t, nanoem_f32_t> m_viewportDevicePixelRatio;
     tinystl::pair<nanoem_f64_t, nanoem_f64_t> m_uptime;
+    glm::dvec2 m_effectFrame { 0.0 };
     tinystl::pair<nanoem_frame_index_t, nanoem_frame_index_t> m_localFrameIndex;
     nanoem_f32_t m_timeStepFactor;
     nanoem_f32_t m_backgroundVideoScaleFactor;

@@ -2532,6 +2532,7 @@ Project::stop()
     resetPhysicsSimulation();
     synchronizeAllMotions(0, 0, PhysicsEngine::kSimulationTimingAfter);
     markAllModelsDirty();
+    m_effectFrame = glm::dvec2(0.0);
     m_localFrameIndex = tinystl::make_pair(0u, 0u);
     m_backgroundVideoRenderer->seek(0);
     eventPublisher()->publishStopEvent(lastDuration, lastLocalFrameIndex);
@@ -3016,6 +3017,7 @@ Project::drawViewport()
         }
         m_lastDrawnRenderPass = m_viewportPrimaryPass.m_handle;
         /* reset localFrameIndex here to apply elapsed local frame in effect */
+        m_effectFrame.y = 0.0;
         m_localFrameIndex.second = 0;
         SG_POP_GROUP();
     }
@@ -5176,6 +5178,17 @@ Project::elapsedUptimeSeconds() const NANOEM_DECL_NOEXCEPT
     return m_uptime.second;
 }
 
+glm::dvec2
+Project::effectTimeSeconds(bool syncInEditMode) const NANOEM_DECL_NOEXCEPT
+{
+    // SyncInEditMode only selects the clock while editing. Offline rendering can take
+    // arbitrarily long between samples, including two samples of the same frame.
+    if (syncInEditMode || isViewportCaptured() || isPlaying()) {
+        return m_effectFrame / nanoem_f64_t(baseFPS());
+    }
+    return glm::dvec2(currentUptimeSeconds(), elapsedUptimeSeconds());
+}
+
 void
 Project::setUptimeSeconds(nanoem_f64_t value)
 {
@@ -7178,6 +7191,8 @@ Project::internalSeek(nanoem_frame_index_t frameIndex, nanoem_f32_t amount, nano
     light->setDirty(false);
     camera->setDirty(false);
     m_backgroundVideoRenderer->seek((nanoem_f64_t(frameIndex) + amount) / Constants::kHalfBaseFPS);
+    const nanoem_f64_t sample = nanoem_f64_t(frameIndex) + amount;
+    m_effectFrame = glm::dvec2(sample, glm::max(0.0, sample - m_effectFrame.x));
     m_localFrameIndex.second = frameIndex - m_localFrameIndex.first;
     m_localFrameIndex.first = frameIndex;
 }

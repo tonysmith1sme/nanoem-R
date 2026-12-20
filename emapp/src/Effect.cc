@@ -3070,28 +3070,28 @@ Effect::setGlobalParameters(const IDrawable *drawable, const Project *project, e
         }
     }
     if (!m_timeUniforms.empty()) {
-        const Vector4 time(project->currentLocalFrameIndex() / nanoem_f32_t(project->baseFPS()));
+        const Vector4 time(static_cast<nanoem_f32_t>(project->effectTimeSeconds(true).x));
         for (SemanticUniformList::const_iterator it = m_timeUniforms.begin(), end = m_timeUniforms.end(); it != end;
              ++it) {
             writeUniformBuffer(*it, pass, time);
         }
     }
     if (!m_elapsedTimeUniforms.empty()) {
-        const Vector4 elapsedTime(project->elapsedLocalFrameIndex() / nanoem_f32_t(project->baseFPS()));
+        const Vector4 elapsedTime(static_cast<nanoem_f32_t>(project->effectTimeSeconds(true).y));
         for (SemanticUniformList::const_iterator it = m_elapsedTimeUniforms.begin(), end = m_elapsedTimeUniforms.end();
              it != end; ++it) {
             writeUniformBuffer(*it, pass, elapsedTime);
         }
     }
     if (!m_systemTimeUniforms.empty()) {
-        const Vector4 systemTime(glm::dvec4(project->currentUptimeSeconds()));
+        const Vector4 systemTime(static_cast<nanoem_f32_t>(project->effectTimeSeconds(false).x));
         for (SemanticUniformList::const_iterator it = m_systemTimeUniforms.begin(), end = m_systemTimeUniforms.end();
              it != end; ++it) {
             writeUniformBuffer(*it, pass, systemTime);
         }
     }
     if (!m_elapsedSystemTimeUniforms.empty()) {
-        const Vector4 elapsedSystemTime(glm::dvec4(project->elapsedUptimeSeconds()));
+        const Vector4 elapsedSystemTime(static_cast<nanoem_f32_t>(project->effectTimeSeconds(false).y));
         for (SemanticUniformList::const_iterator it = m_elapsedSystemTimeUniforms.begin(),
                                                  end = m_elapsedSystemTimeUniforms.end();
              it != end; ++it) {
