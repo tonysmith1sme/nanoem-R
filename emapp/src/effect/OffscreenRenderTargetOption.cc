@@ -13,7 +13,8 @@ namespace effect {
 
 OffscreenRenderTargetOption::OffscreenRenderTargetOption(
     const String &name, const String &description, const Vector4 &clearColor, nanoem_f32_t clearDepth)
-    : m_name(name)
+    : m_parameterName(name)
+    , m_name(name)
     , m_description(description)
     , m_clearColor(clearColor)
     , m_clearDepth(clearDepth)

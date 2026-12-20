@@ -20,7 +20,9 @@ struct OffscreenRenderTargetOption {
     void getPassAction(sg_pass_action &pa) const NANOEM_DECL_NOEXCEPT;
     void getPassDescription(sg_pass_desc &pd) const NANOEM_DECL_NOEXCEPT;
 
-    const String m_name;
+    // Samplers use the shader parameter, while EMM attachments use a project-wide slot.
+    const String m_parameterName;
+    String m_name;
     const String m_description;
     const Vector4 m_clearColor;
     const nanoem_f32_t m_clearDepth;

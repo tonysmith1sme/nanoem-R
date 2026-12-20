@@ -1994,7 +1994,7 @@ Project::reloadDrawableEffect(IDrawable *drawable, Progress &progress, Error &er
         }
     }
     createAllOffscreenRenderTargets(
-        replacement, nullptr, IncludeEffectSourceMap(), isEffectPluginEnabled(), false, progress, error);
+        replacement, nullptr, IncludeEffectSourceMap(), isEffectPluginEnabled(), false, progress, error, previous);
     if (error.hasReason() || error.isCancelled()) {
         rollback();
         return false;
@@ -4496,6 +4496,14 @@ Project::findEffect(const URI &fileURI)
     return nullptr;
 }
 
+Effect *
+Project::findReusableActiveEffect(const URI &fileURI)
+{
+    // Reuse compiled sources, but each owner of a private target needs its own GPU images.
+    Effect *effect = findEffect(fileURI);
+    return effect && !effect->hasPrivateOffscreenTargets() ? effect : nullptr;
+}
+
 const Effect *
 Project::upcastEffect(const IEffect *value) const NANOEM_DECL_NOEXCEPT
 {
@@ -5464,7 +5472,7 @@ Project::resetScriptExternalRenderPass()
 void
 Project::createAllOffscreenRenderTargets(Effect *ownerEffect, const Archiver *archiver,
     const IncludeEffectSourceMap &includeEffectSources, bool enableEffectPlugin, bool enableSourceCache,
-    Progress &progress, Error &error)
+    Progress &progress, Error &error, const Effect *previous)
 {
     static const String kHideLiteral = "hide";
     static const String kNoneLiteral = "none";
@@ -5480,6 +5488,40 @@ Project::createAllOffscreenRenderTargets(Effect *ownerEffect, const Archiver *ar
     NamedOffscreenRenderTargetConditionListMap &namedOffscreenRenderTargets = m_allOffscreenRenderTargets[ownerEffect];
     effect::OffscreenRenderTargetOptionList options;
     SortedOffscreenRenderTargetOptionList sorted;
+    // Number colliding attachment slots, leaving the shader's texture names intact.
+    // A reload temporarily has both owners registered and must keep the old slots.
+    if (ownerEffect->hasOffscreenTargets()) {
+        StringSet used;
+        for (const auto &owner : m_allOffscreenRenderTargets) {
+            for (const auto &item : owner.second) {
+                used.insert(item.first);
+            }
+        }
+        StringMap preserved;
+        if (previous) {
+            previous->getAllOffscreenRenderTargetOptions(options);
+            for (const auto &option : options) {
+                preserved.insert(tinystl::make_pair(option.m_parameterName, option.m_name));
+            }
+        }
+        ownerEffect->getAllOffscreenRenderTargetOptions(options);
+        for (const auto &option : options) {
+            const String &parameter = option.m_parameterName;
+            auto old = preserved.find(parameter);
+            String name(parameter);
+            if (old != preserved.end()) {
+                name = old->second;
+            }
+            else {
+                for (unsigned i = 1; used.find(name) != used.end(); ++i) {
+                    name = parameter;
+                    StringUtils::format(name, "(%u)", i);
+                }
+            }
+            used.insert(name);
+            ownerEffect->setOffscreenRenderTargetName(parameter, name);
+        }
+    }
     getAllOffscreenRenderTargetOptions(ownerEffect, options, sorted);
     for (SortedOffscreenRenderTargetOptionList::const_iterator it = sorted.begin(), end = sorted.end(); it != end;
          ++it) {
@@ -7800,7 +7842,7 @@ Project::loadAttachedDrawableEffect(IDrawable *drawable, bool enableSourceCache,
     }
     const URI sourceURI = Effect::resolveSourceURI(m_fileManager, fileURI);
     const URI resolvedURI = sourceURI.isEmpty() ? Effect::resolveURI(fileURI, Effect::kBinaryFileExtension) : sourceURI;
-    Effect *effect = findEffect(resolvedURI);
+    Effect *effect = findReusableActiveEffect(resolvedURI);
     if (!effect) {
         effect = createEffect();
         const bool loaded = sourceURI.isEmpty()

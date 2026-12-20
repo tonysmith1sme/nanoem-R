@@ -2589,7 +2589,7 @@ Effect::generateOffscreenMipmapImagesChain(const effect::OffscreenRenderTargetOp
 {
     const sg_image_desc &colorImageDesc = option.m_colorImageDescription;
     if (colorImageDesc.num_mipmaps > 1 && !sg::is_backend_metal(sg::query_backend())) {
-        const String &name = option.m_name;
+        const String &name = option.m_parameterName;
         OffscreenRenderTargetImageContainerMap::const_iterator it = m_offscreenRenderTargetImages.find(name);
         if (it != m_offscreenRenderTargetImages.end()) {
             SG_PUSH_GROUPF("Effect::generateOffscreenMipmapImagesChain(numImages=%d)", colorImageDesc.num_mipmaps);
@@ -2729,6 +2729,26 @@ Effect::resetPassBindings(const effect::Pass *pass)
     m_globalUniformPtr->m_pixelShaderBuffer.reset();
 }
 
+bool
+Effect::hasPrivateOffscreenTargets() const
+{
+    for (const auto &item : m_offscreenRenderTargetOptions) {
+        if (!m_project->findSharedRenderTargetImageContainer(item.first, this)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void
+Effect::setOffscreenRenderTargetName(const String &parameterName, const String &name)
+{
+    auto it = m_offscreenRenderTargetOptions.find(parameterName);
+    if (it != m_offscreenRenderTargetOptions.end()) {
+        it->second.m_name = name;
+    }
+}
+
 void
 Effect::getAllOffscreenRenderTargetOptions(OffscreenRenderTargetOptionList &value) const
 {
@@ -2737,7 +2757,7 @@ Effect::getAllOffscreenRenderTargetOptions(OffscreenRenderTargetOptionList &valu
                                                         end = m_offscreenRenderTargetOptions.end();
          it != end; ++it) {
         OffscreenRenderTargetOption option = it->second;
-        const String &name = option.m_name;
+        const String &name = option.m_parameterName;
         OffscreenRenderTargetImageContainerMap::const_iterator it2 = m_offscreenRenderTargetImages.find(name);
         const bool found = it2 != m_offscreenRenderTargetImages.end();
         if (found) {

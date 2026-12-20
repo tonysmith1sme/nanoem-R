@@ -505,6 +505,7 @@ public:
     void destroyAccessory(Accessory *accessory);
     Effect *createEffect();
     Effect *findEffect(const URI &fileURI);
+    Effect *findReusableActiveEffect(const URI &fileURI);
     const Effect *upcastEffect(const IEffect *value) const NANOEM_DECL_NOEXCEPT;
     Effect *upcastEffect(IEffect *value) NANOEM_DECL_NOEXCEPT;
     void destroyEffect(Effect *effect);
@@ -637,7 +638,7 @@ public:
     void resetScriptExternalRenderPass();
     void createAllOffscreenRenderTargets(Effect *ownerEffect, const Archiver *archiver,
         const IncludeEffectSourceMap &includeEffectSources, bool enableEffectPlugin, bool enableSourceCache,
-        Progress &progress, Error &error);
+        Progress &progress, Error &error, const Effect *previous = nullptr);
     void attachDrawableOffscreenEffects(IDrawable *drawable);
     void releaseAllOffscreenRenderTarget(Effect *ownerEffect);
     void getAllOffscreenRenderTargetEffects(const IEffect *ownerEffect, LoadedEffectSet &allRenderTargetEffects) const;

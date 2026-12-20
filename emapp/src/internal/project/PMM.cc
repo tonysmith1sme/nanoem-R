@@ -308,7 +308,7 @@ PMM::Context::EffectMap::attachAllOffscreenRenderTargetAttachmentEffects(
     effect::OffscreenRenderTargetOptionList options;
     effect->getAllOffscreenRenderTargetOptions(options);
     for (const auto &option : options) {
-        const String &name = option.m_name;
+        const String &name = option.m_parameterName;
         const StringMap *selected = nullptr;
         for (const auto &entry : m_offscreenEffectProperties) {
             const char *section = entry.first.c_str();
@@ -318,7 +318,7 @@ PMM::Context::EffectMap::attachAllOffscreenRenderTargetAttachmentEffects(
             }
             const auto owner = entry.second.find("Owner");
             if (owner == entry.second.end()) {
-                if (entry.first == name) {
+                if (entry.first == option.m_name) {
                     selected = &entry.second;
                 }
             }
@@ -330,7 +330,7 @@ PMM::Context::EffectMap::attachAllOffscreenRenderTargetAttachmentEffects(
             }
         }
         if (selected) {
-            attachSection(effect, name, *selected, progress, error);
+            attachSection(effect, option.m_name, *selected, progress, error);
             if (error.hasReason() || error.isCancelled()) {
                 return;
             }
@@ -480,7 +480,8 @@ PMM::Context::EffectMap::compileEffect(
     if (sourceURI.isEmpty() || m_failedSources.find(sourceURI.absolutePath()) != m_failedSources.end()) {
         return nullptr;
     }
-    if (Effect *existing = m_project->findEffect(sourceURI)) {
+    if (Effect *existing = type == effect::kAttachmentTypeNone ? m_project->findReusableActiveEffect(sourceURI)
+                                                              : m_project->findEffect(sourceURI)) {
         return existing;
     }
     Effect *effect = m_project->createEffect();
