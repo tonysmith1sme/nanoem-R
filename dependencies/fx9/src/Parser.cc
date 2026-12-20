@@ -1727,10 +1727,14 @@ ParserContext::acceptBinaryOperation(atom_t left, atom_t op, atom_t right)
             m_context->handleFunctionArgument(fmodFunction, argumentsNode, leftNode);
             m_context->handleFunctionArgument(fmodFunction, argumentsNode, rightNode);
             TIntermTyped *fmodCallNode = m_context->handleFunctionCall(leftNode->getLoc(), fmodFunction, argumentsNode);
-            TFunction *truncFunction = new TFunction(NewPoolTString("trunc"), returnType);
-            argumentsNode = nullptr;
-            m_context->handleFunctionArgument(truncFunction, argumentsNode, fmodCallNode);
-            exprNode = m_context->handleFunctionCall(leftNode->getLoc(), truncFunction, argumentsNode);
+            // Preserve fractional remainders, especially for interpolated texture indices.
+            exprNode = fmodCallNode;
+            if (leftNode->getType().isIntegerDomain() && rightNode->getType().isIntegerDomain()) {
+                TFunction *truncFunction = new TFunction(NewPoolTString("trunc"), returnType);
+                argumentsNode = nullptr;
+                m_context->handleFunctionArgument(truncFunction, argumentsNode, fmodCallNode);
+                exprNode = m_context->handleFunctionCall(leftNode->getLoc(), truncFunction, argumentsNode);
+            }
         }
         else if (op >= EOpEqual && op <= EOpGreaterThanEqual && leftNode->isVector() && rightNode->isVector()) {
             const int vectorSize = std::max(leftNode->getVectorSize(), rightNode->getVectorSize());
