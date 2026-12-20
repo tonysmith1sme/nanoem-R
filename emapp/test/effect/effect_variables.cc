@@ -11,6 +11,7 @@
 #include "emapp/ILight.h"
 #include "emapp/Model.h"
 #include "emapp/Progress.h"
+#include "emapp/StringUtils.h"
 #include "emapp/effect/Technique.h"
 #include "emapp/internal/ModelEffectSetting.h"
 #include "nanoem/ext/mutable.h"
@@ -173,6 +174,57 @@ readTextureValuesForTest(sg_image, sg_buffer, void *data, size_t size)
     }
 }
 } /* namespace anonymous */
+
+TEST_CASE("effect_toon_color_uses_the_bound_texture_with_pmx_path_separators", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Model *model = context->createModel();
+    context->m_project->addModel(model);
+    nanoem_rsize_t count = 0;
+    auto materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+    REQUIRE(count == 1);
+    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+    auto *factory = context->m_project->unicodeStringFactory();
+    StringUtils::UnicodeStringScope path(factory);
+    REQUIRE(StringUtils::tryGetString(factory, "textures\\toon.png", path));
+    auto *texture = nanoemMutableModelTextureCreate(model->data(), &status);
+    auto *material = nanoemMutableModelMaterialCreateAsReference(materials[0], &status);
+    nanoemMutableModelTextureSetPath(texture, path.value(), &status);
+    nanoemMutableModelMaterialSetToonShared(material, false);
+    nanoemMutableModelMaterialSetToonTextureObject(material, texture, &status);
+    nanoemMutableModelMaterialDestroy(material);
+    nanoemMutableModelTextureDestroy(texture);
+    REQUIRE(status == NANOEM_STATUS_SUCCESS);
+    model->createAllImages();
+    const nanoem_u8_t pixels[] = { 255, 255, 255, 255, 64, 128, 192, 255 };
+    sg_image_desc desc = {};
+    desc.width = 1;
+    desc.height = 2;
+    SECTION("RGBA8")
+    {
+        desc.pixel_format = SG_PIXELFORMAT_RGBA8;
+    }
+    SECTION("BGRA8")
+    {
+        desc.pixel_format = SG_PIXELFORMAT_BGRA8;
+    }
+    desc.data.subimage[0][0].ptr = pixels;
+    desc.data.subimage[0][0].size = sizeof(pixels);
+    REQUIRE(model->uploadImage("textures/toon.png", desc));
+    Effect *fx = context->createSourceEffect(model, "effects/parameters/material/color.fx", true);
+    REQUIRE(fx);
+    auto *technique = fx->findTechnique(Effect::kPassTypeObject, materials[0], 0, count, model);
+    REQUIRE(technique);
+    auto *pass = technique->execute(model, false);
+    REQUIRE(pass);
+    pass->setMaterialParameters(materials[0]);
+    Effect::PassUniformBufferMap uniforms;
+    fx->getPassUniformBuffer(uniforms);
+    const Vector4 expected =
+        desc.pixel_format == SG_PIXELFORMAT_RGBA8 ? Vector4(64, 128, 192, 255) : Vector4(192, 128, 64, 255);
+    CHECK_THAT(extractVector4(uniforms["P"], "material_toon"), Equals(expected / 255.0f));
+}
 
 TEST_CASE("effect_material_uniforms_follow_pmx_morphs", "[emapp][effect]")
 {

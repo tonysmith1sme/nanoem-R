@@ -3257,24 +3257,22 @@ Model::internalUploadImage(const String &filename, const sg_image_desc &desc, bo
             }
             image->setFileExist(fileExist);
             image->create();
-            nanoem_unicode_string_factory_t *factory = m_project->unicodeStringFactory();
-            StringUtils::UnicodeStringScope scope(factory);
-            StringUtils::tryGetString(factory, filename, scope);
-            nanoem_rsize_t numMaterials;
-            nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(m_opaque, &numMaterials);
-            for (nanoem_rsize_t i = 0; i < numMaterials; i++) {
-                const nanoem_model_material_t *materialPtr = materials[i];
-                if (!nanoemModelMaterialIsToonShared(materialPtr)) {
-                    const nanoem_model_texture_t *texture = nanoemModelMaterialGetToonTextureObject(materialPtr);
-                    const nanoem_unicode_string_t *texturePath = nanoemModelTextureGetPath(texture);
-                    if (nanoemUnicodeStringFactoryCompareString(factory, scope.value(), texturePath) == 0) {
-                        if (model::Material *material = model::Material::cast(materialPtr)) {
-                            /* fetch left-bottom corner pixel */
-                            const nanoem_rsize_t offset = nanoem_rsize_t(glm::max(desc.height - 1, 0)) * desc.width * 4;
-                            const nanoem_u8_t *dataPtr = static_cast<const nanoem_u8_t *>(desc.data.subimage[0][0].ptr);
-                            const Vector4 toonColor(glm::make_vec4(dataPtr + offset));
-                            material->setToonColor(toonColor / Vector4(0xff));
-                        }
+            const sg_range &pixels = desc.data.subimage[0][0];
+            if ((desc.pixel_format == SG_PIXELFORMAT_RGBA8 || desc.pixel_format == SG_PIXELFORMAT_BGRA8) &&
+                pixels.ptr && desc.width > 0 && desc.height > 0 &&
+                nanoem_rsize_t(desc.height) <= pixels.size / 4 / desc.width) {
+                /* MME uses the bottom-left pixel of the bound toon ramp, whose path may have been normalized. */
+                const nanoem_rsize_t offset = nanoem_rsize_t(desc.height - 1) * desc.width * 4;
+                Vector4 toonColor(glm::make_vec4(static_cast<const nanoem_u8_t *>(pixels.ptr) + offset));
+                if (desc.pixel_format == SG_PIXELFORMAT_BGRA8) {
+                    std::swap(toonColor.x, toonColor.z);
+                }
+                nanoem_rsize_t numMaterials;
+                nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(m_opaque, &numMaterials);
+                for (nanoem_rsize_t i = 0; i < numMaterials; i++) {
+                    model::Material *material = model::Material::cast(materials[i]);
+                    if (material && material->toonImage() == image) {
+                        material->setToonColor(toonColor / Vector4(0xff));
                     }
                 }
             }
