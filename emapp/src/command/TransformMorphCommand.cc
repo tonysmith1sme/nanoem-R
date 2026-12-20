@@ -64,7 +64,11 @@ TransformMorphCommand::execute(bool undo)
 {
     Project *project = currentProject();
     project->resetTransformPerformedAt();
-    project->seek(m_localFrameIndex, true);
+    // Pushing a slider command immediately redoes it. Seeking the same frame
+    // would replace unrelated unregistered expressions with their keyed values.
+    if (project->currentLocalFrameIndex() != m_localFrameIndex) {
+        project->seek(m_localFrameIndex, true);
+    }
     m_model->restoreBindPose(m_currentBindPose);
     for (WeightStateList::const_iterator it = m_weightStates.begin(), end = m_weightStates.end(); it != end; ++it) {
         const WeightState &state = *it;

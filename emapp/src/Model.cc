@@ -86,7 +86,6 @@ enum PrivateStateFlags {
     kPrivateStateShowAllJointShapes = 1 << 14,
     kPrivateStateDirty = 1 << 15,
     kPrivateStateDirtyStagingBuffer = 1 << 16,
-    kPrivateStateDirtyMorph = 1 << 17,
     kPrivateStatePhysicsSimulation = 1 << 18,
     kPrivateStateEnableGroundShadow = 1 << 19,
     kPrivateStateShowAllMaterialShapes = 1 << 20,
@@ -2183,7 +2182,7 @@ Model::updateStagingVertexBuffer()
             m_stageVertexBufferIndex = 1 - m_stageVertexBufferIndex;
             SG_POP_GROUP();
         }
-        EnumUtils::setEnabled(kPrivateStateDirtyStagingBuffer | kPrivateStateDirtyMorph, m_states, false);
+        EnumUtils::setEnabled(kPrivateStateDirtyStagingBuffer, m_states, false);
     }
 }
 
@@ -4053,26 +4052,23 @@ Model::synchronizeBoneMotion(const Motion *motion, nanoem_frame_index_t frameInd
 void
 Model::synchronizeMorphMotion(const Motion *motion, nanoem_frame_index_t frameIndex, nanoem_f32_t amount)
 {
-    /* prevent updating vertex morph twice or more */
-    if (!EnumUtils::isEnabled(kPrivateStateDirtyMorph, m_states)) {
-        resetAllMorphs();
-        nanoem_rsize_t numObjects;
-        nanoem_model_morph_t *const *morphs = nanoemModelGetAllMorphObjects(m_opaque, &numObjects);
-        for (nanoem_rsize_t i = 0; i < numObjects; i++) {
-            const nanoem_model_morph_t *morphPtr = morphs[i];
-            const nanoem_unicode_string_t *name = nanoemModelMorphGetName(morphPtr, NANOEM_LANGUAGE_TYPE_FIRST_ENUM);
-            if (model::Morph *morph = model::Morph::cast(morphPtr)) {
-                morph->synchronizeMotion(motion, name, frameIndex, amount);
-            }
+    // A seek can precede another seek or a subframe without a buffer upload.
+    // Re-evaluate hidden MME controllers as well as visible models each time.
+    nanoem_rsize_t numObjects;
+    auto *morphs = nanoemModelGetAllMorphObjects(m_opaque, &numObjects);
+    for (nanoem_rsize_t i = 0; i < numObjects; ++i) {
+        const auto *ptr = morphs[i];
+        if (auto *morph = model::Morph::cast(ptr)) {
+            const auto *name = nanoemModelMorphGetName(ptr, NANOEM_LANGUAGE_TYPE_FIRST_ENUM);
+            morph->reset();
+            morph->synchronizeMotion(motion, name, frameIndex, amount);
         }
-        deformAllMorphs(true);
-        for (nanoem_rsize_t i = 0; i < numObjects; i++) {
-            const nanoem_model_morph_t *morphPtr = morphs[i];
-            if (model::Morph *morph = model::Morph::cast(morphPtr)) {
-                morph->setDirty(false);
-            }
+    }
+    deformAllMorphs(true);
+    for (nanoem_rsize_t i = 0; i < numObjects; ++i) {
+        if (auto *morph = model::Morph::cast(morphs[i])) {
+            morph->setDirty(false);
         }
-        EnumUtils::setEnabled(kPrivateStateDirtyMorph, m_states, true);
     }
 }
 

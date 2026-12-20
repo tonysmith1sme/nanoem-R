@@ -272,6 +272,13 @@ TEST_CASE("model_group_morph_edit_preserves_manual_child_and_registers_only_its_
         CHECK(material->color().m_diffuseOpacity == Approx(base * (0.75f - value * 0.5f)));
     }
     state.commit();
+    CHECK(child->weight() == Approx(0.25f));
+    project->handleUndoAction();
+    CHECK(child->weight() == Approx(0.25f));
+    CHECK(material->color().m_diffuseOpacity == Approx(base * 0.75f));
+    project->handleRedoAction();
+    CHECK(child->weight() == Approx(0.25f));
+    CHECK(material->color().m_diffuseOpacity == Approx(base * 0.25f));
     CommandRegistrator(project).registerAddMorphKeyframesCommandByAllMorphs(model);
     project->seek(10, true);
     project->update();

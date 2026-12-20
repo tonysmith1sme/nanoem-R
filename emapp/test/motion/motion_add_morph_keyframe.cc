@@ -48,6 +48,14 @@ TEST_CASE("motion_hidden_controller_keeps_animated_morph_weights", "[emapp][moti
     project->update();
     CHECK_FALSE(controller->isVisible());
     CHECK(morph->weight() == Approx(0.28f));
+
+    // The preview can issue several seeks before the next staging buffer upload.
+    project->seek(0, true);
+    project->seek(8, true);
+    CHECK(morph->weight() == Approx(0.24f));
+    project->seek(3, 0.5f, true);
+    project->update();
+    CHECK(morph->weight() == Approx(0.15f));
 }
 
 TEST_CASE("motion_add_morph_keyframe", "[emapp][motion]")
