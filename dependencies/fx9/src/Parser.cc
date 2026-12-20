@@ -3918,11 +3918,10 @@ ParserContext::addVertexShaderOutputAssignment(
         if (!type.sameElementShape(outputType)) {
             TIntermTyped *argumentsNode = nullptr;
             if (TFunction *function = m_context->makeConstructorCall(TSourceLoc(), type)) {
-                /* float/float2/float3 -> float4 with zero fill */
+                /* Let the vector constructor convert each padding literal to its component type. */
                 m_context->handleFunctionArgument(function, argumentsNode, callerNode);
                 for (int i = 0, vectorSize = type.getVectorSize() - outputType.getVectorSize(); i < vectorSize; i++) {
-                    TIntermTyped *zeroNode =
-                        m_intermediate.addConstantUnion(0u, type.getBasicType(), TSourceLoc(), true);
+                    TIntermTyped *zeroNode = m_intermediate.addConstantUnion(0, TSourceLoc(), true);
                     m_context->handleFunctionArgument(function, argumentsNode, zeroNode);
                 }
                 callerNode = m_context->handleFunctionCall(TSourceLoc(), function, argumentsNode);

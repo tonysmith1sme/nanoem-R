@@ -518,6 +518,32 @@ technique T { pass P { VertexShader = compile vs_3_0 vs(); PixelShader = compile
     CHECK(code.find("u_tap / 8", integerDivision + 1) == std::string::npos);
 }
 
+TEST_CASE("fx9 pads integer vertex outputs without floating constants", "[fx9][varying]")
+{
+    const auto language = GENERATE(Compiler::kLanguageTypeHLSL, Compiler::kLanguageTypeMSL);
+    const char *source = R"(
+struct VSOut { float4 position : POSITION; int2 index : TEXCOORD0; };
+VSOut vs(float4 p : POSITION) {
+    VSOut o; o.position = p; o.index = int2(p.xy); return o;
+}
+float4 ps(int2 index : TEXCOORD0) : COLOR0 { return float4(index, 0, 1); }
+technique T { pass P { VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps(); } }
+)";
+    Compiler::initialize();
+    Compiler::EffectProduct product;
+    bool compiled = false;
+    {
+        Compiler compiler(ECoreProfile, EShMsgDefault);
+        compiler.setTargetLanguage(language);
+        compiled = compiler.compile(source, "integer-varying.fx", product);
+    }
+    Compiler::terminate();
+    INFO(product.sink.info);
+    REQUIRE(compiled);
+    REQUIRE(product.hasAllPassCompiled());
+    REQUIRE_FALSE(product.message.empty());
+}
+
 TEST_CASE("fx9 float modulo preserves interpolated texture indices", "[fx9][constructor]")
 {
     const char *source = R"(
