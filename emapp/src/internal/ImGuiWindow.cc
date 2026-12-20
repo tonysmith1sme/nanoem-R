@@ -2757,13 +2757,14 @@ void
 ImGuiWindow::setModelMorphWeight(
     nanoem_f32_t value, const nanoem_model_morph_t *morphPtr, Model *model, Project *project)
 {
-    if (m_draggingMorphSliderState) {
-        m_draggingMorphSliderState->deform(value);
-    }
-    else if (morphPtr && model && project && !project->isPlaying()) {
+    if (!m_draggingMorphSliderState && morphPtr && model && project && !project->isPlaying()) {
         const model::Morph *morph = model::Morph::cast(morphPtr);
         const nanoem_f32_t initial = morph->weight();
         m_draggingMorphSliderState = nanoem_new(DraggingMorphSliderState(morphPtr, model, project, initial));
+    }
+    // A click or a typed value may be the only change before deactivation.
+    if (m_draggingMorphSliderState) {
+        m_draggingMorphSliderState->deform(value);
     }
 }
 
