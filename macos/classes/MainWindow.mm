@@ -515,7 +515,7 @@ MainWindow::~MainWindow()
 void
 MainWindow::initialize()
 {
-    CFStringRef reason = CFSTR("nanoem");
+    CFStringRef reason = CFSTR("nanoem-R");
     IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleDisplaySleep, kIOPMAssertionLevelOn, reason, &m_displayKey);
     IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleSystemSleep, kIOPMAssertionLevelOn, reason, &m_idleKey);
     CGDisplayRegisterReconfigurationCallback(

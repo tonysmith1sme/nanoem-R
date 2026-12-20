@@ -3498,8 +3498,8 @@
 - key: nanoem.version
   phrase:
     en_US: Version
-    ja_JP: nanoem のバージョン
-    zh_CN: nanoem 的版本
+    ja_JP: nanoem-R のバージョン
+    zh_CN: nanoem-R 的版本
   description: ''
 - key: nanoem.window.dialog.buttons.save
   phrase:
@@ -5068,9 +5068,9 @@
   description: ''
 - key: nanoem.menu.macos.hide
   phrase:
-    en_US: 'Hide nanoem'
-    ja_JP: 'nanoem を隠す'
-    zh_CN: '隐藏 nanoem'
+    en_US: 'Hide nanoem-R'
+    ja_JP: 'nanoem-R を隠す'
+    zh_CN: '隐藏 nanoem-R'
   description: ''
 - key: nanoem.menu.macos.hide-all
   phrase:
@@ -5086,9 +5086,9 @@
   description: ''
 - key: nanoem.menu.macos.quit
   phrase:
-    en_US: 'Quit nanoem'
-    ja_JP: 'nanoem を終了'
-    zh_CN: '退出 nanoem'
+    en_US: 'Quit nanoem-R'
+    ja_JP: 'nanoem-R を終了'
+    zh_CN: '退出 nanoem-R'
   description: ''
 - key: nanoem.menu.macos.window.minimize
   phrase:

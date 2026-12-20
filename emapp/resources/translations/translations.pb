@@ -1,5 +1,5 @@
 
-��@
+��@
 nanoem.gui.unimplemented$未実装のため現在利用不可
 nanoem.gui.camera	カメラ%
 nanoem.gui.keyframe.copy	コピー'
@@ -690,8 +690,8 @@ Ananoem.gui.model.edit.action.rigid-body.create-intermediate-joint6ふたつの
 &nanoem.gui.model.edit.batch.copy.morph0次のモーフからパラメータをコピー\
 +nanoem.gui.model.edit.batch.copy.rigid-body-次の剛体からパラメータをコピー`
 &nanoem.gui.model.edit.batch.copy.joint6次のジョイントからパラメータをコピーg
-*nanoem.gui.model.edit.batch.copy.soft-body9次のソフトボディからパラメータをコピー+
-nanoem.versionnanoem のバージョン+
+*nanoem.gui.model.edit.batch.copy.soft-body9次のソフトボディからパラメータをコピー-
+nanoem.versionnanoem-R のバージョン+
 !nanoem.window.dialog.buttons.save保存.
 $nanoem.window.dialog.buttons.discard破棄6
 #nanoem.window.dialog.buttons.cancelキャンセル_
@@ -961,11 +961,11 @@ $nanoem.menu.accessory.enable.visible表示を有効にする(&V)+
 *nanoem.menu.edit.morph.register-all-morphs-全てのモーフをキーフレーム登録0
 nanoem.menu.macos.aboutnanoem-R について*
 nanoem.menu.macos.preferences	設定...'
-nanoem.menu.macos.settings	設定...*
-nanoem.menu.macos.hidenanoem を隠す-
+nanoem.menu.macos.settings	設定...,
+nanoem.menu.macos.hidenanoem-R を隠す-
 nanoem.menu.macos.hide-allほかを隠す-
-nanoem.menu.macos.show-allすべて表示*
-nanoem.menu.macos.quitnanoem を終了.
+nanoem.menu.macos.show-allすべて表示,
+nanoem.menu.macos.quitnanoem-R を終了.
 !nanoem.menu.macos.window.minimize	最小化*
 nanoem.menu.macos.window.zoom	ズームJ
 +nanoem.menu.macos.window.bring-all-to-frontすべてを手前に移動(
@@ -1198,7 +1198,7 @@ $nanoem.gui.window.project.order.down下L
 /nanoem.gui.window.project.order.accessory.after(残り %d 個はモデルの後に描画,
 "nanoem.gui.window.project.order.ok決定9
 &nanoem.gui.window.project.order.cancelキャンセル
-��F
+��F
 nanoem.gui.unimplemented*Currently Unavailable due to unimplemented
 nanoem.gui.cameraCamera 
 nanoem.gui.keyframe.copyCopy
@@ -2181,11 +2181,11 @@ Fullscreen#
 *nanoem.menu.edit.morph.register-all-morphsRegister All Morph Keyframes)
 nanoem.menu.macos.aboutAbout nanoem-R/
 nanoem.menu.macos.preferencesPreferences...)
-nanoem.menu.macos.settingsSettings...%
-nanoem.menu.macos.hideHide nanoem)
+nanoem.menu.macos.settingsSettings...'
+nanoem.menu.macos.hideHide nanoem-R)
 nanoem.menu.macos.hide-allHide Others&
-nanoem.menu.macos.show-allShow All%
-nanoem.menu.macos.quitQuit nanoem-
+nanoem.menu.macos.show-allShow All'
+nanoem.menu.macos.quitQuit nanoem-R-
 !nanoem.menu.macos.window.minimizeMinimize%
 nanoem.menu.macos.window.zoomZoomA
 +nanoem.menu.macos.window.bring-all-to-frontBring All to Front%
@@ -2420,7 +2420,7 @@ $nanoem.gui.window.project.order.downDownG
 /nanoem.gui.window.project.order.accessory.after#Draw the remaining %d after models.(
 "nanoem.gui.window.project.order.okOK0
 &nanoem.gui.window.project.order.cancelCancel
-��=
+��=
 nanoem.gui.unimplemented!由于未实现，当前不可用
 nanoem.gui.camera相机"
 nanoem.gui.keyframe.copy复制!
@@ -3112,8 +3112,8 @@ Ananoem.gui.model.edit.action.rigid-body.create-intermediate-joint!从两个刚
 &nanoem.gui.model.edit.batch.copy.morph从以下表情复制参数J
 +nanoem.gui.model.edit.batch.copy.rigid-body从以下刚体复制参数E
 &nanoem.gui.model.edit.batch.copy.joint从以下关节复制参数I
-*nanoem.gui.model.edit.batch.copy.soft-body从以下软体复制参数"
-nanoem.versionnanoem 的版本+
+*nanoem.gui.model.edit.batch.copy.soft-body从以下软体复制参数$
+nanoem.versionnanoem-R 的版本+
 !nanoem.window.dialog.buttons.save保存.
 $nanoem.window.dialog.buttons.discard放弃-
 #nanoem.window.dialog.buttons.cancel取消A
@@ -3398,11 +3398,11 @@ $nanoem.menu.accessory.enable.visible启用显示(&V)%
 *nanoem.menu.edit.morph.register-all-morphs将所有表情注册关键帧*
 nanoem.menu.macos.about关于 nanoem-R-
 nanoem.menu.macos.preferences首选项...'
-nanoem.menu.macos.settings	设置...'
-nanoem.menu.macos.hide隐藏 nanoem*
+nanoem.menu.macos.settings	设置...)
+nanoem.menu.macos.hide隐藏 nanoem-R*
 nanoem.menu.macos.hide-all隐藏其他*
-nanoem.menu.macos.show-all全部显示'
-nanoem.menu.macos.quit退出 nanoem.
+nanoem.menu.macos.show-all全部显示)
+nanoem.menu.macos.quit退出 nanoem-R.
 !nanoem.menu.macos.window.minimize	最小化'
 nanoem.menu.macos.window.zoom缩放;
 +nanoem.menu.macos.window.bring-all-to-front全部前置%

@@ -89,7 +89,7 @@ runApplication(HINSTANCE hInstance, int argc, const char *const *argv, const wch
         logger->set_level(spdlog::level::debug);
         logger->flush_on(spdlog::level::debug);
         spdlog::set_default_logger(logger);
-        logger->info("nanoem logger initialized");
+        logger->info("nanoem-R logger initialized");
         logger->flush();
 #endif /* NANOEM_ENABLE_LOGGING */
         const int screenWidth = GetSystemMetrics(SM_CXSCREEN);

@@ -107,7 +107,7 @@ sokol_main(int argc, char *argv[])
     auto logger = spdlog::stdout_color_mt("emapp");
     logger->set_level(spdlog::level::debug);
     logger->flush_on(spdlog::level::debug);
-    logger->info("nanoem logger initialized");
+    logger->info("nanoem-R logger initialized");
 #endif /* NANOEM_ENABLE_LOGGING */
     auto state = new ApplicationState(argc, argv);
     sapp_desc desc = {};
@@ -194,7 +194,7 @@ sokol_main(int argc, char *argv[])
         delete state;
         Allocator::destroy();
     };
-    desc.window_title = "nanoem";
+    desc.window_title = "nanoem-R";
     desc.html5_canvas_resize = true;
     desc.html5_premultiplied_alpha = true;
     desc.html5_ask_leave_site = true;

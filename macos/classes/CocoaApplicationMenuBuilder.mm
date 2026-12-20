@@ -40,7 +40,7 @@ CocoaApplicationMenuBuilder::createSavePanel(NSArray *allowedFileTypes)
     NSSavePanel *panel = [NSSavePanel savePanel];
     panel.allowedFileTypes = allowedFileTypes;
     panel.showsTagField = YES;
-    panel.tagNames = @[ @"nanoem" ];
+    panel.tagNames = @[ @"nanoem-R" ];
     return panel;
 }
 

@@ -33,7 +33,7 @@ main(int argc, char *argv[])
         NSAlert *alert = [[NSAlert alloc] init];
         alert.alertStyle = NSAlertStyleCritical;
         alert.messageText = NSLocalizedString(@"Cannot execute from here", @"");
-        alert.informativeText = NSLocalizedString(@"Move nanoem.app to Application folder and retry again.", @"");
+        alert.informativeText = NSLocalizedString(@"Move nanoem-R.app to Application folder and retry again.", @"");
         [alert runModal];
         return 1;
     }
@@ -96,7 +96,7 @@ main(int argc, char *argv[])
             logger->set_level(spdlog::level::debug);
             logger->flush_on(spdlog::level::debug);
             spdlog::set_default_logger(logger);
-            logger->info("nanoem logger initialized");
+            logger->info("nanoem-R logger initialized");
             logger->flush();
 #endif /* NANOEM_ENABLE_LOGGING */
             {

@@ -127,7 +127,7 @@ MainWindow::MainWindow(const bx::CommandLine *cmd, const Preference *preference,
             new Win32ApplicationMenuBuilder(this, client, m_service->translator(), preference.isModelEditingEnabled());
         m_menuBuilder->build();
         m_windowHandle = CreateWindowExW(WS_EX_ACCEPTFILES | WS_EX_APPWINDOW, windowClass.lpszClassName,
-            windowClass.lpszClassName, WS_OVERLAPPEDWINDOW, Inline::saturateInt32(rect.x),
+            L"nanoem-R", WS_OVERLAPPEDWINDOW, Inline::saturateInt32(rect.x),
             Inline::saturateInt32(rect.y), windowRect.right - windowRect.left, windowRect.bottom - windowRect.top,
             nullptr, m_menuHandle, hInstance, this);
         if (m_windowHandle) {
@@ -253,16 +253,16 @@ MainWindow::menuHandle() noexcept
 void
 MainWindow::clearTitle()
 {
-    SetWindowTextW(m_windowHandle, L"nanoem");
+    SetWindowTextW(m_windowHandle, L"nanoem-R");
 }
 
 void
 MainWindow::setTitle(const URI &fileURI)
 {
-    wchar_t title[256];
+    wchar_t title[256 + ARRAYSIZE(L" - nanoem-R")];
     MutableWideString ws;
     StringUtils::getWideCharString(fileURI.lastPathComponentConstString(), ws);
-    swprintf_s(title, L"%s - nanoem", ws.data());
+    swprintf_s(title, L"%s - nanoem-R", ws.data());
     SetWindowTextW(m_windowHandle, title);
 }
 
@@ -285,8 +285,8 @@ MainWindow::openProject()
     Dialog dialog(m_windowHandle);
     Dialog::FilterList filters;
     filters.push_back(COMDLG_FILTERSPEC { L"All Avaiable Project Format (*.nmm, *.nma, *.pmm)", L"*.nmm;*.nma;*.pmm" });
-    filters.push_back(COMDLG_FILTERSPEC { L"nanoem Project File (*.nmm)", L"*.nmm" });
-    filters.push_back(COMDLG_FILTERSPEC { L"nanoem Project Archive (*.nma)", L"*.nma" });
+    filters.push_back(COMDLG_FILTERSPEC { L"nanoem-R Project File (*.nmm)", L"*.nmm" });
+    filters.push_back(COMDLG_FILTERSPEC { L"nanoem-R Project Archive (*.nma)", L"*.nma" });
     filters.push_back(COMDLG_FILTERSPEC { L"MikuMikuDance Project File (*.pmm)", L"*.pmm" });
     if (dialog.open(filters)) {
         loadProjectFromFile(dialog.filename());
@@ -316,8 +316,8 @@ MainWindow::saveProjectAs()
 {
     Dialog dialog(m_windowHandle);
     Dialog::FilterList filters;
-    filters.push_back(COMDLG_FILTERSPEC { L"nanoem Project File (*.nmm)", L"*.nmm" });
-    filters.push_back(COMDLG_FILTERSPEC { L"nanoem Project Archive (*.nma)", L"*.nma" });
+    filters.push_back(COMDLG_FILTERSPEC { L"nanoem-R Project File (*.nmm)", L"*.nmm" });
+    filters.push_back(COMDLG_FILTERSPEC { L"nanoem-R Project Archive (*.nma)", L"*.nma" });
     filters.push_back(COMDLG_FILTERSPEC { L"MikuMikuDance Project File (*.pmm)", L"*.pmm" });
     if (dialog.save(filters, localizedString("nanoem.dialog.filename.untitled"))) {
         setTitle(dialog.fileURI());
@@ -440,8 +440,8 @@ MainWindow::handleWindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
                 MutableWideString ws;
                 StringUtils::getWideCharString(error.reasonConstString(), ws);
                 _snwprintf_s(buffer, BX_COUNTOF(buffer),
-                    L"Failed to initialize nanoem due to failure of setup DirectX/OpenGL: %s", ws.data());
-                MessageBoxW(hwnd, buffer, L"nanoem", MB_ICONERROR);
+                    L"Failed to initialize nanoem-R due to failure of setup DirectX/OpenGL: %s", ws.data());
+                MessageBoxW(hwnd, buffer, L"nanoem-R", MB_ICONERROR);
                 DestroyAcceleratorTable(self->m_accelerators);
                 DestroyMenu(self->m_menuHandle);
             }
@@ -1810,7 +1810,7 @@ MainWindow::handleMenuItem(HWND hwnd, ApplicationMenuBuilder::MenuItemType menuT
         Dialog::FilterList filters;
         filters.push_back(
             COMDLG_FILTERSPEC { L"All Avaiable Motion Format (*.nmd, *.vmd, *.vpd)", L"*.nmd;*.vmd;*.vpd" });
-        filters.push_back(COMDLG_FILTERSPEC { L"nanoem Motion Format (*.nmd) (*.nmd)", L"*.nmd" });
+        filters.push_back(COMDLG_FILTERSPEC { L"nanoem-R Motion Format (*.nmd) (*.nmd)", L"*.nmd" });
         filters.push_back(COMDLG_FILTERSPEC { L"MikuMikuDance Motion Format (*.vmd)", L"*.vmd" });
         filters.push_back(COMDLG_FILTERSPEC { L"MikuMikuDance Pose Format (*.vpd)", L"*.vpd" });
         if (dialog.open(filters)) {
@@ -1822,7 +1822,7 @@ MainWindow::handleMenuItem(HWND hwnd, ApplicationMenuBuilder::MenuItemType menuT
         Dialog dialog(m_windowHandle);
         Dialog::FilterList filters;
         filters.push_back(COMDLG_FILTERSPEC { L"All Avaiable Motion Format (*.nmd, *.vmd)", L"*.nmd;*.vmd" });
-        filters.push_back(COMDLG_FILTERSPEC { L"nanoem Motion Format (*.nmd) (*.nmd)", L"*.nmd" });
+        filters.push_back(COMDLG_FILTERSPEC { L"nanoem-R Motion Format (*.nmd) (*.nmd)", L"*.nmd" });
         filters.push_back(COMDLG_FILTERSPEC { L"MikuMikuDance Motion Format (*.vmd)", L"*.vmd" });
         if (dialog.open(filters)) {
             loadFile(dialog, IFileManager::kDialogTypeOpenCameraMotionFile);
@@ -1833,7 +1833,7 @@ MainWindow::handleMenuItem(HWND hwnd, ApplicationMenuBuilder::MenuItemType menuT
         Dialog dialog(m_windowHandle);
         Dialog::FilterList filters;
         filters.push_back(COMDLG_FILTERSPEC { L"All Avaiable Motion Format (*.nmd, *.vmd)", L"*.nmd;*.vmd" });
-        filters.push_back(COMDLG_FILTERSPEC { L"nanoem Motion Format (*.nmd) (*.nmd)", L"*.nmd" });
+        filters.push_back(COMDLG_FILTERSPEC { L"nanoem-R Motion Format (*.nmd) (*.nmd)", L"*.nmd" });
         filters.push_back(COMDLG_FILTERSPEC { L"MikuMikuDance Motion Format (*.vmd)", L"*.vmd" });
         if (dialog.open(filters)) {
             loadFile(dialog, IFileManager::kDialogTypeOpenLightMotionFile);
@@ -1900,7 +1900,7 @@ MainWindow::handleMenuItem(HWND hwnd, ApplicationMenuBuilder::MenuItemType menuT
     case ApplicationMenuBuilder::kMenuItemTypeFileExportModelMotion: {
         Dialog dialog(m_windowHandle);
         Dialog::FilterList filters;
-        filters.push_back(COMDLG_FILTERSPEC { L"nanoem Motion Format (*.nmd)", L"*.nmd" });
+        filters.push_back(COMDLG_FILTERSPEC { L"nanoem-R Motion Format (*.nmd)", L"*.nmd" });
         filters.push_back(COMDLG_FILTERSPEC { L"MikuMikuDance Motion Format (*.vmd)", L"*.vmd" });
         if (dialog.save(filters, localizedString("nanoem.dialog.filename.untitled"))) {
             saveFile(dialog, IFileManager::kDialogTypeSaveModelMotionFile);
@@ -1910,7 +1910,7 @@ MainWindow::handleMenuItem(HWND hwnd, ApplicationMenuBuilder::MenuItemType menuT
     case ApplicationMenuBuilder::kMenuItemTypeFileExportCameraMotion: {
         Dialog dialog(m_windowHandle);
         Dialog::FilterList filters;
-        filters.push_back(COMDLG_FILTERSPEC { L"nanoem Motion Format (*.nmd)", L"*.nmd" });
+        filters.push_back(COMDLG_FILTERSPEC { L"nanoem-R Motion Format (*.nmd)", L"*.nmd" });
         filters.push_back(COMDLG_FILTERSPEC { L"MikuMikuDance Motion Format (*.vmd)", L"*.vmd" });
         if (dialog.save(filters, localizedString("nanoem.dialog.filename.untitled"))) {
             saveFile(dialog, IFileManager::kDialogTypeSaveCameraMotionFile);
@@ -1920,7 +1920,7 @@ MainWindow::handleMenuItem(HWND hwnd, ApplicationMenuBuilder::MenuItemType menuT
     case ApplicationMenuBuilder::kMenuItemTypeFileExportLightMotion: {
         Dialog dialog(m_windowHandle);
         Dialog::FilterList filters;
-        filters.push_back(COMDLG_FILTERSPEC { L"nanoem Motion Format (*.nmd)", L"*.nmd" });
+        filters.push_back(COMDLG_FILTERSPEC { L"nanoem-R Motion Format (*.nmd)", L"*.nmd" });
         filters.push_back(COMDLG_FILTERSPEC { L"MikuMikuDance Motion Format (*.vmd)", L"*.vmd" });
         if (dialog.save(filters, localizedString("nanoem.dialog.filename.untitled"))) {
             saveFile(dialog, IFileManager::kDialogTypeSaveLightMotionFile);
