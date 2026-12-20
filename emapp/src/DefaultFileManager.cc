@@ -154,7 +154,7 @@ copyInitialConstraintStatesToFrameZero(Motion *motion)
             nanoemMotionModelKeyframeGetAllConstraintStateObjects(destinationKeyframe, &numStates);
         for (nanoem_rsize_t i = 0; i < numStates; i++) {
             nanoem_mutable_motion_model_keyframe_constraint_state_t *state =
-                nanoemMutableMotionModelKeyframeConstraintStateCreateAsReference(states[i], &status);
+                nanoemMutableMotionModelKeyframeConstraintStateCreateAsReference(states[numStates - i - 1], &status);
             nanoemMutableMotionModelKeyframeRemoveConstraintState(mutableKeyframe, state, &status);
             nanoemMutableMotionModelKeyframeConstraintStateDestroy(state);
         }

@@ -2045,7 +2045,7 @@ nanoemMutableMotionModelKeyframeRemoveConstraintState(nanoem_mutable_motion_mode
         num_constraint_states = origin_keyframe->num_constraint_states;
         for (i = 0; i < num_constraint_states; i++) {
             if (origin_keyframe->constraint_states[i] == origin_state) {
-                nanoem_crt_memmove(&origin_keyframe->constraint_states[i], &origin_keyframe->constraint_states[i + 1], (num_constraint_states - i) * sizeof(origin_keyframe));
+                nanoem_crt_memmove(&origin_keyframe->constraint_states[i], &origin_keyframe->constraint_states[i + 1], (num_constraint_states - i - 1) * sizeof(*origin_keyframe->constraint_states));
                 origin_keyframe->num_constraint_states = num_constraint_states - 1;
                 state->base.is_in_motion = nanoem_false;
                 nanoem_status_ptr_assign_succeeded(status);
@@ -2203,7 +2203,7 @@ nanoemMutableMotionModelKeyframeConstraintStateCreateAsReference(nanoem_motion_m
     const nanoem_motion_model_keyframe_t *parent_keyframe;
     nanoem_mutable_motion_model_keyframe_constraint_state_t *state = NULL;
     nanoem_bool_t is_in_motion;
-    if (nanoem_is_not_null(state)) {
+    if (nanoem_is_not_null(origin)) {
         parent_keyframe = origin->parent_keyframe;
         is_in_motion = nanoemObjectArrayContainsObject((const void *const *) parent_keyframe->constraint_states, origin, parent_keyframe->num_constraint_states);
         state = nanoemMutableMotionModelKeyframeConstraintStateCreateInternal(origin, nanoem_true, is_in_motion, status);

@@ -155,7 +155,7 @@ BaseModelKeyframeCommand::updateConstraintState(
             nanoemMutableMotionModelKeyframeGetOriginObject(mutableKeyframe), &numItems);
     for (nanoem_rsize_t i = 0; i < numItems; i++) {
         nanoem_mutable_motion_model_keyframe_constraint_state_t *item =
-            nanoemMutableMotionModelKeyframeConstraintStateCreateAsReference(items[i], &status);
+            nanoemMutableMotionModelKeyframeConstraintStateCreateAsReference(items[numItems - i - 1], &status);
         nanoemMutableMotionModelKeyframeRemoveConstraintState(mutableKeyframe, item, &status);
         nanoemMutableMotionModelKeyframeConstraintStateDestroy(item);
     }

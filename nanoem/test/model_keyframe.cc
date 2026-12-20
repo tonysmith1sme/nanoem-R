@@ -157,6 +157,41 @@ TEST_CASE("mutable_model_keyframe_generate_vmd", "[nanoem]")
     }
 }
 
+TEST_CASE("mutable_model_keyframe_update_and_remove_constraint_references", "[nanoem]")
+{
+    MotionScope scope;
+    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+    auto *motion = scope.newMotion();
+    auto *keyframe = nanoemMutableMotionModelKeyframeCreate(nanoemMutableMotionGetOriginObject(motion), &status);
+    auto *origin = nanoemMutableMotionModelKeyframeGetOriginObject(keyframe);
+    CHECK_FALSE(nanoemMutableMotionModelKeyframeConstraintStateCreateAsReference(nullptr, &status));
+    for (const char *name : { "left", "right", "toe" }) {
+        auto *state = nanoemMutableMotionModelKeyframeConstraintStateCreateMutable(keyframe, &status);
+        nanoemMutableMotionModelKeyframeConstraintStateSetBoneName(state, scope.newString(name), &status);
+        nanoemMutableMotionModelKeyframeConstraintStateSetEnabled(state, true);
+        nanoemMutableMotionModelKeyframeAddConstraintState(keyframe, state, &status);
+        nanoemMutableMotionModelKeyframeConstraintStateDestroy(state);
+        REQUIRE(status == NANOEM_STATUS_SUCCESS);
+    }
+    nanoem_rsize_t count;
+    auto states = nanoemMotionModelKeyframeGetAllConstraintStateObjects(origin, &count);
+    REQUIRE(count == 3);
+    auto *reference = nanoemMutableMotionModelKeyframeConstraintStateCreateAsReference(states[1], &status);
+    REQUIRE(reference);
+    nanoemMutableMotionModelKeyframeConstraintStateSetEnabled(reference, false);
+    nanoemMutableMotionModelKeyframeConstraintStateDestroy(reference);
+    CHECK_FALSE(nanoemMotionModelKeyframeConstraintStateIsEnabled(states[1]));
+    reference = nanoemMutableMotionModelKeyframeConstraintStateCreateAsReference(states[1], &status);
+    nanoemMutableMotionModelKeyframeRemoveConstraintState(keyframe, reference, &status);
+    nanoemMutableMotionModelKeyframeConstraintStateDestroy(reference);
+    REQUIRE(status == NANOEM_STATUS_SUCCESS);
+    states = nanoemMotionModelKeyframeGetAllConstraintStateObjects(origin, &count);
+    REQUIRE(count == 2);
+    CHECK(scope.describe(nanoemMotionModelKeyframeConstraintStateGetBoneName(states[0])) == "left");
+    CHECK(scope.describe(nanoemMotionModelKeyframeConstraintStateGetBoneName(states[1])) == "toe");
+    nanoemMutableMotionModelKeyframeDestroy(keyframe);
+}
+
 TEST_CASE("mutable_model_keyframe_generate_nmd", "[nanoem]")
 {
     MotionScope scope;
