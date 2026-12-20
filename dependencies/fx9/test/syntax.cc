@@ -195,6 +195,7 @@ TEST_CASE("fx9 applies alpha test once to COLOR0 only when enabled", "[fx9][outp
 float4 tint;
 float4 vs(float4 pos : POSITION) : POSITION { return pos; }
 float4 ps() : COLOR0 { return tint; }
+float2 dataPS() : COLOR0 { return tint.xy; }
 struct Outputs { float4 a : COLOR0; float4 b : COLOR1; };
 Outputs mrt() { Outputs r; r.a = tint; r.b = 1 - tint; return r; }
 technique Main {
@@ -213,6 +214,21 @@ technique Main {
     pass Always {
         AlphaTestEnable = true; AlphaFunc = ALWAYS; AlphaRef = 128;
         VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps();
+    }
+    pass Inherited {
+        AlphaBlendEnable = false;
+        VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps();
+    }
+    pass TestOnly {
+        AlphaTestEnable = true;
+        VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 mrt();
+    }
+    pass ReferenceOnly {
+        AlphaRef = 128;
+        VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps();
+    }
+    pass Data {
+        VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 dataPS();
     }
 }
 )";
@@ -241,18 +257,22 @@ technique Main {
     }
     CHECK(hasOutputState);
     REQUIRE(effect->n_techniques == 1);
-    REQUIRE(effect->techniques[0]->n_passes == 4);
-    for (size_t i = 0; i < 4; ++i) {
+    REQUIRE(effect->techniques[0]->n_passes == 8);
+    for (size_t i = 0; i < effect->techniques[0]->n_passes; ++i) {
+        CAPTURE(effect->techniques[0]->passes[i]->name);
         const auto *shader = effect->techniques[0]->passes[i]->pixel_shader;
         REQUIRE(shader);
         const std::string code = language == Compiler::kLanguageTypeHLSL ? shader->hlsl :
             language == Compiler::kLanguageTypeMSL ? shader->msl : shader->glsl;
         INFO(code);
         const auto first = code.find("discard");
-        if (i == 1 || i == 2) {
+        if (i == 1 || i == 2 || i == 4 || i == 5 || i == 6) {
             REQUIRE(first != std::string::npos);
             CHECK(code.find("discard", first + 1) == std::string::npos);
-            CHECK(code.find("0.50196") != std::string::npos);
+            CHECK(code.find(i == 4 || i == 5 ? "0.003921" : "0.50196") != std::string::npos);
+            if (i >= 4) {
+                CHECK(code.find(" < ") != std::string::npos);
+            }
         }
         else {
             CHECK(first == std::string::npos);
@@ -516,6 +536,72 @@ technique T { pass P { VertexShader = compile vs_3_0 vs(); PixelShader = compile
     const auto integerDivision = code.find("u_tap / 8");
     REQUIRE(integerDivision != std::string::npos);
     CHECK(code.find("u_tap / 8", integerDivision + 1) == std::string::npos);
+}
+
+TEST_CASE("fx9 links unindexed COLOR across shader stages", "[fx9][varying]")
+{
+    const auto language = GENERATE(Compiler::kLanguageTypeHLSL, Compiler::kLanguageTypeMSL);
+    const char *source = R"(
+struct V { float4 pos : POSITION; float2 uv : TEXCOORD1; float4 tint : COLOR; };
+V vs(float4 p : POSITION) { V o; o.pos = p; o.uv = p.xy; o.tint = p.zyxw; return o; }
+float4 ps(V i, uniform bool useTint) : COLOR { return useTint ? i.tint : i.uv.xyxy; }
+technique T { pass P { VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps(true); } }
+)";
+    Compiler::initialize();
+    Compiler::EffectProduct product;
+    bool compiled = false;
+    {
+        Compiler compiler(ECoreProfile, EShMsgDefault);
+        compiler.setTargetLanguage(language);
+        compiled = compiler.compile(source, "color-varying.fx", product);
+    }
+    Compiler::terminate();
+    INFO(product.sink.info);
+    REQUIRE(compiled);
+    REQUIRE(product.hasAllPassCompiled());
+    auto release = [](Fx9__Effect__Effect *effect) { fx9__effect__effect__free_unpacked(effect, nullptr); };
+    std::unique_ptr<Fx9__Effect__Effect, decltype(release)> effect(
+        fx9__effect__effect__unpack(nullptr, product.message.size(), product.message.data()), release);
+    REQUIRE(effect);
+    REQUIRE(effect->n_techniques == 1);
+    REQUIRE(effect->techniques[0]->n_passes == 1);
+    const auto *pass = effect->techniques[0]->passes[0];
+    REQUIRE(pass->vertex_shader);
+    REQUIRE(pass->pixel_shader);
+    const bool hlsl = language == Compiler::kLanguageTypeHLSL;
+    const std::string vs(hlsl ? pass->vertex_shader->hlsl : pass->vertex_shader->msl);
+    const std::string ps(hlsl ? pass->pixel_shader->hlsl : pass->pixel_shader->msl);
+    INFO(vs);
+    CHECK(vs.find("gl_Position = vs_output_t.pos") != std::string::npos);
+    CHECK(vs.find("gl_Position = vs_output_t.tint") == std::string::npos);
+    CHECK(vs.find("v_color0 = vs_output_t.tint") != std::string::npos);
+    CHECK(ps.find("v_color0") != std::string::npos);
+}
+
+TEST_CASE("fx9 pads integer vertex outputs without floating constants", "[fx9][varying]")
+{
+    const auto language = GENERATE(Compiler::kLanguageTypeHLSL, Compiler::kLanguageTypeMSL);
+    const char *source = R"(
+struct VSOut { float4 position : POSITION; int2 index : TEXCOORD0; };
+VSOut vs(float4 p : POSITION) {
+    VSOut o; o.position = p; o.index = int2(p.xy); return o;
+}
+float4 ps(int2 index : TEXCOORD0) : COLOR0 { return float4(index, 0, 1); }
+technique T { pass P { VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps(); } }
+)";
+    Compiler::initialize();
+    Compiler::EffectProduct product;
+    bool compiled = false;
+    {
+        Compiler compiler(ECoreProfile, EShMsgDefault);
+        compiler.setTargetLanguage(language);
+        compiled = compiler.compile(source, "integer-varying.fx", product);
+    }
+    Compiler::terminate();
+    INFO(product.sink.info);
+    REQUIRE(compiled);
+    REQUIRE(product.hasAllPassCompiled());
+    REQUIRE_FALSE(product.message.empty());
 }
 
 TEST_CASE("fx9 float modulo preserves interpolated texture indices", "[fx9][constructor]")

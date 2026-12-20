@@ -11,6 +11,7 @@
 #include "emapp/ILight.h"
 #include "emapp/Model.h"
 #include "emapp/Progress.h"
+#include "emapp/StringUtils.h"
 #include "emapp/effect/Technique.h"
 #include "emapp/internal/ModelEffectSetting.h"
 #include "nanoem/ext/mutable.h"
@@ -73,6 +74,39 @@ TEST_CASE("effect_model_texture_inherits_alpha_blending", "[emapp][effect]")
     CHECK(blend.enabled);
     CHECK(blend.src_factor_rgb == SG_BLENDFACTOR_SRC_ALPHA);
     CHECK(blend.dst_factor_rgb == SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
+    SECTION("offscreen masks retain the coverage of opaque layers behind translucent texels")
+    {
+        sg_pass_desc pass = {};
+        const sg_pass viewport = project->viewportPrimaryPass();
+        REQUIRE(project->getRenderPassDescription(viewport, pass));
+        project->overrideOffscreenRenderPass(pass, project->findRenderPassPixelFormat(viewport, 1));
+        REQUIRE(project->isOffscreenRenderPassActive());
+        REQUIRE(fx->findTechnique(Effect::kPassTypeObjectSelfShadow, materials[0], 0, count, model) == technique);
+        effect::PipelineDescriptor mask;
+        technique->overrideObjectPipelineDescription(model, mask);
+        const sg_blend_state &state = mask.m_body.colors[0].blend;
+        CHECK(state.enabled);
+        CHECK(state.src_factor_rgb == SG_BLENDFACTOR_SRC_ALPHA);
+        CHECK(state.dst_factor_rgb == SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
+        CHECK(state.src_factor_alpha == SG_BLENDFACTOR_ONE);
+        CHECK(state.dst_factor_alpha == SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
+        effect::RenderState::convertPipeline(dx9rt::kRenderStateSeparateAlphaBlendEnable, 0, mask);
+        technique->overrideObjectPipelineDescription(model, mask);
+        CHECK(state.src_factor_alpha == state.src_factor_rgb);
+        CHECK(state.dst_factor_alpha == state.dst_factor_rgb);
+        effect::RenderState::convertPipeline(dx9rt::kRenderStateSeparateAlphaBlendEnable, 1, mask);
+        effect::RenderState::convertPipeline(dx9rt::kRenderStateDestBlendAlpha, dx9rt::kBlendZero, mask);
+        technique->overrideObjectPipelineDescription(model, mask);
+        CHECK(state.dst_factor_alpha == SG_BLENDFACTOR_ZERO);
+        effect::RenderState::convertPipeline(dx9rt::kRenderStateAlphaBlendEnable, 0, mask);
+        technique->overrideObjectPipelineDescription(model, mask);
+        CHECK_FALSE(state.enabled);
+        project->overrideOffscreenRenderPass(sg_pass_desc {}, PixelFormat());
+        REQUIRE_FALSE(project->isOffscreenRenderPassActive());
+        REQUIRE(fx->findTechnique(Effect::kPassTypeObject, materials[0], 0, count, model) == technique);
+        technique->overrideObjectPipelineDescription(model, pd);
+        CHECK(blend.src_factor_alpha == SG_BLENDFACTOR_SRC_ALPHA);
+    }
     effect::RenderState::convertPipeline(dx9rt::kRenderStateAlphaBlendEnable, 0, pd);
     technique->overrideObjectPipelineDescription(model, pd);
     CHECK_FALSE(blend.enabled);
@@ -173,6 +207,57 @@ readTextureValuesForTest(sg_image, sg_buffer, void *data, size_t size)
     }
 }
 } /* namespace anonymous */
+
+TEST_CASE("effect_toon_color_uses_the_bound_texture_with_pmx_path_separators", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Model *model = context->createModel();
+    context->m_project->addModel(model);
+    nanoem_rsize_t count = 0;
+    auto materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+    REQUIRE(count == 1);
+    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+    auto *factory = context->m_project->unicodeStringFactory();
+    StringUtils::UnicodeStringScope path(factory);
+    REQUIRE(StringUtils::tryGetString(factory, "textures\\toon.png", path));
+    auto *texture = nanoemMutableModelTextureCreate(model->data(), &status);
+    auto *material = nanoemMutableModelMaterialCreateAsReference(materials[0], &status);
+    nanoemMutableModelTextureSetPath(texture, path.value(), &status);
+    nanoemMutableModelMaterialSetToonShared(material, false);
+    nanoemMutableModelMaterialSetToonTextureObject(material, texture, &status);
+    nanoemMutableModelMaterialDestroy(material);
+    nanoemMutableModelTextureDestroy(texture);
+    REQUIRE(status == NANOEM_STATUS_SUCCESS);
+    model->createAllImages();
+    const nanoem_u8_t pixels[] = { 255, 255, 255, 255, 64, 128, 192, 255 };
+    sg_image_desc desc = {};
+    desc.width = 1;
+    desc.height = 2;
+    SECTION("RGBA8")
+    {
+        desc.pixel_format = SG_PIXELFORMAT_RGBA8;
+    }
+    SECTION("BGRA8")
+    {
+        desc.pixel_format = SG_PIXELFORMAT_BGRA8;
+    }
+    desc.data.subimage[0][0].ptr = pixels;
+    desc.data.subimage[0][0].size = sizeof(pixels);
+    REQUIRE(model->uploadImage("textures/toon.png", desc));
+    Effect *fx = context->createSourceEffect(model, "effects/parameters/material/color.fx", true);
+    REQUIRE(fx);
+    auto *technique = fx->findTechnique(Effect::kPassTypeObject, materials[0], 0, count, model);
+    REQUIRE(technique);
+    auto *pass = technique->execute(model, false);
+    REQUIRE(pass);
+    pass->setMaterialParameters(materials[0]);
+    Effect::PassUniformBufferMap uniforms;
+    fx->getPassUniformBuffer(uniforms);
+    const Vector4 expected =
+        desc.pixel_format == SG_PIXELFORMAT_RGBA8 ? Vector4(64, 128, 192, 255) : Vector4(192, 128, 64, 255);
+    CHECK_THAT(extractVector4(uniforms["P"], "material_toon"), Equals(expected / 255.0f));
+}
 
 TEST_CASE("effect_material_uniforms_follow_pmx_morphs", "[emapp][effect]")
 {
@@ -303,6 +388,36 @@ TEST_CASE("effect_texture_value_reads_each_target_once_and_refreshes_after_frame
     check(5);
     effect->markAllAnimatedImagesUpdatable();
     check(6);
+}
+
+TEST_CASE("effect_shared_technique_recaptures_script_external_after_reset", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    Accessory *accessory = context->createAccessory();
+    project->addAccessory(accessory);
+    Effect *owner = context->createSourceEffect(accessory, "effects/parameters/texture_value.fx", true);
+    REQUIRE(owner);
+    effect::AnnotationMap annotations;
+    annotations["script"].m_string = "RenderColorTarget0=Source;ScriptExternal=Color;RenderColorTarget0=;";
+    effect::Technique technique(owner, "PostEffectTec", annotations, effect::PassList());
+    REQUIRE(technique.hasScriptExternal());
+    // The two prepasses share a technique. The first regular draw consumes its saved cursor.
+    technique.execute(accessory, true);
+    technique.execute(accessory, true);
+    REQUIRE(sg::is_valid(project->scriptExternalRenderPass()));
+    project->beginRenderPass(project->viewportPrimaryPass());
+    technique.execute(accessory, false);
+    CHECK_FALSE(technique.hasNextScriptCommand());
+    technique.resetScriptCommandState();
+    technique.resetScriptExternalColor();
+    project->setCurrentRenderPass(project->viewportPrimaryPass());
+    REQUIRE(sg::is_valid(project->currentRenderPass()));
+    technique.execute(accessory, false);
+    CHECK_FALSE(technique.hasNextScriptCommand());
+    CHECK_FALSE(sg::is_valid(project->currentRenderPass()));
+    CHECK_FALSE(sg::is_valid(project->scriptExternalRenderPass()));
 }
 
 TEST_CASE("effect_material_map_only_masks_builtin_main_in_scene_capture", "[emapp][effect]")
@@ -505,6 +620,51 @@ TEST_CASE("effect_first_external_pass_captures_the_scene", "[emapp][effect]")
     project->setScriptExternalRenderPass(filter, Vector4(1), 1.0f);
     CHECK(project->currentRenderPass().id == filter.id);
     project->resetScriptExternalRenderPass();
+}
+
+TEST_CASE("effect_scene_capture_keeps_viewport_msaa_before_post_processing", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    project->setSampleLevel(2);
+    REQUIRE(project->resetAllPasses());
+    Accessory *accessory = context->createAccessory();
+    project->addAccessory(accessory);
+    Effect *owner = context->createSourceEffect(accessory, "effects/scene-capture.fx", true);
+    REQUIRE(owner);
+    REQUIRE(project->isEffectResolveChainActive());
+    const auto capture = [&](const char *name, bool useViewport) {
+        INFO(name);
+        owner->setRenderTargetDepthStencilImageDescription(String());
+        effect::AnnotationMap annotations;
+        String script("RenderColorTarget0=");
+        script.append(name);
+        script.append(";ScriptExternal=Color;RenderColorTarget0=;");
+        annotations["script"].m_string = script;
+        effect::Technique technique(owner, "Capture", annotations, effect::PassList());
+        technique.execute(accessory, true);
+        const sg_pass scene = project->scriptExternalRenderPass();
+        REQUIRE(sg::is_valid(scene));
+        CHECK(project->currentRenderPass().id == scene.id);
+        CHECK((scene.id == project->viewportPrimaryPass().id) == useViewport);
+        CHECK(project->currentRenderPassPixelFormat().numSamples() == (useViewport ? 4 : 1));
+        project->beginRenderPass(scene);
+        technique.execute(accessory, false);
+        CHECK_FALSE(sg::is_valid(project->scriptExternalRenderPass()));
+    };
+    capture("Scene", true);
+    capture("HalfSize", false);
+    capture("FullPrecision", false);
+    capture("SingleSample", false);
+    Effect::NamedRenderTargetColorImageContainerMap targets;
+    owner->getAllRenderTargetImageContainers(targets);
+    REQUIRE(targets.find("Scene") != targets.end());
+    CHECK(targets["Scene"]->colorImageDescription().sample_count == 1);
+    project->setSampleLevel(0);
+    REQUIRE(project->resetAllPasses());
+    CHECK_FALSE(project->isEffectResolveChainActive());
+    capture("Scene", false);
 }
 
 TEST_CASE("effect_main_visibility_controls_script_order", "[emapp][effect]")

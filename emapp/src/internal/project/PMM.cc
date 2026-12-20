@@ -308,7 +308,7 @@ PMM::Context::EffectMap::attachAllOffscreenRenderTargetAttachmentEffects(
     effect::OffscreenRenderTargetOptionList options;
     effect->getAllOffscreenRenderTargetOptions(options);
     for (const auto &option : options) {
-        const String &name = option.m_name;
+        const String &name = option.m_parameterName;
         const StringMap *selected = nullptr;
         for (const auto &entry : m_offscreenEffectProperties) {
             const char *section = entry.first.c_str();
@@ -318,7 +318,7 @@ PMM::Context::EffectMap::attachAllOffscreenRenderTargetAttachmentEffects(
             }
             const auto owner = entry.second.find("Owner");
             if (owner == entry.second.end()) {
-                if (entry.first == name) {
+                if (entry.first == option.m_name) {
                     selected = &entry.second;
                 }
             }
@@ -330,7 +330,7 @@ PMM::Context::EffectMap::attachAllOffscreenRenderTargetAttachmentEffects(
             }
         }
         if (selected) {
-            attachSection(effect, name, *selected, progress, error);
+            attachSection(effect, option.m_name, *selected, progress, error);
             if (error.hasReason() || error.isCancelled()) {
                 return;
             }
@@ -480,7 +480,8 @@ PMM::Context::EffectMap::compileEffect(
     if (sourceURI.isEmpty() || m_failedSources.find(sourceURI.absolutePath()) != m_failedSources.end()) {
         return nullptr;
     }
-    if (Effect *existing = m_project->findEffect(sourceURI)) {
+    if (Effect *existing = type == effect::kAttachmentTypeNone ? m_project->findReusableActiveEffect(sourceURI)
+                                                              : m_project->findEffect(sourceURI)) {
         return existing;
     }
     Effect *effect = m_project->createEffect();
@@ -1425,6 +1426,32 @@ PMM::Context::loadModel(
         // PMM stores one scale per model. Seeking in a native motion restores it from each keyframe.
         nanoemMutableMotionModelKeyframeSetEdgeScaleFactor(keyframe, edgeScale);
         nanoemMutableMotionModelKeyframeSetVisible(keyframe, nanoemDocumentModelKeyframeIsVisible(ko));
+        nanoem_rsize_t numStates;
+        nanoem_document_model_constraint_state_t *const *states =
+            nanoemDocumentModelKeyframeGetAllModelConstraintStateObjects(ko, &numStates);
+        if (numStates > 0) {
+            /* PMM stores a complete IK table. Replace the enabled defaults from Motion::initialize at frame zero. */
+            nanoem_rsize_t numDefaults;
+            nanoem_motion_model_keyframe_constraint_state_t *const *defaults =
+                nanoemMotionModelKeyframeGetAllConstraintStateObjects(
+                    nanoemMutableMotionModelKeyframeGetOriginObject(keyframe), &numDefaults);
+            while (numDefaults > 0) {
+                auto *state = nanoemMutableMotionModelKeyframeConstraintStateCreateAsReference(
+                    defaults[--numDefaults], status);
+                nanoemMutableMotionModelKeyframeRemoveConstraintState(keyframe, state, status);
+                nanoemMutableMotionModelKeyframeConstraintStateDestroy(state);
+            }
+            for (nanoem_rsize_t j = 0; j < numStates; j++) {
+                if (const nanoem_unicode_string_t *name = nanoemDocumentModelConstraintStateGetName(states[j])) {
+                    auto *state = nanoemMutableMotionModelKeyframeConstraintStateCreateMutable(keyframe, status);
+                    nanoemMutableMotionModelKeyframeConstraintStateSetBoneName(state, name, status);
+                    nanoemMutableMotionModelKeyframeConstraintStateSetEnabled(
+                        state, nanoemDocumentModelConstraintStateIsEnabled(states[j]));
+                    nanoemMutableMotionModelKeyframeAddConstraintState(keyframe, state, status);
+                    nanoemMutableMotionModelKeyframeConstraintStateDestroy(state);
+                }
+            }
+        }
         nanoemMutableMotionModelKeyframeDestroy(keyframe);
     }
     nanoem_document_model_morph_keyframe_t *const *morphKeyframes =

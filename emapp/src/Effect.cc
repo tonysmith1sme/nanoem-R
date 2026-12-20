@@ -2589,7 +2589,7 @@ Effect::generateOffscreenMipmapImagesChain(const effect::OffscreenRenderTargetOp
 {
     const sg_image_desc &colorImageDesc = option.m_colorImageDescription;
     if (colorImageDesc.num_mipmaps > 1 && !sg::is_backend_metal(sg::query_backend())) {
-        const String &name = option.m_name;
+        const String &name = option.m_parameterName;
         OffscreenRenderTargetImageContainerMap::const_iterator it = m_offscreenRenderTargetImages.find(name);
         if (it != m_offscreenRenderTargetImages.end()) {
             SG_PUSH_GROUPF("Effect::generateOffscreenMipmapImagesChain(numImages=%d)", colorImageDesc.num_mipmaps);
@@ -2729,6 +2729,26 @@ Effect::resetPassBindings(const effect::Pass *pass)
     m_globalUniformPtr->m_pixelShaderBuffer.reset();
 }
 
+bool
+Effect::hasPrivateOffscreenTargets() const
+{
+    for (const auto &item : m_offscreenRenderTargetOptions) {
+        if (!m_project->findSharedRenderTargetImageContainer(item.first, this)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void
+Effect::setOffscreenRenderTargetName(const String &parameterName, const String &name)
+{
+    auto it = m_offscreenRenderTargetOptions.find(parameterName);
+    if (it != m_offscreenRenderTargetOptions.end()) {
+        it->second.m_name = name;
+    }
+}
+
 void
 Effect::getAllOffscreenRenderTargetOptions(OffscreenRenderTargetOptionList &value) const
 {
@@ -2737,7 +2757,7 @@ Effect::getAllOffscreenRenderTargetOptions(OffscreenRenderTargetOptionList &valu
                                                         end = m_offscreenRenderTargetOptions.end();
          it != end; ++it) {
         OffscreenRenderTargetOption option = it->second;
-        const String &name = option.m_name;
+        const String &name = option.m_parameterName;
         OffscreenRenderTargetImageContainerMap::const_iterator it2 = m_offscreenRenderTargetImages.find(name);
         const bool found = it2 != m_offscreenRenderTargetImages.end();
         if (found) {
@@ -4884,8 +4904,16 @@ Effect::internalFindTechnique(
                 const bool isEdge = passType == kPassTypeEdge;
                 // MME model color passes inherit source-alpha blending even for opaque PMX
                 // materials: their diffuse texture may mask a second, coplanar layer.
-                desc.colors[0].blend.enabled = (passType == kPassTypeObject || passType == kPassTypeObjectSelfShadow) &&
-                    !m_project->isOffscreenRenderPassActive() && !m_diffuseImageUniforms.empty();
+                sg_blend_state &blend = desc.colors[0].blend;
+                blend = {};
+                blend.enabled = (passType == kPassTypeObject || passType == kPassTypeObjectSelfShadow) &&
+                    !m_diffuseImageUniforms.empty();
+                if (blend.enabled && m_project->isOffscreenRenderPassActive()) {
+                    // Offscreen masks are sampled again. Accumulate coverage as As + Ad * (1 - As)
+                    // so a translucent texel cannot punch a hole in an opaque layer behind it.
+                    blend.src_factor_alpha = SG_BLENDFACTOR_ONE;
+                    blend.dst_factor_alpha = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+                }
                 if (isEdge) {
                     Model::setEdgePipelineDescription(desc);
                     desc.cull_mode = SG_CULLMODE_FRONT;
@@ -6436,6 +6464,33 @@ Effect::resetRenderPass(const IDrawable *drawable)
         return active;
     }
     return plan.m_handle;
+}
+
+sg_pass
+Effect::scriptExternalScenePass(sg_pass destination) const NANOEM_DECL_NOEXCEPT
+{
+    // Only the first ScriptExternal receives geometry. Its private screen texture
+    // remains single-sampled and receives the resolved scene in ScriptExternal::blit.
+    if (m_scriptOrder != kScriptOrderTypePostProcess || sg::is_valid(m_project->scriptExternalRenderPass()) ||
+        !m_project->isEffectResolveChainActive() || isMetalEffectResourceConstrained()) {
+        return destination;
+    }
+    const auto &target = m_currentNamedPrimaryRenderTargetColorImageDescription;
+    const auto it = m_parameters.find(target.first);
+    if (it == m_parameters.end() || it->second.m_shared ||
+        !it->second.m_annotations.triBooleanAnnotation(kAntiAliasKeyLiteral, 1) ||
+        m_project->findSharedRenderTargetImageContainer(target.first, nullptr)) {
+        return destination;
+    }
+    const sg_image_desc &desc = target.second;
+    const Vector2UI16 size(m_project->deviceScaleViewportPrimaryImageSize());
+    const sg_pixel_format format = m_project->viewportPixelFormat();
+    const bool compatible = desc.pixel_format == format ||
+        (desc.pixel_format == SG_PIXELFORMAT_RGBA8 && format == SG_PIXELFORMAT_BGRA8) ||
+        (desc.pixel_format == SG_PIXELFORMAT_BGRA8 && format == SG_PIXELFORMAT_RGBA8);
+    return compatible && desc.width == size.x && desc.height == size.y && desc.sample_count == 1
+        ? m_project->viewportPrimaryPass()
+        : destination;
 }
 
 void

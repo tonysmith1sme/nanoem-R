@@ -14,8 +14,10 @@
 #include "emapp/ILight.h"
 #include "emapp/Model.h"
 #include "emapp/PhysicsEngine.h"
+#include "emapp/Progress.h"
 #include "emapp/StringUtils.h"
 #include "emapp/internal/project/PMM.h"
+#include "emapp/model/Constraint.h"
 #include "emapp/model/Material.h"
 #include "nanoem/ext/mutable.h"
 
@@ -210,6 +212,70 @@ TEST_CASE("project_load_pmm_bone_physics_preserves_enabled_and_disabled", "[emap
         REQUIRE(count > 0);
         for (nanoem_rsize_t i = 0; i < count; i++) {
             CHECK((nanoemMotionBoneKeyframeIsPhysicsSimulationEnabled(frames[i]) != 0) == enabled);
+        }
+    }
+}
+
+TEST_CASE("project_load_pmm_restores_ik_switches_at_model_keyframes", "[emapp][project]")
+{
+    TestScope scope;
+    Error error;
+    const URI uri = URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/model-ik.pmm");
+    ByteArray bytes;
+    nanoem_rsize_t count;
+    {
+        ProjectPtr context = scope.createProject();
+        Project *project = context->m_project;
+        project->setFileURI(uri);
+        Model *model = context->createModel();
+        project->addModel(model);
+        auto *motion = project->resolveMotion(model)->data();
+        auto *initial = nanoemMotionFindModelKeyframeObject(motion, 0);
+        auto states = nanoemMotionModelKeyframeGetAllConstraintStateObjects(initial, &count);
+        REQUIRE(count >= 2);
+        nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+        auto *mutableMotion = nanoemMutableMotionCreateAsReference(motion, &status);
+        auto *next = nanoemMutableMotionModelKeyframeCreate(motion, &status);
+        nanoemMutableMotionModelKeyframeSetVisible(next, true);
+        for (nanoem_rsize_t i = 0; i < count; i++) {
+            auto *state = nanoemMutableMotionModelKeyframeConstraintStateCreateAsReference(states[i], &status);
+            nanoemMutableMotionModelKeyframeConstraintStateSetEnabled(state, i % 2 != 0);
+            nanoemMutableMotionModelKeyframeConstraintStateDestroy(state);
+            auto *other = nanoemMutableMotionModelKeyframeConstraintStateCreateMutable(next, &status);
+            nanoemMutableMotionModelKeyframeConstraintStateSetBoneName(
+                other, nanoemMotionModelKeyframeConstraintStateGetBoneName(states[i]), &status);
+            nanoemMutableMotionModelKeyframeConstraintStateSetEnabled(other, i % 2 == 0);
+            nanoemMutableMotionModelKeyframeAddConstraintState(next, other, &status);
+            nanoemMutableMotionModelKeyframeConstraintStateDestroy(other);
+        }
+        nanoemMutableMotionAddModelKeyframe(mutableMotion, next, 10, &status);
+        nanoemMutableMotionModelKeyframeDestroy(next);
+        nanoemMutableMotionDestroy(mutableMotion);
+        REQUIRE(status == NANOEM_STATUS_SUCCESS);
+        internal::project::PMM pmm(project);
+        REQUIRE(pmm.save(bytes, error));
+    }
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    project->setFileURI(uri);
+    internal::project::PMM pmm(project);
+    REQUIRE(pmm.load(bytes.data(), bytes.size(), error, nullptr));
+    REQUIRE(project->allModels()->size() == 1);
+    Model *model = project->allModels()->front();
+    auto *motion = project->resolveMotion(model)->data();
+    for (nanoem_frame_index_t frame : { 0, 10, 5 }) {
+        project->seek(frame, true);
+        auto *keyframe = nanoemMotionFindModelKeyframeObject(motion, frame == 10 ? 10 : 0);
+        nanoem_rsize_t numStates;
+        auto states = nanoemMotionModelKeyframeGetAllConstraintStateObjects(keyframe, &numStates);
+        REQUIRE(numStates == count);
+        for (nanoem_rsize_t i = 0; i < numStates; i++) {
+            const bool enabled = frame == 10 ? i % 2 == 0 : i % 2 != 0;
+            CHECK((nanoemMotionModelKeyframeConstraintStateIsEnabled(states[i]) != 0) == enabled);
+            const auto *name = nanoemMotionModelKeyframeConstraintStateGetBoneName(states[i]);
+            const auto *constraint = model::Constraint::cast(model->findConstraint(name));
+            REQUIRE(constraint);
+            CHECK(constraint->isEnabled() == enabled);
         }
     }
 }
@@ -763,6 +829,95 @@ TEST_CASE("project_load_pmm_resolves_mixed_encodings_per_emm_material_path", "[e
     }
 }
 #endif
+
+TEST_CASE("project_load_pmm_keeps_repeated_offscreen_owners_independent", "[emapp][project][effect]")
+{
+    TestScope scope;
+    Error error;
+    const URI uri = URI::createFromFilePath(NANOEM_TEST_OUTPUT_PATH "/two-owners.pmm");
+    ByteArray bytes;
+    const char emm[] = "[Object]\nAcs1=" NANOEM_TEST_FIXTURE_PATH "/test.x\n"
+                       "Acs2=" NANOEM_TEST_FIXTURE_PATH "/test.x\nPmd3=" NANOEM_TEST_FIXTURE_PATH "/test.pmx\n"
+                       "[Effect]\nAcs1=two-owners.fx\nAcs2=two-owners.fx\nPmd3=none\n"
+                       "[Effect@Mask(1)]\nOwner=Acs2\nPmd3=none\n"
+                       "[Effect@Mask]\nOwner=Acs1\nPmd3=none\nPmd3.show=false\nPmd3[0].show=false\n";
+    const char source[] = "texture2D Mask: OFFSCREENRENDERTARGET < string DefaultEffect=\"self=hide;*=none;\"; >;\n"
+                          "sampler2D s = sampler_state { Texture = <Mask>; };\n"
+                          "float4 vs(float4 p:POSITION):POSITION{return p;}\n"
+                          "float4 ps():COLOR0{return tex2D(s, float2(0,0));}\n"
+                          "technique T{pass P{VertexShader=compile vs_3_0 vs();PixelShader=compile ps_3_0 ps();}}";
+    StringList files;
+    auto write = [&](const char *name, const void *data, size_t size) {
+        String path(NANOEM_TEST_OUTPUT_PATH "/");
+        path.append(name);
+        FileWriterScope writer;
+        REQUIRE(writer.open(URI::createFromFilePath(path), error));
+        FileUtils::write(writer.writer(), data, size, error);
+        writer.commit(error);
+        REQUIRE_FALSE(error.hasReason());
+        files.push_back(path);
+        return URI::createFromFilePath(path);
+    };
+    {
+        ProjectPtr context = scope.createProject();
+        Project *project = context->m_project;
+        project->setFileURI(uri);
+        for (int i = 0; i < 2; ++i) {
+            project->addAccessory(context->createAccessory());
+        }
+        project->addModel(context->createModel());
+        write("two-owners.emm", emm, sizeof(emm) - 1);
+        write("two-owners.fx", source, sizeof(source) - 1);
+        internal::project::PMM pmm(project);
+        REQUIRE(pmm.save(bytes, error));
+    }
+    {
+        ProjectPtr context = scope.createProject();
+        Project *project = context->m_project;
+        project->setFileURI(uri);
+        internal::project::PMM pmm(project);
+        REQUIRE(pmm.load(bytes.data(), bytes.size(), error, nullptr));
+        REQUIRE(project->effectErrors().empty());
+        REQUIRE(project->allAccessories()->size() == 2);
+        REQUIRE(project->allModels()->size() == 1);
+        Accessory *first = project->allAccessories()->front(), *second = project->allAccessories()->back();
+        Model *model = project->allModels()->front();
+        nanoem_rsize_t count = 0;
+        auto materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+        REQUIRE(count == 1);
+        model::Material *material = model::Material::cast(materials[0]);
+        REQUIRE(material);
+        auto check = [&]() {
+            Effect *a = project->resolveEffect(first), *b = project->resolveEffect(second);
+            REQUIRE(a);
+            REQUIRE(b);
+            REQUIRE(a != b);
+            effect::OffscreenRenderTargetOptionList left, right;
+            a->getAllOffscreenRenderTargetOptions(left);
+            b->getAllOffscreenRenderTargetOptions(right);
+            REQUIRE(left.size() == 1);
+            REQUIRE(right.size() == 1);
+            CHECK(left.front().m_name == String("Mask"));
+            CHECK(right.front().m_name == String("Mask(1)"));
+            CHECK(left.front().m_colorImage.id != right.front().m_colorImage.id);
+            CHECK_FALSE(model->isOffscreenPassiveRenderTargetEffectEnabled("Mask"));
+            CHECK(model->isOffscreenPassiveRenderTargetEffectEnabled("Mask(1)"));
+            CHECK_FALSE(material->effectBinding("Mask").m_enabled);
+            CHECK(material->effectBinding("Mask(1)").m_enabled);
+        };
+        check();
+        Progress progress(project, 0);
+        REQUIRE(project->reloadDrawableEffect(second, progress, error));
+        check();
+        project->releaseAllOffscreenRenderTarget(project->resolveEffect(second));
+        CHECK_FALSE(model->findOffscreenPassiveRenderTargetEffect("Mask(1)"));
+        CHECK(model->findOffscreenPassiveRenderTargetEffect("Mask"));
+        CHECK_FALSE(material->effectBinding("Mask").m_enabled);
+    }
+    for (const String &file : files) {
+        scope.deleteFile(file.c_str());
+    }
+}
 
 TEST_CASE("project_load_pmm_continues_after_an_invalid_effect_constructor", "[emapp][project][effect]")
 {

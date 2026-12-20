@@ -14,6 +14,7 @@
 nanoem_pragma_diagnostics_push()
 nanoem_pragma_diagnostics_ignore_clang_gcc("-Wunused-function")
 KHASH_SET_INIT_INT64(frame_index_set)
+KHASH_MAP_INIT_INT(document_keyframe_index, nanoem_rsize_t)
 nanoem_pragma_diagnostics_pop()
 
 nanoem_document_outside_parent_t *
@@ -2050,6 +2051,62 @@ nanoemDocumentModelParsePMMv2(nanoem_document_model_t *model, nanoem_buffer_t *b
 
 #undef nanoem_document_parse_check
 
+/* MMD can leave gaps in the serialized IDs after deleting keys. The document
+ * API and mutable keyframe operations use dense array offsets for both links. */
+static nanoem_document_base_keyframe_t *
+nanoemDocumentModelGetTrackKeyframe(nanoem_document_model_t *model, nanoem_bool_t bone, nanoem_rsize_t i)
+{
+    return bone ? &model->all_bone_keyframes_ptr[i]->base : &model->all_morph_keyframes_ptr[i]->base;
+}
+
+static void
+nanoemDocumentModelNormalizeTrackLinks(nanoem_document_model_t *model, nanoem_bool_t bone, nanoem_status_t *status)
+{
+    const nanoem_rsize_t count = bone ? model->num_all_bone_keyframes : model->num_all_morph_keyframes;
+    nanoem_rsize_t i;
+    nanoem_document_base_keyframe_t *key;
+    kh_document_keyframe_index_t *indices;
+    khiter_t it;
+    int ret;
+    if (nanoem_status_ptr_has_error(status)) {
+        return;
+    }
+    for (i = 0; i < count && nanoemDocumentModelGetTrackKeyframe(model, bone, i)->object_index == (int) i; i++) {
+    }
+    if (i == count) {
+        return;
+    }
+    indices = kh_init_document_keyframe_index();
+    if (!indices) {
+        nanoem_status_ptr_assign(status, NANOEM_STATUS_ERROR_MALLOC_FAILED);
+        return;
+    }
+    for (i = 0; i < count; i++) {
+        key = nanoemDocumentModelGetTrackKeyframe(model, bone, i);
+        it = kh_put_document_keyframe_index(indices, key->object_index, &ret);
+        if (ret < 0) {
+            nanoem_status_ptr_assign(status, NANOEM_STATUS_ERROR_MALLOC_FAILED);
+            kh_destroy_document_keyframe_index(indices);
+            return;
+        }
+        if (ret == 0) {
+            /* Ambiguous IDs cannot be remapped. Keep the original positional links. */
+            kh_destroy_document_keyframe_index(indices);
+            return;
+        }
+        kh_val(indices, it) = i;
+    }
+    for (i = 0; i < count; i++) {
+        key = nanoemDocumentModelGetTrackKeyframe(model, bone, i);
+        it = kh_get_document_keyframe_index(indices, (khint32_t) key->previous_keyframe_index);
+        key->previous_keyframe_index = it != kh_end(indices) ? kh_val(indices, it) : 0;
+        it = kh_get_document_keyframe_index(indices, (khint32_t) key->next_keyframe_index);
+        key->next_keyframe_index = it != kh_end(indices) ? kh_val(indices, it) : 0;
+        key->object_index = (int) i;
+    }
+    kh_destroy_document_keyframe_index(indices);
+}
+
 void
 nanoemDocumentModelParse(nanoem_document_model_t *model, nanoem_buffer_t *buffer, nanoem_status_t *status)
 {
@@ -2078,6 +2135,7 @@ nanoemDocumentModelParse(nanoem_document_model_t *model, nanoem_buffer_t *buffer
                 nanoem_crt_memcpy(model->all_bone_keyframes_ptr, model->initial_bone_keyframes, sizeof(*model->all_bone_keyframes_ptr) * model->num_initial_bone_keyframes);
                 nanoem_crt_memcpy(model->all_bone_keyframes_ptr + model->num_initial_bone_keyframes, model->bone_keyframes, sizeof(*model->all_bone_keyframes_ptr) * model->num_bone_keyframes);
                 model->num_all_bone_keyframes = num_all_keyframes;
+                nanoemDocumentModelNormalizeTrackLinks(model, nanoem_true, status);
             }
         }
         num_all_keyframes = model->num_initial_morph_keyframes + model->num_morph_keyframes;
@@ -2087,6 +2145,7 @@ nanoemDocumentModelParse(nanoem_document_model_t *model, nanoem_buffer_t *buffer
                 nanoem_crt_memcpy(model->all_morph_keyframes_ptr, model->initial_morph_keyframes, sizeof(*model->all_morph_keyframes_ptr) * model->num_initial_morph_keyframes);
                 nanoem_crt_memcpy(model->all_morph_keyframes_ptr + model->num_initial_morph_keyframes, model->morph_keyframes, sizeof(*model->all_morph_keyframes_ptr) * model->num_morph_keyframes);
                 model->num_all_morph_keyframes = num_all_keyframes;
+                nanoemDocumentModelNormalizeTrackLinks(model, nanoem_false, status);
             }
         }
     }
@@ -3876,19 +3935,22 @@ nanoemMutableDocumentModelKeyframeSetConstraintEnabled(nanoem_mutable_document_m
         parent_model = keyframe->base.parent.model;
         index = nanoemMutableDocumentModelResolveConstraintBoneId(parent_model, name, status);
         if (index != NANOEM_RSIZE_MAX) {
-            if (index >= origin_keyframe->num_constraint_states) {
-                constraint_states = (nanoem_document_model_constraint_state_t **) nanoemMutableObjectArrayResize(origin_keyframe->constraint_states, &keyframe->num_allocated_constraint_states, &origin_keyframe->num_constraint_states, status);
-                if (nanoem_is_not_null(constraint_states)) {
-                    origin_model = nanoemMutableDocumentModelGetOrigin(parent_model);
-                    constraint_state = nanoemDocumentModelConstraintStateCreate(origin_model, status);
-                    if (nanoem_is_not_null(constraint_state)) {
-                        constraint_states[index] = constraint_state;
-                    }
+            origin_model = nanoemMutableDocumentModelGetOrigin(parent_model);
+            while (index >= origin_keyframe->num_constraint_states) {
+                constraint_state = nanoemDocumentModelConstraintStateCreate(origin_model, status);
+                if (nanoem_is_null(constraint_state)) {
+                    return;
                 }
+                constraint_state->base.index = (int) origin_keyframe->num_constraint_states;
+                constraint_states = (nanoem_document_model_constraint_state_t **) nanoemMutableObjectArrayResize(origin_keyframe->constraint_states, &keyframe->num_allocated_constraint_states, &origin_keyframe->num_constraint_states, status);
+                if (nanoem_is_null(constraint_states)) {
+                    nanoemDocumentModelConstraintStateDestroy(constraint_state);
+                    return;
+                }
+                origin_keyframe->constraint_states = constraint_states;
+                constraint_states[origin_keyframe->num_constraint_states - 1] = constraint_state;
             }
-            else {
-                origin_keyframe->constraint_states[index]->enabled = value;
-            }
+            origin_keyframe->constraint_states[index]->enabled = value;
         }
     }
     else {
@@ -4646,6 +4708,7 @@ nanoemMutableDocumentModelAddModelKeyframeObject(nanoem_mutable_document_model_t
                         src_state = origin_keyframe->constraint_states[i];
                         dst_state = nanoemDocumentModelConstraintStateCreate(origin_model, status);
                         if (nanoem_is_not_null(dst_state)) {
+                            dst_state->base.index = (int) i;
                             dst_state->enabled = src_state->enabled;
                             initial_keyframe->constraint_states[i] = dst_state;
                         }

@@ -1615,9 +1615,11 @@ configurePointSizeAssignment(ParserContext &parser, Fx9__Effect__Pass *message)
 static void
 configurePixelShaderOutputState(ParserContext &parser, Fx9__Effect__Pass *message)
 {
-    bool alphaTestEnabled = false;
-    uint32_t alphaTestReference = 0;
-    uint32_t alphaTestCompareFunc = 8 /* D3DCMP_ALWAYS */;
+    // MMD sets these before MME begins a pass. AlphaBlendEnable is independent:
+    // even an unblended fullscreen pass must reject transparent mask texels.
+    bool alphaTestEnabled = true;
+    uint32_t alphaTestReference = 1;
+    uint32_t alphaTestCompareFunc = 7 /* D3DCMP_GREATEREQUAL */;
     bool srgbWriteEnabled = false;
     for (size_t i = 0, numStates = message->n_render_states; i < numStates; i++) {
         const Fx9__Effect__RenderState *state = message->render_states[i];

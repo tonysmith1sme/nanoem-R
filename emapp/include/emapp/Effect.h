@@ -130,6 +130,8 @@ public:
     const effect::RenderTargetColorImageContainer *searchRenderTargetColorImageContainer(
         const IDrawable *drawable, sg_image value) const NANOEM_DECL_NOEXCEPT;
     bool hasOffscreenTargets() const NANOEM_DECL_NOEXCEPT { return !m_offscreenRenderTargetOptions.empty(); }
+    bool hasPrivateOffscreenTargets() const;
+    void setOffscreenRenderTargetName(const String &parameterName, const String &name);
     void getAllOffscreenRenderTargetOptions(effect::OffscreenRenderTargetOptionList &value) const;
     void getAllRenderTargetImageContainers(NamedRenderTargetColorImageContainerMap &value) const;
     void getAllUIWidgetParameters(effect::UIWidgetParameterList &value);
@@ -174,6 +176,7 @@ public:
     void setRenderTargetColorImageDescription(const IDrawable *drawable, size_t renderTargetIndex, const String &value);
     void setRenderTargetDepthStencilImageDescription(const String &value);
     sg_pass resetRenderPass(const IDrawable *drawable);
+    sg_pass scriptExternalScenePass(sg_pass destination) const NANOEM_DECL_NOEXCEPT;
     void drawSceneRenderPass(
         const IDrawable *drawable, effect::Pass *pass, sg_pipeline_desc &pd, sg_bindings &bindings);
     void drawGeometryRenderPass(const IDrawable *drawable, effect::Pass *pass, int offset, int numIndices,
