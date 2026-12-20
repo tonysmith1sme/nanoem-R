@@ -4904,8 +4904,16 @@ Effect::internalFindTechnique(
                 const bool isEdge = passType == kPassTypeEdge;
                 // MME model color passes inherit source-alpha blending even for opaque PMX
                 // materials: their diffuse texture may mask a second, coplanar layer.
-                desc.colors[0].blend.enabled = (passType == kPassTypeObject || passType == kPassTypeObjectSelfShadow) &&
-                    !m_project->isOffscreenRenderPassActive() && !m_diffuseImageUniforms.empty();
+                sg_blend_state &blend = desc.colors[0].blend;
+                blend = {};
+                blend.enabled = (passType == kPassTypeObject || passType == kPassTypeObjectSelfShadow) &&
+                    !m_diffuseImageUniforms.empty();
+                if (blend.enabled && m_project->isOffscreenRenderPassActive()) {
+                    // Offscreen masks are sampled again. Accumulate coverage as As + Ad * (1 - As)
+                    // so a translucent texel cannot punch a hole in an opaque layer behind it.
+                    blend.src_factor_alpha = SG_BLENDFACTOR_ONE;
+                    blend.dst_factor_alpha = SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+                }
                 if (isEdge) {
                     Model::setEdgePipelineDescription(desc);
                     desc.cull_mode = SG_CULLMODE_FRONT;

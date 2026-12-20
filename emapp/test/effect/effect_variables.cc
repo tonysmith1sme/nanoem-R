@@ -74,6 +74,39 @@ TEST_CASE("effect_model_texture_inherits_alpha_blending", "[emapp][effect]")
     CHECK(blend.enabled);
     CHECK(blend.src_factor_rgb == SG_BLENDFACTOR_SRC_ALPHA);
     CHECK(blend.dst_factor_rgb == SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
+    SECTION("offscreen masks retain the coverage of opaque layers behind translucent texels")
+    {
+        sg_pass_desc pass = {};
+        const sg_pass viewport = project->viewportPrimaryPass();
+        REQUIRE(project->getRenderPassDescription(viewport, pass));
+        project->overrideOffscreenRenderPass(pass, project->findRenderPassPixelFormat(viewport, 1));
+        REQUIRE(project->isOffscreenRenderPassActive());
+        REQUIRE(fx->findTechnique(Effect::kPassTypeObjectSelfShadow, materials[0], 0, count, model) == technique);
+        effect::PipelineDescriptor mask;
+        technique->overrideObjectPipelineDescription(model, mask);
+        const sg_blend_state &state = mask.m_body.colors[0].blend;
+        CHECK(state.enabled);
+        CHECK(state.src_factor_rgb == SG_BLENDFACTOR_SRC_ALPHA);
+        CHECK(state.dst_factor_rgb == SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
+        CHECK(state.src_factor_alpha == SG_BLENDFACTOR_ONE);
+        CHECK(state.dst_factor_alpha == SG_BLENDFACTOR_ONE_MINUS_SRC_ALPHA);
+        effect::RenderState::convertPipeline(dx9rt::kRenderStateSeparateAlphaBlendEnable, 0, mask);
+        technique->overrideObjectPipelineDescription(model, mask);
+        CHECK(state.src_factor_alpha == state.src_factor_rgb);
+        CHECK(state.dst_factor_alpha == state.dst_factor_rgb);
+        effect::RenderState::convertPipeline(dx9rt::kRenderStateSeparateAlphaBlendEnable, 1, mask);
+        effect::RenderState::convertPipeline(dx9rt::kRenderStateDestBlendAlpha, dx9rt::kBlendZero, mask);
+        technique->overrideObjectPipelineDescription(model, mask);
+        CHECK(state.dst_factor_alpha == SG_BLENDFACTOR_ZERO);
+        effect::RenderState::convertPipeline(dx9rt::kRenderStateAlphaBlendEnable, 0, mask);
+        technique->overrideObjectPipelineDescription(model, mask);
+        CHECK_FALSE(state.enabled);
+        project->overrideOffscreenRenderPass(sg_pass_desc {}, PixelFormat());
+        REQUIRE_FALSE(project->isOffscreenRenderPassActive());
+        REQUIRE(fx->findTechnique(Effect::kPassTypeObject, materials[0], 0, count, model) == technique);
+        technique->overrideObjectPipelineDescription(model, pd);
+        CHECK(blend.src_factor_alpha == SG_BLENDFACTOR_SRC_ALPHA);
+    }
     effect::RenderState::convertPipeline(dx9rt::kRenderStateAlphaBlendEnable, 0, pd);
     technique->overrideObjectPipelineDescription(model, pd);
     CHECK_FALSE(blend.enabled);
