@@ -17,6 +17,7 @@
 #include "emapp/Progress.h"
 #include "emapp/StringUtils.h"
 #include "emapp/internal/project/PMM.h"
+#include "emapp/model/Constraint.h"
 #include "emapp/model/Material.h"
 #include "nanoem/ext/mutable.h"
 
@@ -211,6 +212,70 @@ TEST_CASE("project_load_pmm_bone_physics_preserves_enabled_and_disabled", "[emap
         REQUIRE(count > 0);
         for (nanoem_rsize_t i = 0; i < count; i++) {
             CHECK((nanoemMotionBoneKeyframeIsPhysicsSimulationEnabled(frames[i]) != 0) == enabled);
+        }
+    }
+}
+
+TEST_CASE("project_load_pmm_restores_ik_switches_at_model_keyframes", "[emapp][project]")
+{
+    TestScope scope;
+    Error error;
+    const URI uri = URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/model-ik.pmm");
+    ByteArray bytes;
+    nanoem_rsize_t count;
+    {
+        ProjectPtr context = scope.createProject();
+        Project *project = context->m_project;
+        project->setFileURI(uri);
+        Model *model = context->createModel();
+        project->addModel(model);
+        auto *motion = project->resolveMotion(model)->data();
+        auto *initial = nanoemMotionFindModelKeyframeObject(motion, 0);
+        auto states = nanoemMotionModelKeyframeGetAllConstraintStateObjects(initial, &count);
+        REQUIRE(count >= 2);
+        nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+        auto *mutableMotion = nanoemMutableMotionCreateAsReference(motion, &status);
+        auto *next = nanoemMutableMotionModelKeyframeCreate(motion, &status);
+        nanoemMutableMotionModelKeyframeSetVisible(next, true);
+        for (nanoem_rsize_t i = 0; i < count; i++) {
+            auto *state = nanoemMutableMotionModelKeyframeConstraintStateCreateAsReference(states[i], &status);
+            nanoemMutableMotionModelKeyframeConstraintStateSetEnabled(state, i % 2 != 0);
+            nanoemMutableMotionModelKeyframeConstraintStateDestroy(state);
+            auto *other = nanoemMutableMotionModelKeyframeConstraintStateCreateMutable(next, &status);
+            nanoemMutableMotionModelKeyframeConstraintStateSetBoneName(
+                other, nanoemMotionModelKeyframeConstraintStateGetBoneName(states[i]), &status);
+            nanoemMutableMotionModelKeyframeConstraintStateSetEnabled(other, i % 2 == 0);
+            nanoemMutableMotionModelKeyframeAddConstraintState(next, other, &status);
+            nanoemMutableMotionModelKeyframeConstraintStateDestroy(other);
+        }
+        nanoemMutableMotionAddModelKeyframe(mutableMotion, next, 10, &status);
+        nanoemMutableMotionModelKeyframeDestroy(next);
+        nanoemMutableMotionDestroy(mutableMotion);
+        REQUIRE(status == NANOEM_STATUS_SUCCESS);
+        internal::project::PMM pmm(project);
+        REQUIRE(pmm.save(bytes, error));
+    }
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    project->setFileURI(uri);
+    internal::project::PMM pmm(project);
+    REQUIRE(pmm.load(bytes.data(), bytes.size(), error, nullptr));
+    REQUIRE(project->allModels()->size() == 1);
+    Model *model = project->allModels()->front();
+    auto *motion = project->resolveMotion(model)->data();
+    for (nanoem_frame_index_t frame : { 0, 10, 5 }) {
+        project->seek(frame, true);
+        auto *keyframe = nanoemMotionFindModelKeyframeObject(motion, frame == 10 ? 10 : 0);
+        nanoem_rsize_t numStates;
+        auto states = nanoemMotionModelKeyframeGetAllConstraintStateObjects(keyframe, &numStates);
+        REQUIRE(numStates == count);
+        for (nanoem_rsize_t i = 0; i < numStates; i++) {
+            const bool enabled = frame == 10 ? i % 2 == 0 : i % 2 != 0;
+            CHECK((nanoemMotionModelKeyframeConstraintStateIsEnabled(states[i]) != 0) == enabled);
+            const auto *name = nanoemMotionModelKeyframeConstraintStateGetBoneName(states[i]);
+            const auto *constraint = model::Constraint::cast(model->findConstraint(name));
+            REQUIRE(constraint);
+            CHECK(constraint->isEnabled() == enabled);
         }
     }
 }
