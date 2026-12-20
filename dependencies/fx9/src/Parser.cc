@@ -824,8 +824,7 @@ ParserContext::ParserContext(HlslParseContext *context, const TString &filename,
         std::make_pair(EbvPointSize, std::make_pair(EvqPointSize, EbvPointSize)));
     m_vertexShadreBuiltInVariableConversions.insert(
         std::make_pair(EbvClipVertex, std::make_pair(EvqClipVertex, EbvVertex)));
-    m_vertexShadreBuiltInVariableConversions.insert(
-        std::make_pair(EbvColor, std::make_pair(EvqFragColor, EbvFragColor)));
+    // Vertex COLOR is a varying. Only the pixel stage writes the fragment color.
     m_pixelShaderBuiltInVariableConversions.insert(std::make_pair(EbvFragCoord, EvqFragCoord));
     m_pixelShaderBuiltInVariableConversions.insert(std::make_pair(EbvColor, EvqFragColor));
     m_pixelShaderBuiltInVariableConversions.insert(std::make_pair(EbvFrontColor, EvqFragColor));

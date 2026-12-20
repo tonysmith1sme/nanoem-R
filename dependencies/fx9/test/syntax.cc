@@ -539,8 +539,23 @@ technique T { pass P { VertexShader = compile vs_3_0 vs(); PixelShader = compile
     INFO(product.sink.info);
     REQUIRE(compiled);
     REQUIRE(product.hasAllPassCompiled());
-    const std::string data(product.message.begin(), product.message.end());
-    CHECK(data.find("v_color0") != std::string::npos);
+    auto release = [](Fx9__Effect__Effect *effect) { fx9__effect__effect__free_unpacked(effect, nullptr); };
+    std::unique_ptr<Fx9__Effect__Effect, decltype(release)> effect(
+        fx9__effect__effect__unpack(nullptr, product.message.size(), product.message.data()), release);
+    REQUIRE(effect);
+    REQUIRE(effect->n_techniques == 1);
+    REQUIRE(effect->techniques[0]->n_passes == 1);
+    const auto *pass = effect->techniques[0]->passes[0];
+    REQUIRE(pass->vertex_shader);
+    REQUIRE(pass->pixel_shader);
+    const bool hlsl = language == Compiler::kLanguageTypeHLSL;
+    const std::string vs(hlsl ? pass->vertex_shader->hlsl : pass->vertex_shader->msl);
+    const std::string ps(hlsl ? pass->pixel_shader->hlsl : pass->pixel_shader->msl);
+    INFO(vs);
+    CHECK(vs.find("gl_Position = vs_output_t.pos") != std::string::npos);
+    CHECK(vs.find("gl_Position = vs_output_t.tint") == std::string::npos);
+    CHECK(vs.find("v_color0 = vs_output_t.tint") != std::string::npos);
+    CHECK(ps.find("v_color0") != std::string::npos);
 }
 
 TEST_CASE("fx9 pads integer vertex outputs without floating constants", "[fx9][varying]")
