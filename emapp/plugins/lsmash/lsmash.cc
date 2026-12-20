@@ -521,7 +521,7 @@ struct LSmashEncoder {
         m_videoSummary = reinterpret_cast<lsmash_video_summary_t *>(lsmash_create_summary(LSMASH_SUMMARY_TYPE_VIDEO));
         m_videoSummary->sample_type = QT_CODEC_TYPE_RAW_VIDEO;
         m_videoSummary->depth = QT_VIDEO_DEPTH_COLOR_24;
-        const char name[sizeof(m_videoSummary->compressorname)] = "nanoem L-Smash plugin";
+        const char name[sizeof(m_videoSummary->compressorname)] = "nanoem-R L-Smash plugin";
         m_videoSummary->compressorname[0] = static_cast<nanoem_u8_t>(sizeof(name) - 1);
         memcpy(m_videoSummary->compressorname + 1, name, sizeof(m_videoSummary->compressorname) - 1);
     }

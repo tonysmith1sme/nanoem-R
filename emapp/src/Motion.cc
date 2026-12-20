@@ -2265,7 +2265,7 @@ Motion::internalSave(nanoem_mutable_motion_t *mutableMotion, IWriter *writer, Er
     }
     char dateTimeBuffer[32];
     StringUtils::formatDateTimeUTC(dateTimeBuffer, sizeof(dateTimeBuffer), "%Y-%m-%dT%H:%M:%SZ");
-    nanoemMutableMotionSetAnnotation(mutableMotion, "generator.name", "nanoem", &status);
+    nanoemMutableMotionSetAnnotation(mutableMotion, "generator.name", "nanoem-R", &status);
     nanoemMutableMotionSetAnnotation(mutableMotion, "generator.version", nanoemGetVersionString(), &status);
     const char *dateTimeCreated = nanoemMotionGetAnnotation(m_opaque, "datetime.created");
     nanoemMutableMotionSetAnnotation(

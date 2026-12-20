@@ -171,7 +171,7 @@ Archive::save(ISeekableWriter *writer, Error &error)
             Archiver::Entry entry;
             ByteArray bytes;
             entry.m_path = kManifestEntryPath;
-            native.setAnnotation("generator.name", "nanoem");
+            native.setAnnotation("generator.name", "nanoem-R");
             native.setAnnotation("generator.version", nanoemGetVersionString());
             native.setAnnotation("generator.archive.filename", m_fileURI.lastPathComponent());
             native.save(bytes, Native::kFileTypeArchive, error);
