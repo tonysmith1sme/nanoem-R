@@ -254,9 +254,12 @@ Technique::ScriptExternal::~ScriptExternal() NANOEM_DECL_NOEXCEPT
 }
 
 void
-Technique::ScriptExternal::save(const IDrawable *drawable, const char *name)
+Technique::ScriptExternal::save(const IDrawable *drawable, bool captureScene)
 {
     Effect *effect = m_techniquePtr->effect();
+    char name[Inline::kMarkerStringLength];
+    StringUtils::format(name, sizeof(name), "%s/%s/ScriptExternalColor", effect->nameConstString(),
+        m_techniquePtr->nameConstString());
     Project *project = effect->project();
     sg_pass pass = effect->resetRenderPass(drawable);
     m_destinationPass = pass;
@@ -268,7 +271,9 @@ Technique::ScriptExternal::save(const IDrawable *drawable, const char *name)
     }
     SG_PUSH_GROUPF("Technique::ScriptExternal::save(pass=%s)", project->findRenderPassName(pass));
     project->setRenderPassName(pass, name);
-    project->setScriptExternalRenderPass(pass, effect->clearColor(), effect->clearDepth());
+    if (captureScene) {
+        project->setScriptExternalRenderPass(pass, effect->clearColor(), effect->clearDepth());
+    }
     SG_POP_GROUP();
 }
 
@@ -372,10 +377,7 @@ Technique::execute(const IDrawable *drawable, bool scriptExternalColor)
             if (!LoopCounter::isScriptCommandIgnorable(script.first, m_counterStack)) {
                 if (script.first == kScriptCommandTypeSetScriptExternal) {
                     SG_INSERT_MARKERF("%d: %s/SetScriptExternal", scriptIndex, nameConstString());
-                    char nameBuffer[Inline::kMarkerStringLength];
-                    StringUtils::format(nameBuffer, sizeof(nameBuffer), "%s/%s/ScriptExternalColor",
-                        m_effect->nameConstString(), nameConstString());
-                    m_scriptExternalColor.save(drawable, nameBuffer);
+                    m_scriptExternalColor.save(drawable, true);
                     m_offsets.second = scriptIndex + 1;
                     break;
                 }
@@ -942,9 +944,15 @@ Technique::interpretScriptCommand(ScriptCommandType type, const String &value, c
         }
         break;
     }
+    case kScriptCommandTypeSetScriptExternal:
+        // Another drawable sharing this technique may have consumed and reset
+        // the prepass cursor. Capture the preceding result without redirecting
+        // scene geometry or clearing the target a second time.
+        m_scriptExternalColor.save(drawable, false);
+        m_scriptExternalColor.blit();
+        break;
     case kScriptCommandTypeDraw:
     case kScriptCommandTypeMaxEnum:
-    case kScriptCommandTypeSetScriptExternal:
     default:
         m_effect->logger()->log("Command %d in \"%s/%s\" at %d is not accepted therefore ignored", type,
             m_effect->nameConstString(), nameConstString(), scriptIndex);

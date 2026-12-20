@@ -53,7 +53,7 @@ private:
     struct ScriptExternal {
         ScriptExternal(Technique *techniquePtr);
         ~ScriptExternal() NANOEM_DECL_NOEXCEPT;
-        void save(const IDrawable *drawable, const char *name);
+        void save(const IDrawable *drawable, bool captureScene);
         void blit();
         void reset();
         Technique *m_techniquePtr;

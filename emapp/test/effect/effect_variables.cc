@@ -305,6 +305,36 @@ TEST_CASE("effect_texture_value_reads_each_target_once_and_refreshes_after_frame
     check(6);
 }
 
+TEST_CASE("effect_shared_technique_recaptures_script_external_after_reset", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    Accessory *accessory = context->createAccessory();
+    project->addAccessory(accessory);
+    Effect *owner = context->createSourceEffect(accessory, "effects/parameters/texture_value.fx", true);
+    REQUIRE(owner);
+    effect::AnnotationMap annotations;
+    annotations["script"].m_string = "RenderColorTarget0=Source;ScriptExternal=Color;RenderColorTarget0=;";
+    effect::Technique technique(owner, "PostEffectTec", annotations, effect::PassList());
+    REQUIRE(technique.hasScriptExternal());
+    // The two prepasses share a technique. The first regular draw consumes its saved cursor.
+    technique.execute(accessory, true);
+    technique.execute(accessory, true);
+    REQUIRE(sg::is_valid(project->scriptExternalRenderPass()));
+    project->beginRenderPass(project->viewportPrimaryPass());
+    technique.execute(accessory, false);
+    CHECK_FALSE(technique.hasNextScriptCommand());
+    technique.resetScriptCommandState();
+    technique.resetScriptExternalColor();
+    project->setCurrentRenderPass(project->viewportPrimaryPass());
+    REQUIRE(sg::is_valid(project->currentRenderPass()));
+    technique.execute(accessory, false);
+    CHECK_FALSE(technique.hasNextScriptCommand());
+    CHECK_FALSE(sg::is_valid(project->currentRenderPass()));
+    CHECK_FALSE(sg::is_valid(project->scriptExternalRenderPass()));
+}
+
 TEST_CASE("effect_material_map_only_masks_builtin_main_in_scene_capture", "[emapp][effect]")
 {
     TestScope scope;
