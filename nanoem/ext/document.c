@@ -3876,19 +3876,22 @@ nanoemMutableDocumentModelKeyframeSetConstraintEnabled(nanoem_mutable_document_m
         parent_model = keyframe->base.parent.model;
         index = nanoemMutableDocumentModelResolveConstraintBoneId(parent_model, name, status);
         if (index != NANOEM_RSIZE_MAX) {
-            if (index >= origin_keyframe->num_constraint_states) {
-                constraint_states = (nanoem_document_model_constraint_state_t **) nanoemMutableObjectArrayResize(origin_keyframe->constraint_states, &keyframe->num_allocated_constraint_states, &origin_keyframe->num_constraint_states, status);
-                if (nanoem_is_not_null(constraint_states)) {
-                    origin_model = nanoemMutableDocumentModelGetOrigin(parent_model);
-                    constraint_state = nanoemDocumentModelConstraintStateCreate(origin_model, status);
-                    if (nanoem_is_not_null(constraint_state)) {
-                        constraint_states[index] = constraint_state;
-                    }
+            origin_model = nanoemMutableDocumentModelGetOrigin(parent_model);
+            while (index >= origin_keyframe->num_constraint_states) {
+                constraint_state = nanoemDocumentModelConstraintStateCreate(origin_model, status);
+                if (nanoem_is_null(constraint_state)) {
+                    return;
                 }
+                constraint_state->base.index = (int) origin_keyframe->num_constraint_states;
+                constraint_states = (nanoem_document_model_constraint_state_t **) nanoemMutableObjectArrayResize(origin_keyframe->constraint_states, &keyframe->num_allocated_constraint_states, &origin_keyframe->num_constraint_states, status);
+                if (nanoem_is_null(constraint_states)) {
+                    nanoemDocumentModelConstraintStateDestroy(constraint_state);
+                    return;
+                }
+                origin_keyframe->constraint_states = constraint_states;
+                constraint_states[origin_keyframe->num_constraint_states - 1] = constraint_state;
             }
-            else {
-                origin_keyframe->constraint_states[index]->enabled = value;
-            }
+            origin_keyframe->constraint_states[index]->enabled = value;
         }
     }
     else {
@@ -4646,6 +4649,7 @@ nanoemMutableDocumentModelAddModelKeyframeObject(nanoem_mutable_document_model_t
                         src_state = origin_keyframe->constraint_states[i];
                         dst_state = nanoemDocumentModelConstraintStateCreate(origin_model, status);
                         if (nanoem_is_not_null(dst_state)) {
+                            dst_state->base.index = (int) i;
                             dst_state->enabled = src_state->enabled;
                             initial_keyframe->constraint_states[i] = dst_state;
                         }

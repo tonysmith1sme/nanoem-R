@@ -309,6 +309,39 @@ TEST_CASE("mutable_document_accessory_manipulate", "[nanoem]")
     }
 }
 
+TEST_CASE("mutable_document_model_keyframe_writes_sparse_ik_states_by_bone", "[nanoem]")
+{
+    DocumentScope scope;
+    scope.newDocument();
+    auto *model = scope.newModel();
+    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+    auto *left = scope.newString("left"), *right = scope.newString("right"), *toe = scope.newString("toe");
+    for (auto *name : { left, right, toe }) {
+        nanoemMutableDocumentModelRegisterBone(model, name, &status);
+        auto *state = nanoemMutableDocumentModelConstraintStateCreate(model, &status);
+        nanoemMutableDocumentModelAddModelConstraintStateObject(model, state, name, &status);
+        nanoemMutableDocumentModelConstraintStateDestroy(state);
+        REQUIRE(status == NANOEM_STATUS_SUCCESS);
+    }
+    auto *frame = nanoemMutableDocumentModelKeyframeCreate(model, &status);
+    nanoemMutableDocumentModelKeyframeSetConstraintEnabled(frame, toe, false, &status);
+    nanoemMutableDocumentModelKeyframeSetConstraintEnabled(frame, left, false, &status);
+    nanoemMutableDocumentModelAddModelKeyframeObject(model, frame, 0, &status);
+    nanoemMutableDocumentModelKeyframeDestroy(frame);
+    REQUIRE(status == NANOEM_STATUS_SUCCESS);
+    nanoem_rsize_t count;
+    auto frames = nanoemDocumentModelGetAllModelKeyframeObjects(nanoemMutableDocumentModelGetOrigin(model), &count);
+    REQUIRE(count == 1);
+    auto states = nanoemDocumentModelKeyframeGetAllModelConstraintStateObjects(frames[0], &count);
+    REQUIRE(count == 3);
+    CHECK(scope.describe(nanoemDocumentModelConstraintStateGetName(states[0])) == "left");
+    CHECK(scope.describe(nanoemDocumentModelConstraintStateGetName(states[1])) == "right");
+    CHECK(scope.describe(nanoemDocumentModelConstraintStateGetName(states[2])) == "toe");
+    CHECK_FALSE(nanoemDocumentModelConstraintStateIsEnabled(states[0]));
+    CHECK(nanoemDocumentModelConstraintStateIsEnabled(states[1]));
+    CHECK_FALSE(nanoemDocumentModelConstraintStateIsEnabled(states[2]));
+}
+
 TEST_CASE("mutable_document_model_manipulate", "[nanoem]")
 {
     DocumentScope scope;
