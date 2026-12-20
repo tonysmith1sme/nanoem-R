@@ -13,7 +13,7 @@ Based on [nanoem](https://github.com/hkrn/nanoem).
 
 ## Screenshot
 
-![nanoem for macOS](docs/images/application/screen_v340_small.png)
+![nanoem-R screenshot](docs/images/application/nanoem-r-preview.png)
 
 ## What is the difference between nanoem and nanoem-R?
 nanoem-R builds on [nanoem](https://github.com/hkrn/nanoem) with improvements to MMD project compatibility, rendering, and animation editing.
