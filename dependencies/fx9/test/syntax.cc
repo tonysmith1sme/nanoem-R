@@ -195,6 +195,7 @@ TEST_CASE("fx9 applies alpha test once to COLOR0 only when enabled", "[fx9][outp
 float4 tint;
 float4 vs(float4 pos : POSITION) : POSITION { return pos; }
 float4 ps() : COLOR0 { return tint; }
+float2 dataPS() : COLOR0 { return tint.xy; }
 struct Outputs { float4 a : COLOR0; float4 b : COLOR1; };
 Outputs mrt() { Outputs r; r.a = tint; r.b = 1 - tint; return r; }
 technique Main {
@@ -213,6 +214,21 @@ technique Main {
     pass Always {
         AlphaTestEnable = true; AlphaFunc = ALWAYS; AlphaRef = 128;
         VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps();
+    }
+    pass Inherited {
+        AlphaBlendEnable = false;
+        VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps();
+    }
+    pass TestOnly {
+        AlphaTestEnable = true;
+        VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 mrt();
+    }
+    pass ReferenceOnly {
+        AlphaRef = 128;
+        VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 ps();
+    }
+    pass Data {
+        VertexShader = compile vs_3_0 vs(); PixelShader = compile ps_3_0 dataPS();
     }
 }
 )";
@@ -241,18 +257,22 @@ technique Main {
     }
     CHECK(hasOutputState);
     REQUIRE(effect->n_techniques == 1);
-    REQUIRE(effect->techniques[0]->n_passes == 4);
-    for (size_t i = 0; i < 4; ++i) {
+    REQUIRE(effect->techniques[0]->n_passes == 8);
+    for (size_t i = 0; i < effect->techniques[0]->n_passes; ++i) {
+        CAPTURE(effect->techniques[0]->passes[i]->name);
         const auto *shader = effect->techniques[0]->passes[i]->pixel_shader;
         REQUIRE(shader);
         const std::string code = language == Compiler::kLanguageTypeHLSL ? shader->hlsl :
             language == Compiler::kLanguageTypeMSL ? shader->msl : shader->glsl;
         INFO(code);
         const auto first = code.find("discard");
-        if (i == 1 || i == 2) {
+        if (i == 1 || i == 2 || i == 4 || i == 5 || i == 6) {
             REQUIRE(first != std::string::npos);
             CHECK(code.find("discard", first + 1) == std::string::npos);
-            CHECK(code.find("0.50196") != std::string::npos);
+            CHECK(code.find(i == 4 || i == 5 ? "0.003921" : "0.50196") != std::string::npos);
+            if (i >= 4) {
+                CHECK(code.find(" < ") != std::string::npos);
+            }
         }
         else {
             CHECK(first == std::string::npos);
