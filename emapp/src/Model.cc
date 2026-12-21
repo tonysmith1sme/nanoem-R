@@ -1317,7 +1317,7 @@ Model::createAllImages()
         updateSphereMapImage(materialPtr, mode, flags);
         updateToonImage(materialPtr, mode, flags);
     }
-    return Inline::saturateInt32U(m_loadingImageItems.size());
+    return Inline::saturateInt32U(isAlembic() ? numMaterials : m_loadingImageItems.size());
 }
 
 void
@@ -1550,6 +1550,12 @@ Model::uploadArchive(ISeekableReader *reader, Progress &progress, Error &error)
 void
 Model::loadAllImages(Progress &progress, Error &error)
 {
+#if defined(NANOEM_ENABLE_ALEMBIC)
+    if (isAlembic()) {
+        loadAlembicImages(progress, error);
+        return;
+    }
+#endif
     SG_PUSH_GROUPF("Model::loadAllImages(name=%s)", canonicalNameConstString());
     ImageLoader *imageLoader = m_project->sharedImageLoader();
     for (LoadingImageItemList::const_iterator it = m_loadingImageItems.begin(), end = m_loadingImageItems.end();

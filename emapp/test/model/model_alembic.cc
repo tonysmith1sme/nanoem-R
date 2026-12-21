@@ -218,10 +218,60 @@ TEST_CASE("model_alembic_match_textures", "[emapp][model][alembic]")
     CHECK(matches == 2);
     REQUIRE(first->diffuseImage());
     CHECK(first->diffuseImage() == second->diffuseImage());
+    IDrawable::ImageViewMap images;
+    model->getAllImageViews(images);
+    CHECK(images.size() == 1);
+    const URI another(URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/1px.png"));
+    REQUIRE(model->setAlembicTexture(0, another, error));
+    CHECK(first->diffuseImage() != second->diffuseImage());
+    model->getAllImageViews(images);
+    CHECK(images.size() == 2);
     CHECK(model->setAlembicTexture(1, URI(), error));
     CHECK_FALSE(second->diffuseImage());
+    model->getAllImageViews(images);
+    CHECK(images.size() == 1);
+    const IImageView *retained = first->diffuseImage();
+    Error invalid;
+    CHECK_FALSE(model->setAlembicTexture(0, uri, invalid));
+    CHECK(invalid.hasReason());
     CHECK_FALSE(model->setAlembicTexture(0, URI::createFromFilePath("missing.png"), error));
-    CHECK(first->diffuseImage());
+    CHECK(first->diffuseImage() == retained);
+    CHECK(model->setAlembicTexture(0, URI(), error));
+    model->getAllImageViews(images);
+    CHECK(images.empty());
+}
+
+TEST_CASE("model_alembic_mtl_texture_paths", "[emapp][model][alembic]")
+{
+    using namespace nanoem;
+    Fixture fixture;
+    fixture.write(Alembic::AbcCoreOgawa::WriteArchive());
+    const char *mtl = NANOEM_TEST_OUTPUT_PATH "/model_alembic.mtl";
+    {
+        std::ofstream output(mtl);
+        output << "newmtl outfit\nmap_Kd \"" NANOEM_TEST_FIXTURE_PATH "/1px.png\"\n"
+                  "newmtl cloth\nmap_Kd " NANOEM_TEST_OUTPUT_PATH "/model_alembic.abc\n";
+        REQUIRE(output.good());
+    }
+    test::TestScope scope;
+    auto object = scope.createProject();
+    Project *project = object->m_project;
+    const URI uri(URI::createFromFilePath(fixture.path.c_str()));
+    Error error;
+    const bool loaded =
+        project->fileManager()->loadFromFile(uri, IFileManager::kDialogTypeLoadModelFile, project, error);
+    std::remove(mtl);
+    REQUIRE(loaded);
+    REQUIRE_FALSE(error.hasReason());
+    Model *model = project->activeModel();
+    REQUIRE(model);
+    nanoem_rsize_t count;
+    const auto materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+    REQUIRE(count == 2);
+    CHECK(model::Material::cast(materials[0])->diffuseImage());
+    CHECK_FALSE(model::Material::cast(materials[1])->diffuseImage());
+    CHECK(model->resolveImageURI(NANOEM_TEST_FIXTURE_PATH "/1px.png") ==
+        URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/1px.png"));
 }
 
 TEST_CASE("model_alembic_external_project_reference", "[emapp][model][alembic][project]")

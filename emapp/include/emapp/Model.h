@@ -536,6 +536,9 @@ private:
     void initializeAllStagingVertexBuffers();
     void initializeStagingIndexBuffer();
     void initializeAlembicBuffers();
+#if defined(NANOEM_ENABLE_ALEMBIC)
+    void loadAlembicImages(Progress &progress, Error &error);
+#endif
     void updateAlembicBuffer();
     void destroyAlembic();
     bool isAlembicPartVisible(nanoem_rsize_t index) const;

@@ -7,6 +7,7 @@
 #include "emapp/Error.h"
 #include "emapp/FileUtils.h"
 #include "emapp/ImageLoader.h"
+#include "emapp/Progress.h"
 #include "emapp/Project.h"
 #include "emapp/StringUtils.h"
 #include "emapp/model/AlembicCache.h"
@@ -183,23 +184,41 @@ findAtlas(const URI &uri)
     return String();
 }
 
-String
+bool
+isTextureFile(const URI &uri)
+{
+    const String extension(uri.pathExtension());
+    for (const char *type : { "png", "jpg", "jpeg", "bmp", "tga", "dds", "psd", "gif", "hdr", "pic", "ppm", "pgm" }) {
+        if (StringUtils::equalsIgnoreCase(extension.c_str(), type)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+URI
 findTexture(const URI &uri, const MaterialData &data, const String &atlas)
 {
     if (data.texture.empty()) {
-        return atlas;
+        return atlas.empty() ? URI() : Project::resolveArchiveURI(uri, atlas);
     }
     String texture;
     FileUtils::canonicalizePathSeparator(data.texture.c_str(), texture);
-    if (!FileUtils::exists(Project::resolveArchiveURI(uri, texture))) {
-        texture = URI::lastPathComponent(texture);
+    const char *path = texture.c_str();
+    const bool absolute = path[0] == '/' || (texture.size() >= 3 && path[1] == ':' && path[2] == '/');
+    URI target(absolute ? URI::createFromFilePath(texture) : Project::resolveArchiveURI(uri, texture));
+    if (!isTextureFile(target)) {
+        return URI();
     }
-    return FileUtils::exists(Project::resolveArchiveURI(uri, texture)) ? texture : String();
+    if (!FileUtils::exists(target)) {
+        target = Project::resolveArchiveURI(uri, URI::lastPathComponent(texture));
+    }
+    return FileUtils::exists(target) ? target : URI();
 }
 
 void
 addMaterial(nanoem_mutable_model_t *model, nanoem_unicode_string_factory_t *factory,
-    const model::AlembicCache::Part &part, const MaterialData &data, const String &texture, nanoem_status_t &status)
+    const model::AlembicCache::Part &part, const MaterialData &data, nanoem_status_t &status)
 {
     nanoem_model_t *origin = nanoemMutableModelGetOriginObject(model);
     nanoem_mutable_model_material_t *material = nanoemMutableModelMaterialCreate(origin, &status);
@@ -219,12 +238,6 @@ addMaterial(nanoem_mutable_model_t *model, nanoem_unicode_string_factory_t *fact
     nanoemMutableModelMaterialSetShadowMapEnabled(material, true);
     nanoemMutableModelMaterialSetToonShared(material, true);
     nanoemMutableModelMaterialSetToonTextureIndex(material, 0);
-    if (!texture.empty() && StringUtils::tryGetString(factory, texture, scope)) {
-        nanoem_mutable_model_texture_t *image = nanoemMutableModelTextureCreate(origin, &status);
-        nanoemMutableModelTextureSetPath(image, scope.value(), &status);
-        nanoemMutableModelMaterialSetDiffuseTextureObject(material, image, &status);
-        nanoemMutableModelTextureDestroy(image);
-    }
     // The PMX metadata deliberately owns no indices. Editor and physics code
     // see an empty mesh, while all rendering passes use the cache's part ranges.
     nanoemMutableModelInsertMaterialObject(model, material, -1, &status);
@@ -274,9 +287,8 @@ Model::loadAlembic(const URI &fileURI, Error &error)
     auto *model = nanoemMutableModelCreateAsReference(m_opaque, &status);
     for (const auto &part : cache.parts()) {
         const auto data = findMaterial(materials, part.name);
-        const String texture(findTexture(fileURI, data, atlas));
-        state->textures.push_back(texture.empty() ? URI() : Project::resolveArchiveURI(fileURI, texture));
-        addMaterial(model, factory, part, data, texture, status);
+        state->textures.push_back(findTexture(fileURI, data, atlas));
+        addMaterial(model, factory, part, data, status);
         if (status != NANOEM_STATUS_SUCCESS) {
             break;
         }
@@ -289,6 +301,26 @@ Model::loadAlembic(const URI &fileURI, Error &error)
     setFileURI(fileURI);
     m_alembic = state.release();
     return true;
+}
+
+void
+Model::loadAlembicImages(Progress &progress, Error &error)
+{
+    // Use the same URI keys for automatic, manual and restored assignments.
+    for (size_t i = 0; i < m_alembic->textures.size(); ++i) {
+        const URI uri(m_alembic->textures[i]);
+        if (!uri.isEmpty()) {
+            if (!progress.tryLoadingItem(uri)) {
+                error = Error::cancelled();
+                break;
+            }
+            Error inner;
+            if (!setAlembicTexture(i, uri, inner) && !error.hasReason()) {
+                error = inner;
+            }
+        }
+        progress.increment();
+    }
 }
 
 bool
@@ -305,8 +337,13 @@ Model::setAlembicTexture(nanoem_rsize_t index, const URI &imageURI, Error &error
     }
     const IImageView *view = nullptr;
     if (!imageURI.isEmpty()) {
+        if (!isTextureFile(imageURI)) {
+            error = Error("Unsupported Alembic texture format.", imageURI.absolutePathConstString(),
+                Error::kDomainTypeApplication);
+            return false;
+        }
         auto it = m_imageHandles.find(imageURI);
-        if (it != m_imageHandles.end() && it->second->isFileExist()) {
+        if (it != m_imageHandles.end()) {
             view = it->second;
         }
         else {
@@ -322,47 +359,57 @@ Model::setAlembicTexture(nanoem_rsize_t index, const URI &imageURI, Error &error
             }
             ByteArray bytes;
             FileUtils::read(reader, bytes, error);
-            if (bytes.empty() || error.hasReason()) {
+            if (bytes.empty() && !error.hasReason()) {
+                error =
+                    Error("Empty Alembic texture.", imageURI.absolutePathConstString(), Error::kDomainTypeApplication);
+            }
+            if (error.hasReason()) {
                 return false;
             }
             const String key(imageURI.absolutePath());
             Image *image = nanoem_new(Image);
             image->setFilename(key);
-            Image *previous = it != m_imageHandles.end() ? it->second : nullptr;
             m_imageHandles[imageURI] = image;
             m_imageURIs[key] = imageURI;
-            view = m_project->sharedImageLoader()->decode(bytes, key, this, SG_WRAP_REPEAT,
-                ImageLoader::kFlagsEnableMipmap | ImageLoader::kFlagsFallbackWhiteOpaque, error);
+            Error decodeError;
+            view = m_project->sharedImageLoader()->decode(
+                bytes, key, this, SG_WRAP_REPEAT, ImageLoader::kFlagsEnableMipmap, decodeError);
             if (!view || sg::query_image_state(image->handle()) != SG_RESOURCESTATE_VALID) {
                 image->destroy();
                 nanoem_delete(image);
                 m_imageURIs.erase(m_imageURIs.find(key));
-                if (previous) {
-                    m_imageHandles[imageURI] = previous;
-                }
-                else {
-                    m_imageHandles.erase(m_imageHandles.find(imageURI));
-                }
-                if (!error.hasReason()) {
-                    error = Error("Cannot load Alembic texture.", key.c_str(), Error::kDomainTypeApplication);
-                }
+                m_imageHandles.erase(m_imageHandles.find(imageURI));
+                error = decodeError.hasReason()
+                    ? decodeError
+                    : Error("Cannot load Alembic texture.", key.c_str(), Error::kDomainTypeApplication);
                 return false;
-            }
-            if (previous) {
-                for (nanoem_rsize_t i = 0; i < count; ++i) {
-                    auto *other = model::Material::cast(materials[i]);
-                    if (other && other->diffuseImage() == previous) {
-                        other->setDiffuseImage(view);
-                    }
-                }
-                previous->destroy();
-                nanoem_delete(previous);
             }
         }
     }
+    const IImageView *previous = material->diffuseImage();
     material->setDiffuseImage(view);
     m_alembic->textures[index] = imageURI;
     setDirty(true);
+    if (previous && previous != view) {
+        // One atlas may cover several parts. Release it only on the last replacement.
+        for (size_t i = 0; i < count; ++i) {
+            const auto *other = model::Material::cast(materials[i]);
+            if (other && other->diffuseImage() == previous) {
+                return true;
+            }
+        }
+        const auto key = m_imageURIs.find(previous->filename());
+        if (key != m_imageURIs.end()) {
+            const auto it = m_imageHandles.find(key->second);
+            if (it != m_imageHandles.end() && it->second == previous) {
+                Image *image = it->second;
+                m_imageHandles.erase(it);
+                m_imageURIs.erase(key);
+                image->destroy();
+                nanoem_delete(image);
+            }
+        }
+    }
     return true;
 }
 
@@ -406,9 +453,9 @@ Model::bindAlembicTextures(const URI &sourceURI, Error &error)
         }
         if (candidate) {
             const auto data = findMaterial(materials, candidate->name);
-            const String texture(findTexture(archiveURI, data, atlas));
-            if (!texture.empty()) {
-                if (!setAlembicTexture(index, Project::resolveArchiveURI(archiveURI, texture), error)) {
+            const URI texture(findTexture(archiveURI, data, atlas));
+            if (!texture.isEmpty()) {
+                if (!setAlembicTexture(index, texture, error)) {
                     break;
                 }
                 ++matched;
