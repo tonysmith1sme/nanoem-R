@@ -1399,8 +1399,14 @@ Project::loadFromBinary(const ByteArray &bytes, BinaryFormatType format, Error &
 bool
 Project::loadFromArchive(ISeekableReader *reader, const URI &fileURI, Error &error)
 {
+    const URI previousURI(this->fileURI());
+    setFileURI(fileURI);
     internal::project::Archive archive(this, fileURI);
-    return archive.load(reader, error);
+    const bool loaded = archive.load(reader, error);
+    if (!loaded) {
+        setFileURI(previousURI);
+    }
+    return loaded;
 }
 
 void
@@ -1421,6 +1427,13 @@ Project::saveAsBinary(ByteArray &bytes, BinaryFormatType format, Error &error)
         break;
     }
     case kBinaryFormatPMM: {
+        for (const Model *model : m_allModelPtrs) {
+            if (model->isAlembic()) {
+                error = Error("PMM cannot store Alembic models.", "Save the project as .nmm or .nma.",
+                    Error::kDomainTypeApplication);
+                return false;
+            }
+        }
         internal::project::PMM saver(this);
         succeeded = saver.save(bytes, error);
         break;

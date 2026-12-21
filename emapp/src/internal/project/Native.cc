@@ -1044,6 +1044,21 @@ Native::Context::loadModel(const Nanoem__Project__Model *m, Model *model, int nu
     StringMap annotations;
     getAllAnnotations(m->annotations, m->n_annotations, annotations);
     model->setAnnotations(annotations);
+#if defined(NANOEM_ENABLE_ALEMBIC)
+    if (model->isAlembic()) {
+        URIList missingImages;
+        model->restoreAlembicSettings(annotations, missingImages);
+        for (const auto &uri : missingImages) {
+            if (diagnostics) {
+                diagnostics->addNotFoundFileURI(uri);
+            }
+            else if (!error.hasReason()) {
+                error = Error("Cannot load Alembic texture.", uri.absolutePathConstString(),
+                    Error::kDomainTypeApplication);
+            }
+        }
+    }
+#endif
 }
 
 void
@@ -1053,10 +1068,19 @@ Native::Context::loadModelFromFile(const Nanoem__Project__Model *m, nanoem_rsize
 {
     bool isAbsolutePath = true;
     const URI fileURI(toURI(m->file_uri, m_project->fileURI(), isAbsolutePath));
+    const bool cache = StringUtils::equalsIgnoreCase(fileURI.pathExtension().c_str(), "abc");
+    if (cache && !Model::isAlembicFile(fileURI)) {
+        error = Error("This build cannot load external Alembic caches.", fileURI.absolutePathConstString(),
+            Error::kDomainTypeApplication);
+        return;
+    }
+    const bool externalCache = cache && !m->has_file_checksum;
     if (FileUtils::exists(fileURI)) {
         IFileManager *manager = m_project->fileManager();
-        if (testFileContentDigest(fileURI, m->file_checksum, error) &&
-            manager->loadFromFile(fileURI, IFileManager::kDialogTypeLoadModelFile, m_project, error)) {
+        const auto count = m_project->allModels()->size();
+        if ((externalCache || testFileContentDigest(fileURI, m->file_checksum, error)) &&
+            manager->loadFromFile(fileURI, IFileManager::kDialogTypeLoadModelFile, m_project, error) &&
+            m_project->allModels()->size() > count) {
             Model *model = m_project->allModels()->back();
             loadModel(m, model, Inline::saturateInt32(numDrawables), drawableOrderList, transformOrderList,
                 activeModelPtr, error, diagnostics);
@@ -1069,6 +1093,10 @@ Native::Context::loadModelFromFile(const Nanoem__Project__Model *m, nanoem_rsize
     }
     else if (diagnostics) {
         diagnostics->addNotFoundFileURI(fileURI);
+    }
+    else if (externalCache && !error.hasReason()) {
+        error = Error("Cannot find external Alembic cache.", fileURI.absolutePathConstString(),
+            Error::kDomainTypeApplication);
     }
 }
 
@@ -1083,7 +1111,10 @@ Native::Context::loadAllModels(const Nanoem__Project__Project *p, Model *&active
         for (nanoem_rsize_t i = 0, numModels = p->n_models; i < numModels; i++) {
             const Nanoem__Project__Model *m = p->models[i];
             if (const char *name = m->name) {
-                if (Model *model = m_project->findModelByName(name)) {
+                bool absolute = true;
+                const URI uri(toURI(m->file_uri, m_project->fileURI(), absolute));
+                Model *model = Model::isAlembicFile(uri) ? nullptr : m_project->findModelByName(name);
+                if (model) {
                     loadModel(m, model, numDrawables, drawableOrderList, transformOrderList, activeModelPtr, error,
                         diagnostics);
                 }
@@ -1210,8 +1241,11 @@ Native::Context::loadMotion(
                         }
                     }
                 }
-                /* reset dirty morph state at initializing model to apply morph motion correctly */
-                model->updateStagingVertexBuffer();
+                // Baked caches have no morph state. Upload them after the
+                // timeline seek so the first frame is not written twice.
+                if (!model->isAlembic()) {
+                    model->updateStagingVertexBuffer();
+                }
             }
         }
         break;
@@ -1844,6 +1878,11 @@ Native::Context::saveModel(Model *model, FileType fileType, Error &error)
     Nanoem__Project__Model *mo = nanoem_new(Nanoem__Project__Model);
     nanoem__project__model__init(mo);
     StringMap annotations(model->annotations());
+#if defined(NANOEM_ENABLE_ALEMBIC)
+    if (model->isAlembic()) {
+        model->saveAlembicSettings(annotations);
+    }
+#endif
     if (saveAllAnnotationsWithUUID(model, annotations, mo->annotations, mo->n_annotations)) {
         model->setAnnotations(annotations);
     }
@@ -1855,13 +1894,14 @@ Native::Context::saveModel(Model *model, FileType fileType, Error &error)
     mo->has_model_handle = 1;
     mo->model_handle = model->handle();
     const URI fileURI(model->fileURI());
-    mo->file_uri = newURI(m_project, fileURI, mo->path_for_legacy_compatibility, fileType);
+    const FileType storage = model->isAlembic() ? kFileTypeData : fileType;
+    mo->file_uri = newURI(m_project, fileURI, mo->path_for_legacy_compatibility, storage);
     FileReaderScope scope(m_project->translator());
-    if (fileType == kFileTypeData && !fileURI.isEmpty() && scope.open(fileURI, error)) {
+    if (!model->isAlembic() && fileType == kFileTypeData && !fileURI.isEmpty() && scope.open(fileURI, error)) {
         mo->has_file_checksum = 1;
         calculateFileContentDigest(scope.reader(), mo->file_checksum);
     }
-    saveAllModelMaterialAttachments(mo, model, fileType, error);
+    saveAllModelMaterialAttachments(mo, model, storage, error);
     saveAllIncludeEffectSources(mo, model);
     model->setDirty(false);
     return mo;
@@ -1935,7 +1975,7 @@ Native::Context::saveAllMotions(Nanoem__Project__Project *p, FileType fileType, 
                 model = it2->second;
                 ptr->model_handle = model->handle();
                 copyString(m->target, model->canonicalName());
-                if (fillPayload) {
+                if (fillPayload || model->isAlembic()) {
                     ptr->has_payload = 1;
                     payload = &ptr->payload;
                 }

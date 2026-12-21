@@ -8,6 +8,8 @@
 #include <Alembic/AbcGeom/All.h>
 
 #include "../common.h"
+#include "emapp/CommandRegistrator.h"
+#include "emapp/FileUtils.h"
 #include "emapp/IFileManager.h"
 #include "emapp/Model.h"
 #include "emapp/Project.h"
@@ -201,5 +203,108 @@ TEST_CASE("model_alembic_match_textures", "[emapp][model][alembic]")
     CHECK_FALSE(second->diffuseImage());
     CHECK_FALSE(model->setAlembicTexture(0, URI::createFromFilePath("missing.png"), error));
     CHECK(first->diffuseImage());
+}
+
+TEST_CASE("model_alembic_external_project_reference", "[emapp][model][alembic][project]")
+{
+    using namespace nanoem;
+    Fixture fixture;
+    fixture.write(Alembic::AbcCoreOgawa::WriteArchive());
+    bool archive = false, relative = false;
+    SECTION("native")
+    {
+    }
+    SECTION("relative archive with two instances")
+    {
+        relative = archive = true;
+    }
+    SECTION("relative native")
+    {
+        relative = true;
+    }
+    test::TestScope scope;
+    ByteArray bytes;
+    const URI projectURI(
+        URI::createFromFilePath(archive ? NANOEM_TEST_OUTPUT_PATH "/abc.nma" : NANOEM_TEST_OUTPUT_PATH "/abc.nmm"));
+    const URI cacheURI(URI::createFromFilePath(fixture.path.c_str()));
+    const URI imageURI(URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/1px.png"));
+    Error error;
+    {
+        auto first = scope.createProject();
+        Project *project = first->m_project;
+        project->setFileURI(projectURI);
+        project->setFilePathMode(relative ? Project::kFilePathModeRelative : Project::kFilePathModeAbsolute);
+        if (archive) {
+            REQUIRE(
+                project->fileManager()->loadFromFile(cacheURI, IFileManager::kDialogTypeLoadModelFile, project, error));
+        }
+        REQUIRE(project->fileManager()->loadFromFile(cacheURI, IFileManager::kDialogTypeLoadModelFile, project, error));
+        Model *model = project->activeModel();
+        REQUIRE(model);
+        auto &s = model->alembicCache()->settings();
+        s.startFrame = 480;
+        s.scale = 0.012345678f;
+        s.flipV = s.flipZ = false;
+        s.translation[0] = -1.5f;
+        s.translation[1] = 2.5f;
+        s.translation[2] = 3.5f;
+        nanoem_rsize_t count;
+        auto materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+        model::Material::cast(materials[1])->setVisible(false);
+        REQUIRE(model->setAlembicTexture(0, imageURI, error));
+        Motion::FrameIndexList indices;
+        indices.push_back(481);
+        CommandRegistrator(project).registerAddModelKeyframesCommand(indices, model, project->resolveMotion(model));
+        project->setBaseDuration(model->alembicDuration());
+        project->seek(481, true);
+        Error pmmError;
+        CHECK_FALSE(project->saveAsBinary(bytes, Project::kBinaryFormatPMM, pmmError));
+        CHECK(pmmError.hasReason());
+        if (archive) {
+            MemoryWriter writer(&bytes);
+            REQUIRE(project->saveAsArchive(&writer, error));
+        }
+        else {
+            REQUIRE(project->saveAsBinary(bytes, Project::kBinaryFormatNative, error));
+        }
+        REQUIRE_FALSE(error.hasReason());
+    }
+    {
+        auto second = scope.createProject();
+        Project *project = second->m_project;
+        if (archive) {
+            MemoryReader reader(&bytes);
+            REQUIRE(project->loadFromArchive(&reader, projectURI, error));
+        }
+        else {
+            project->setFileURI(projectURI);
+            REQUIRE(project->loadFromBinary(bytes, Project::kBinaryFormatNative, error, nullptr));
+        }
+        INFO(error.reasonConstString());
+        REQUIRE_FALSE(error.hasReason());
+        REQUIRE(project->allModels()->size() == (archive ? 2 : 1));
+        auto *model = project->activeModel();
+        REQUIRE(model);
+        REQUIRE(model->isAlembic());
+        const auto &s = model->alembicCache()->settings();
+        CHECK(model->fileURI() == cacheURI);
+        CHECK(s.scale == 0.012345678f);
+        CHECK(s.startFrame == 480);
+        CHECK_FALSE(s.flipV);
+        CHECK_FALSE(s.flipZ);
+        CHECK(s.translation[0] == -1.5f);
+        CHECK(s.translation[1] == 2.5f);
+        CHECK(s.translation[2] == 3.5f);
+        CHECK(project->currentLocalFrameIndex() == 481);
+        CHECK(project->duration() >= 482);
+        CHECK(project->resolveMotion(model)->findModelKeyframe(481));
+        if (archive) {
+            CHECK_FALSE(project->resolveMotion(project->allModels()->front())->findModelKeyframe(481));
+        }
+        nanoem_rsize_t count;
+        auto materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+        CHECK_FALSE(model::Material::cast(materials[1])->isVisible());
+        REQUIRE(model::Material::cast(materials[0])->diffuseImage());
+    }
 }
 #endif /* NANOEM_ENABLE_ALEMBIC */

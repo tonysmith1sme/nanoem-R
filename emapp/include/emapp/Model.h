@@ -183,6 +183,8 @@ public:
 #if defined(NANOEM_ENABLE_ALEMBIC)
     nanoem_rsize_t bindAlembicTextures(const URI &sourceURI, Error &error);
     bool setAlembicTexture(nanoem_rsize_t index, const URI &imageURI, Error &error);
+    void saveAlembicSettings(StringMap &annotations) const;
+    void restoreAlembicSettings(const StringMap &annotations, URIList &missingImages);
 #endif
     nanoem_rsize_t numRenderVertices() const NANOEM_DECL_NOEXCEPT;
     bool load(const nanoem_u8_t *bytes, size_t length, const ImportDescription &desc, Error &error);

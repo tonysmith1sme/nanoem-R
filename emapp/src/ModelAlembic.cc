@@ -424,6 +424,79 @@ Model::bindAlembicTextures(const URI &sourceURI, Error &error)
 }
 
 void
+Model::saveAlembicSettings(StringMap &annotations) const
+{
+    const auto &cache = m_alembic->cache;
+    const auto &s = cache.settings();
+    std::ostringstream stream;
+    stream.imbue(std::locale::classic());
+    stream.precision(9);
+    stream << s.scale << ' ' << s.translation[0] << ' ' << s.translation[1] << ' ' << s.translation[2] << ' '
+           << s.startFrame << ' ' << s.flipZ << ' ' << s.flipV;
+    annotations["alembic.transform"] = stream.str().c_str();
+    nanoem_rsize_t count;
+    auto materials = nanoemModelGetAllMaterialObjects(m_opaque, &count);
+    for (size_t i = 0; i < count && i < cache.parts().size(); ++i) {
+        const auto &part = cache.parts()[i];
+        const String key(("alembic.part." + part.path + "/" + part.name).c_str());
+        const auto *material = model::Material::cast(materials[i]);
+        const auto &uri = m_alembic->textures[i];
+        String value(material && material->isVisible() ? "1" : "0");
+        if (!uri.isEmpty()) {
+            const String relative(FileUtils::relativePath(uri.absolutePath(), fileURI().absolutePath()));
+            value.append(relative.empty() ? "A" : "R");
+            value.append(relative.empty() ? uri.absolutePathConstString() : relative.c_str());
+        }
+        annotations[key] = value;
+    }
+}
+
+void
+Model::restoreAlembicSettings(const StringMap &annotations, URIList &missingImages)
+{
+    auto &cache = m_alembic->cache;
+    const auto it = annotations.find("alembic.transform");
+    if (it != annotations.end()) {
+        std::istringstream stream(it->second.c_str());
+        stream.imbue(std::locale::classic());
+        auto s = cache.settings();
+        if ((stream >> s.scale >> s.translation[0] >> s.translation[1] >> s.translation[2] >> s.startFrame >> s.flipZ >>
+                s.flipV) &&
+            std::isfinite(s.scale) && s.scale > 0 && std::isfinite(s.translation[0]) &&
+            std::isfinite(s.translation[1]) && std::isfinite(s.translation[2])) {
+            cache.settings() = s;
+            m_project->setBaseDuration(alembicDuration());
+        }
+    }
+    nanoem_rsize_t count;
+    auto materials = nanoemModelGetAllMaterialObjects(m_opaque, &count);
+    for (size_t i = 0; i < count && i < cache.parts().size(); ++i) {
+        const auto &part = cache.parts()[i];
+        const String key(("alembic.part." + part.path + "/" + part.name).c_str());
+        const auto entry = annotations.find(key);
+        if (entry == annotations.end() || entry->second.empty()) {
+            continue;
+        }
+        const auto &value = entry->second;
+        if (auto *material = model::Material::cast(materials[i])) {
+            material->setVisible(value.c_str()[0] != '0');
+        }
+        URI uri;
+        if (value.size() > 2) {
+            const String path(value.c_str() + 2);
+            uri = URI::createFromFilePath(
+                value.c_str()[1] == 'R' ? FileUtils::canonicalizePath(fileURI().absolutePath(), path) : path);
+        }
+        Error error;
+        if (!(uri == m_alembic->textures[i]) && !setAlembicTexture(i, uri, error)) {
+            // Retain missing overrides so saving again does not forget the reference.
+            m_alembic->textures[i] = uri;
+            missingImages.push_back(uri);
+        }
+    }
+}
+
+void
 Model::destroyAlembic()
 {
     delete m_alembic;
