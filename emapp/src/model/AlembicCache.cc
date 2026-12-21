@@ -360,6 +360,10 @@ struct Mesh {
                 const V2f uv = uvs.count ? uvs.value(corner.uv) : V2f(0);
                 out->uv[0] = uv.x;
                 out->uv[1] = settings.flipV ? 1.0f - uv.y : uv.y;
+                if (!std::isfinite(out->position[0]) || !std::isfinite(out->position[1]) ||
+                    !std::isfinite(out->position[2]) || !std::isfinite(out->uv[0]) || !std::isfinite(out->uv[1])) {
+                    throw std::runtime_error("Non-finite Alembic position or texture coordinate");
+                }
                 out->extraUV = 0;
                 out->info = 0xff000000;
             }
@@ -559,6 +563,30 @@ struct Archive {
                 range.include(node.visibility);
             }
         }
+        else {
+            nodes.resize(id);
+        }
+    }
+    float
+    initialScale()
+    {
+        // The first pose may be hidden. Measure its original points in scene
+        // space before expanding UV seams or uploading a scaled frame.
+        for (Node &node : nodes) {
+            node.update(range.first, nodes);
+        }
+        float height = 0;
+        for (const auto &mesh : meshes) {
+            const Imath::M44f world(nodes[mesh.node].world);
+            const auto *points = mesh.positions.lo->get();
+            for (size_t i = 0; i < mesh.positions.count; ++i) {
+                V3f position;
+                world.multVecMatrix(points[i], position);
+                height = std::max(height, std::abs(position.y));
+            }
+        }
+        // Some cloth exporters use millimetres while MMD units are close to 0.1 m.
+        return height > 500 && height < 5000 ? 0.01f : 1.0f;
     }
     void
     read(double seconds, const AlembicCache::Settings &settings, AlembicCache::Frame &frame)
@@ -749,16 +777,9 @@ AlembicCache::open(const std::string &path, std::string &error)
             reader.range.first = reader.range.last = 0;
         }
         m_settings = Settings();
-        // MMD units are close to 0.1m. CLO and Cinema 4D commonly export a
-        // character at millimetre scale. Keep all parts at one shared scale.
+        m_settings.scale = reader.initialScale();
         reader.read(0, m_settings, state->current);
-        float height = 0;
-        for (const auto &vertex : state->current.vertices) {
-            height = std::max(height, std::abs(vertex.position[1]));
-        }
-        if (height > 500 && height < 5000) {
-            m_settings.scale = 0.01f;
-        }
+        state->currentSettings = m_settings;
         state->currentTime = 0;
         m_state = std::move(state);
         return true;

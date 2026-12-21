@@ -17,6 +17,7 @@
 #include "emapp/Project.h"
 #include "emapp/model/AlembicCache.h"
 #include <fstream>
+#include <limits>
 
 namespace {
 using namespace Alembic::AbcGeom;
@@ -126,10 +127,113 @@ TEST_CASE("model_alembic_rejects_invalid_or_changing_geometry", "[emapp][model][
     AlembicCache cache;
     CHECK_FALSE(cache.open(fixture.path + ".missing", error));
     CHECK_FALSE(error.empty());
+    {
+        std::ofstream output(fixture.path, std::ios::binary);
+        output.write("Ogawa", 5);
+    }
+    CHECK_FALSE(cache.open(fixture.path, error));
+    {
+        std::ofstream output(fixture.path, std::ios::binary);
+        const char unfinished[16] = "Ogawa";
+        output.write(unfinished, sizeof(unfinished));
+    }
+    CHECK_FALSE(cache.open(fixture.path, error));
+    CHECK(error.find("finished") != std::string::npos);
     fixture.write(Alembic::AbcCoreOgawa::WriteArchive(), true);
     CHECK_FALSE(cache.open(fixture.path, error));
     CHECK(error.find("topology") != std::string::npos);
     CHECK_FALSE(cache.read(0., 0., error));
+}
+
+TEST_CASE("model_alembic_visibility_animated_attributes_and_normals", "[emapp][model][alembic]")
+{
+    Fixture fixture;
+    {
+        OArchive archive(Alembic::AbcCoreOgawa::WriteArchive(), fixture.path);
+        const auto sampling = archive.addTimeSampling(TimeSampling(0.04, 2.0));
+        OXform parent(archive.getTop(), "garment", sampling);
+        auto visible = CreateVisibilityProperty(parent, sampling);
+        OPolyMesh mesh(parent, "cloth", sampling);
+        const int32_t indices[] = { 0, 1, 2 }, count = 3;
+        const V3f points[] = { { 0, 0, 0 }, { 100, 0, 0 }, { 0, 100, 0 } };
+        for (int i = 0; i < 3; ++i) {
+            visible.set(i == 0 ? kVisibilityHidden : kVisibilityDeferred);
+            XformSample transform;
+            transform.setTranslation(V3d(0, 900, 0));
+            parent.getSchema().set(transform);
+            const V2f uv(i * 0.25f, i * 0.125f);
+            const V3f normal(i == 2 ? V3f(0, 1, 0) : V3f(1, 0, 0));
+            mesh.getSchema().set(OPolyMeshSchema::Sample(V3fArraySample(points, 3), Int32ArraySample(indices, 3),
+                Int32ArraySample(&count, 1), OV2fGeomParam::Sample(V2fArraySample(&uv, 1), kConstantScope),
+                ON3fGeomParam::Sample(N3fArraySample(&normal, 1), kConstantScope)));
+        }
+    }
+    AlembicCache cache;
+    std::string error;
+    INFO(error);
+    REQUIRE(cache.open(fixture.path, error));
+    CHECK(cache.settings().scale == Approx(0.01));
+    CHECK(cache.duration() == Approx(0.08));
+    const auto *frame = cache.read(0, 0.02, error);
+    REQUIRE(frame);
+    REQUIRE(frame->visible.size() == 1);
+    CHECK_FALSE(frame->visible[0]);
+    frame = cache.read(0.02, 0.02, error);
+    REQUIRE(frame);
+    CHECK_FALSE(frame->visible[0]);
+    frame = cache.read(0.04, 0.02, error);
+    REQUIRE(frame);
+    CHECK(frame->visible[0]);
+    CHECK(frame->vertices[2].position[1] == Approx(10));
+    CHECK(frame->vertices[2].normal[0] == Approx(1));
+    frame = cache.read(0.06, 0.02, error);
+    REQUIRE(frame);
+    CHECK(frame->vertices[0].uv[0] == Approx(0.375));
+    CHECK(frame->vertices[0].uv[1] == Approx(0.8125));
+    CHECK(frame->vertices[1].normal[0] == Approx(0.70710678));
+    CHECK(frame->vertices[1].normal[1] == Approx(0.70710678));
+    cache.settings().recomputeNormals = true;
+    frame = cache.read(0.08, 0, error);
+    REQUIRE(frame);
+    CHECK(frame->vertices[0].normal[2] == Approx(1));
+    cache.settings().recomputeNormals = false;
+    frame = cache.read(0.08, 0, error);
+    REQUIRE(frame);
+    CHECK(frame->vertices[0].normal[1] == Approx(1));
+    frame = cache.read(0, 0, error);
+    REQUIRE(frame);
+    CHECK_FALSE(frame->visible[0]);
+}
+
+TEST_CASE("model_alembic_recovers_after_a_bad_sample", "[emapp][model][alembic]")
+{
+    Fixture fixture;
+    {
+        OArchive archive(Alembic::AbcCoreOgawa::WriteArchive(), fixture.path);
+        OPolyMesh mesh(archive.getTop(), "cloth");
+        const int32_t indices[] = { 0, 1, 2 }, count = 3;
+        V3f points[] = { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 } };
+        mesh.getSchema().set(OPolyMeshSchema::Sample(
+            V3fArraySample(points, 3), Int32ArraySample(indices, 3), Int32ArraySample(&count, 1)));
+        points[0].x = std::numeric_limits<float>::quiet_NaN();
+        mesh.getSchema().set(OPolyMeshSchema::Sample(V3fArraySample(points, 3)));
+        points[0].x = 2;
+        mesh.getSchema().set(OPolyMeshSchema::Sample(V3fArraySample(points, 3)));
+    }
+    AlembicCache cache;
+    std::string error;
+    INFO(error);
+    REQUIRE(cache.open(fixture.path, error));
+    REQUIRE(cache.read(0, 1, error));
+    CHECK_FALSE(cache.read(1, 1, error));
+    CHECK(error.find("Non-finite") != std::string::npos);
+    const auto *frame = cache.read(2, 1, error);
+    REQUIRE(frame);
+    CHECK(error.empty());
+    CHECK(frame->vertices[0].position[0] == Approx(2));
+    frame = cache.read(0, 0, error);
+    REQUIRE(frame);
+    CHECK(frame->vertices[0].position[0] == Approx(0));
 }
 
 TEST_CASE("model_alembic_import_and_render", "[emapp][model][alembic]")
