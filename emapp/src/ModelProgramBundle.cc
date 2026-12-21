@@ -6,6 +6,7 @@
 
 #include "emapp/ModelProgramBundle.h"
 
+#include "emapp/Constants.h"
 #include "emapp/Effect.h"
 #include "emapp/ICamera.h"
 #include "emapp/IImageView.h"
@@ -259,6 +260,18 @@ ModelProgramBundle::CommonPass::setAllModelParameters(const Model *model, const 
 {
     BX_UNUSED_1(project);
     m_opacity = model->opacity();
+    if (model->isAlembic() && m_parentTechnique->techniqueType() == kTechniqueTypeColor) {
+        // The built-in color shader shades in vertex space. The cache bakes scale into the vertices,
+        // while the center bone contributes a rigid transform only to the draw matrices.
+        const Matrix4x4 world(model->worldTransform());
+        const Matrix3x3 inverseRotation(glm::transpose(Matrix3x3(world)));
+        const Vector3 eye(m_uniformBuffer[kUniformBufferCameraPosition]);
+        const Vector3 direction(m_uniformBuffer[kUniformBufferLightDirection]);
+        m_uniformBuffer[kUniformBufferCameraPosition] = Vector4(inverseRotation * (eye - Vector3(world[3])), 0);
+        m_uniformBuffer[kUniformBufferLightDirection] = Vector4(inverseRotation * direction, 0);
+        memcpy(glm::value_ptr(m_uniformBuffer[kUniformBufferModelMatrix]), glm::value_ptr(Constants::kIdentity),
+            sizeof(Matrix4x4));
+    }
 }
 
 void

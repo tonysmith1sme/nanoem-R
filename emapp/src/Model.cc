@@ -4455,6 +4455,7 @@ Model::drawEdge(nanoem_f32_t edgeSizeScaleFactor)
     nanoem_rsize_t numMaterials, numIndices, indexOffset = 0;
     const ILight *globalLight = m_project->globalLight();
     const ICamera *activeCamera = m_project->activeCamera();
+    const Matrix4x4 world(worldTransform());
     nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(m_opaque, &numMaterials);
     for (nanoem_rsize_t i = 0; i < numMaterials; i++) {
         const nanoem_model_material_t *materialPtr = materials[i];
@@ -4474,7 +4475,7 @@ Model::drawEdge(nanoem_f32_t edgeSizeScaleFactor)
                     SG_PUSH_GROUPF("Model::drawEdge(offset=%d, name=%s)", i, material->canonicalNameConstString());
                     while (IPass *pass = technique->execute(this, false)) {
                         pass->setGlobalParameters(this, m_project);
-                        pass->setCameraParameters(activeCamera, kInitialWorldMatrix);
+                        pass->setCameraParameters(activeCamera, world);
                         pass->setLightParameters(globalLight, false);
                         pass->setAllModelParameters(this, m_project);
                         pass->setMaterialParameters(materialPtr);
@@ -4600,6 +4601,7 @@ Model::drawAllMaterialOverlays()
     const ICamera *activeCamera = m_project->activeCamera();
     const IModelObjectSelection *s = selection();
     DummyLight dummyLight(m_project);
+    const Matrix4x4 world(worldTransform());
     for (nanoem_rsize_t i = 0; i < numMaterials; i++) {
         const nanoem_model_material_t *materialPtr = materials[i];
         numIndices = numRenderIndices(materialPtr, i);
@@ -4617,11 +4619,11 @@ Model::drawAllMaterialOverlays()
                         "Model::drawMaterialOverlay(offset=%d, name=%s)", i, material->canonicalNameConstString());
                     while (IPass *pass = technique->execute(this, false)) {
                         pass->setGlobalParameters(this, m_project);
-                        pass->setCameraParameters(activeCamera, Constants::kIdentity);
+                        pass->setCameraParameters(activeCamera, world);
                         pass->setLightParameters(&dummyLight, false);
                         pass->setAllModelParameters(this, m_project);
                         pass->setMaterialParameters(materialPtr);
-                        pass->setGroundShadowParameters(&dummyLight, activeCamera, Constants::kIdentity);
+                        pass->setGroundShadowParameters(&dummyLight, activeCamera, world);
                         pass->execute(this, buffer);
                     }
                     if (!technique->hasNextScriptCommand()) {
