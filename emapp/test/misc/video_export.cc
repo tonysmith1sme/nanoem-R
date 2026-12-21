@@ -297,11 +297,21 @@ public:
     {
         CHECK(pts == frames);
         CHECK(project->currentLocalFrameIndex() == 10 + frames / 2);
+        sg_pass_action action = {};
+        sg::PassBlock block(project->sharedBatchDrawQueue(), project->viewportPrimaryPass(), action);
+        block.registerCallback(
+            [](sg_pass, void *opaque) {
+                auto *self = static_cast<TestVideoRecorder *>(opaque);
+                CHECK(self->started);
+                ++self->submitted;
+            },
+            this);
         ++frames;
         return true;
     }
     bool finish(Error &) override
     {
+        CHECK(submitted == frames);
         started = false;
         return true;
     }
@@ -326,6 +336,7 @@ public:
 
     Project *project = nullptr;
     nanoem_frame_index_t frames = 0;
+    nanoem_frame_index_t submitted = 0;
     bool started = false;
 };
 
@@ -398,6 +409,7 @@ TEST_CASE("video_export_reuses_native_recorder_and_preserves_selected_range", "[
             bool finished = false;
             for (int step = 0; step < 25 && !finished; ++step) {
                 finished = video.capture(project, error);
+                project->flushAllCommandBuffers();
             }
             CHECK(finished);
             CHECK_FALSE(error.hasReason());

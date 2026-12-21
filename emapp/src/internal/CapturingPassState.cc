@@ -1594,6 +1594,9 @@ CapturingPassAsVideoState::handleCaptureViaVideoRecorder(Project *project, nanoe
     else if (m_videoRecorder->isStarted() && m_videoRecorder->capture(videoPTS)) {
         calculateFrameIndex(deltaScaleFactor, m_amount, frameIndex);
         if (frameIndex > m_endFrameIndex) {
+            // Native recorders submit the sample in a render pass callback.
+            // The usual end-of-frame flush runs after the writer is finalized.
+            project->flushAllCommandBuffers();
             finishEncoding();
         }
         else {
