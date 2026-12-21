@@ -18,24 +18,25 @@ namespace nanoem {
 class BaseAudioPlayer : public IAudioPlayer {
 public:
     struct Clock {
-        Clock() NANOEM_DECL_NOEXCEPT : m_ticks(0), m_delta(0)
+        Clock() NANOEM_DECL_NOEXCEPT : m_ticks(0), m_position(0)
         {
         }
         inline nanoem_f64_t
         seconds() const NANOEM_DECL_NOEXCEPT
         {
-            return stm_sec(stm_since(m_ticks));
+            return m_position + (m_ticks ? stm_sec(stm_since(m_ticks)) : 0.0);
         }
         inline bool
         isPaused() const NANOEM_DECL_NOEXCEPT
         {
-            return m_ticks == 0 || m_delta > 0;
+            return m_ticks == 0;
         }
         inline void
         seek(const Rational &value) NANOEM_DECL_NOEXCEPT
         {
-            m_ticks = stm_now() + nanoem_u64_t(value.subdivide() * 1000000000ull);
-            m_delta = 0;
+            // A seek can be further into the clip than the application's uptime.
+            m_ticks = 0;
+            m_position = value.subdivide();
         }
         inline void
         start() NANOEM_DECL_NOEXCEPT
@@ -46,25 +47,25 @@ public:
         pause() NANOEM_DECL_NOEXCEPT
         {
             if (m_ticks > 0) {
-                m_delta = stm_since(m_ticks);
+                m_position = seconds();
                 m_ticks = 0;
             }
         }
         inline void
         resume() NANOEM_DECL_NOEXCEPT
         {
-            if (m_delta > 0) {
-                m_ticks = stm_since(m_delta);
-                m_delta = 0;
+            if (isPaused()) {
+                start();
             }
         }
         inline void
         stop() NANOEM_DECL_NOEXCEPT
         {
-            m_ticks = m_delta = 0;
+            m_ticks = 0;
+            m_position = 0;
         }
         nanoem_u64_t m_ticks;
-        nanoem_u64_t m_delta;
+        nanoem_f64_t m_position;
     };
 
     static const size_t kRIFFTagSize;

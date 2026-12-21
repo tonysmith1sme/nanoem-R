@@ -1440,6 +1440,10 @@ Native::Context::load(
             it != m_annotations.end() ? StringUtils::parseInteger(it->second, nullptr) : 0);
     }
     m_project->setTransformOrderList(transformOrderList);
+    // Opening the soundtrack resets its transport. Seek after opening the media
+    // so pressing Play continues from the same sample as the restored view.
+    loadAudio(p->audio, error, diagnostics);
+    loadVideo(p->video, error, diagnostics);
     const nanoem_frame_index_t currentLocalFrameIndex(p->timeline->current_frame_index);
     m_project->seek(currentLocalFrameIndex, true);
     m_project->restart(currentLocalFrameIndex);
@@ -1451,8 +1455,6 @@ Native::Context::load(
         activeModelPtr->setTransformAxisType(static_cast<Model::AxisType>(p->axis_type));
         activeModelPtr->setTransformCoordinateType(static_cast<Model::TransformCoordinateType>(p->transform_type));
     }
-    loadAudio(p->audio, error, diagnostics);
-    loadVideo(p->video, error, diagnostics);
     loadConfirmation(p->confirmation);
     loadGrid(p->grid);
     loadLight(p->light);

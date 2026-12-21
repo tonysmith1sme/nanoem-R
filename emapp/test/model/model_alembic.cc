@@ -8,6 +8,7 @@
 #include <Alembic/AbcGeom/All.h>
 
 #include "../common.h"
+#include "emapp/BaseAudioPlayer.h"
 #include "emapp/CommandRegistrator.h"
 #include "emapp/Effect.h"
 #include "emapp/FileUtils.h"
@@ -152,12 +153,29 @@ TEST_CASE("model_alembic_import_and_render", "[emapp][model][alembic]")
     CHECK(model->numRenderVertices() == 7);
     CHECK(model->alembicDuration() == 2);
     CHECK(model->isUploaded());
+    model->alembicCache()->settings().startFrame = 500;
+    project->setBaseDuration(model->alembicDuration());
+    project->setBaseDuration(project->audioPlayer());
+    CHECK(project->duration() == 502);
+    CHECK(project->playingSegment().m_to == 502);
+    model->alembicCache()->settings().startFrame = 0;
     nanoem_rsize_t count;
     nanoemModelGetAllMaterialObjects(model->data(), &count);
     CHECK(count == 2);
     nanoemModelGetAllVertexObjects(model->data(), &count);
     CHECK(count == 0);
+    BaseAudioPlayer::Clock clock;
+    clock.seek({ 3600000, 30 });
+    CHECK(clock.seconds() == Approx(120000));
+    clock.start();
+    clock.pause();
+    CHECK(clock.seconds() >= 120000);
+    clock.resume();
+    CHECK(clock.seconds() >= 120000);
+    clock.stop();
+    CHECK(clock.seconds() == 0);
     project->seek(1, true);
+    CHECK(project->audioPlayer()->currentRational().subdivide() == Approx(1.0 / project->baseFPS()).margin(0.001));
     project->update();
     project->setModelEditingEnabled(true);
     CHECK_FALSE(project->isModelEditingEnabled());

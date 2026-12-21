@@ -205,6 +205,7 @@ struct TimeBasedAudioPlayer : BaseAudioPlayer {
     seek(const Rational &value) NANOEM_DECL_OVERRIDE
     {
         Error error;
+        m_clock.seek(value);
         value.m_numerator > 0 ? internalTransitStatePaused(error) : internalTransitStateStopped(error);
         m_finished = false;
     }

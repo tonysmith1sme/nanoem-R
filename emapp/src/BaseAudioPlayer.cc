@@ -31,7 +31,8 @@ findLinearPCMSamplesPayload(
             chunk.m_size = 0;
             offset += 4;
         }
-        else if (chunk.m_id == nanoem_fourcc('f', 'm', 't', ' ') && chunk.m_size >= sizeof(format)) {
+        else if (chunk.m_id == nanoem_fourcc('f', 'm', 't', ' ') && chunk.m_size >= sizeof(format) &&
+            dataSize - offset - sizeof(chunk) >= sizeof(format)) {
             format = *reinterpret_cast<const BaseAudioPlayer::Format *>(dataPtr + offset + sizeof(chunk));
             formatFound = true;
         }
@@ -43,7 +44,7 @@ findLinearPCMSamplesPayload(
             }
             /* workaround for archived wav data older than 24.1 */
             else if (dataSize == chunk.m_size - 32) {
-                payloadSize = dataSize;
+                payloadSize = dataSize - offset - sizeof(chunk);
                 break;
             }
         }
@@ -52,7 +53,7 @@ findLinearPCMSamplesPayload(
         }
         offset += chunk.m_size + sizeof(chunk);
     }
-    return formatFound ? newDataPtr : nullptr;
+    return formatFound && payloadSize > 0 ? newDataPtr : nullptr;
 }
 
 bool
@@ -144,7 +145,7 @@ BaseAudioPlayer::load(const ByteArray &bytes, Error &error)
                 findLinearPCMSamplesPayload(bytes.data(), bytes.size(), format, sampleDataSize)) {
             initializeDescription(
                 format.m_bitsPerSample, format.m_numChannels, format.m_sampleRate, bytes.size(), m_description);
-            succeeded = loadAllLinearPCMSamples(sampleDataPtr, sampleDataSize + sizeof(WAVHeader), error);
+            succeeded = loadAllLinearPCMSamples(sampleDataPtr, sampleDataSize, error);
         }
         else {
             error = Error("Cannot find PCM audio buffer", 0, Error::kDomainTypeApplication);

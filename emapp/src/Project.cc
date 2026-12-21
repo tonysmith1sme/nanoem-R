@@ -4219,7 +4219,14 @@ void
 Project::setBaseDuration(const IAudioPlayer *audio)
 {
     m_playingSegment.m_to = m_selectionSegment.m_to = m_baseDuration = kMinimumBaseDuration;
-    setBaseDuration(nanoem_frame_index_t(audio->durationRational().subdivide() * baseFPS()));
+    auto frames = nanoem_frame_index_t(audio->durationRational().subdivide() * baseFPS());
+    // A baked mesh can outlast the soundtrack without adding any motion keyframes.
+    for (const Model *model : m_allModelPtrs) {
+        if (model->isAlembic()) {
+            frames = glm::max(frames, model->alembicDuration());
+        }
+    }
+    setBaseDuration(frames);
 }
 
 TimelineSegment
