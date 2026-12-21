@@ -252,6 +252,7 @@ struct Model::AlembicState {
     model::AlembicCache::Settings lastSettings;
     URIList textures;
     double lastTime = -1;
+    bool playing = false;
     bool failed = false;
 };
 
@@ -618,19 +619,26 @@ Model::updateAlembicBuffer()
     const auto &settings = state.cache.settings();
     const double seconds = m_project->effectTimeSeconds(true).x - double(settings.startFrame) / m_project->baseFPS();
     const double time = glm::clamp(seconds, 0.0, state.cache.duration());
-    if (state.failed || (std::abs(time - state.lastTime) < 1e-7 && settings == state.lastSettings)) {
+    const bool playing = m_project->isPlaying() && seconds >= 0;
+    const bool starting = playing && !state.playing;
+    state.playing = playing;
+    const bool unchanged = std::abs(time - state.lastTime) < 1e-7 && settings == state.lastSettings;
+    if (state.failed || (unchanged && !starting)) {
         return;
     }
     std::string reason;
-    const double step = m_project->isPlaying() ? 1.0 / m_project->preferredMotionFPS() : 0;
+    const double step = playing ? 1.0 / m_project->preferredMotionFPS() : 0;
+    const bool wasValid = state.frame != nullptr;
     state.frame = state.cache.read(time, step, reason);
-    if (state.frame) {
+    // Starting playback on the displayed sample primes the worker without
+    // submitting another GPU update for the same vertices.
+    if (state.frame && (!unchanged || !wasValid)) {
         const auto &vertices = state.frame->vertices;
         sg::update_buffer(m_vertexBuffers[m_stageVertexBufferIndex], vertices.data(),
             Inline::saturateInt32(vertices.size() * sizeof(vertices[0])));
         m_stageVertexBufferIndex = 1 - m_stageVertexBufferIndex;
     }
-    else {
+    else if (!state.frame && (wasValid || state.lastTime < 0)) {
         Error(reason.c_str(), "Check the Alembic file and sample layout.", Error::kDomainTypeApplication)
             .notify(m_project->eventPublisher());
     }

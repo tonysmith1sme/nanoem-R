@@ -23,6 +23,9 @@
 #include <stdexcept>
 #include <thread>
 #include <unordered_map>
+#if defined(NANOEM_ENABLE_TBB)
+#include <tbb/parallel_for.h>
+#endif
 
 namespace nanoem {
 namespace model {
@@ -277,9 +280,10 @@ struct Mesh {
     std::vector<Corner> corners;
     std::vector<uint32_t> normalTriangles;
     std::vector<V3f> smoothNormals;
+    std::vector<V3f> interpolated;
 
     void
-    reconstructNormals(const std::vector<uint32_t> &indices)
+    reconstructNormals(const std::vector<uint32_t> &indices, const V3f *points)
     {
         if (normalTriangles.empty()) {
             smoothNormals.resize(positions.count);
@@ -291,10 +295,10 @@ struct Mesh {
         std::fill(smoothNormals.begin(), smoothNormals.end(), V3f(0));
         for (size_t i = 0; i < normalTriangles.size(); i += 3) {
             const uint32_t a = normalTriangles[i], b = normalTriangles[i + 1], c = normalTriangles[i + 2];
-            const V3f p = positions.value(a);
+            const V3f &p = points[a];
             // Alembic faces wind clockwise. Smooth the original points before
             // splitting the surface at texture seams.
-            const V3f n = (positions.value(c) - p) % (positions.value(b) - p);
+            const V3f n = (points[c] - p) % (points[b] - p);
             smoothNormals[a] += n;
             smoothNormals[b] += n;
             smoothNormals[c] += n;
@@ -313,39 +317,61 @@ struct Mesh {
             uvs.read(time);
         }
         const bool useNormals = normals.count && !settings.recomputeNormals;
+        const V3f *points = positions.lo->get();
         if (useNormals) {
             normals.read(time);
         }
         else {
-            reconstructNormals(indices);
+            // The same cloth point usually occurs in six triangle corners.
+            // Interpolate it once per subframe before accumulating normals.
+            if (positions.fraction > 0) {
+                interpolated.resize(positions.count);
+                const V3f *next = positions.hi->get();
+                for (size_t i = 0; i < positions.count; ++i) {
+                    interpolated[i] = points[i] + (next[i] - points[i]) * positions.fraction;
+                }
+                points = interpolated.data();
+            }
+            reconstructNormals(indices, points);
         }
         const Imath::M44f world(parent.world), normalMatrix(parent.world.inverse().transposed());
         const bool identity = world == Imath::M44f();
         const float sign = settings.flipZ ? -1.0f : 1.0f;
-        AlembicCache::Vertex *out = frame.vertices.data() + firstVertex;
-        for (const Corner &corner : corners) {
-            V3f p = positions.value(corner.point);
-            V3f n = useNormals ? normals.value(corner.normal) : smoothNormals[corner.point];
-            if (!identity) {
-                world.multVecMatrix(p, p);
-                normalMatrix.multDirMatrix(n, n);
+        AlembicCache::Vertex *vertices = frame.vertices.data() + firstVertex;
+        const auto fill = [&](size_t first, size_t last) {
+            for (size_t i = first; i < last; ++i) {
+                const Corner &corner = corners[i];
+                AlembicCache::Vertex *out = vertices + i;
+                V3f p = useNormals && positions.fraction > 0 ? positions.value(corner.point) : points[corner.point];
+                V3f n = useNormals ? normals.value(corner.normal) : smoothNormals[corner.point];
+                if (!identity) {
+                    world.multVecMatrix(p, p);
+                    normalMatrix.multDirMatrix(n, n);
+                }
+                const float length = n.length2();
+                n = length > 1e-20f && std::isfinite(length) ? n * (1.0f / std::sqrt(length)) : V3f(0, 1, 0);
+                const auto &t = settings.translation;
+                out->position[0] = p.x * settings.scale + t[0];
+                out->position[1] = p.y * settings.scale + t[1];
+                out->position[2] = p.z * settings.scale * sign + t[2];
+                out->normal[0] = n.x;
+                out->normal[1] = n.y;
+                out->normal[2] = n.z * sign;
+                const V2f uv = uvs.count ? uvs.value(corner.uv) : V2f(0);
+                out->uv[0] = uv.x;
+                out->uv[1] = settings.flipV ? 1.0f - uv.y : uv.y;
+                out->extraUV = 0;
+                out->info = 0xff000000;
             }
-            const float length = n.length2();
-            n = length > 1e-20f && std::isfinite(length) ? n * (1.0f / std::sqrt(length)) : V3f(0, 1, 0);
-            const auto &t = settings.translation;
-            out->position[0] = p.x * settings.scale + t[0];
-            out->position[1] = p.y * settings.scale + t[1];
-            out->position[2] = p.z * settings.scale * sign + t[2];
-            out->normal[0] = n.x;
-            out->normal[1] = n.y;
-            out->normal[2] = n.z * sign;
-            const V2f uv = uvs.count ? uvs.value(corner.uv) : V2f(0);
-            out->uv[0] = uv.x;
-            out->uv[1] = settings.flipV ? 1.0f - uv.y : uv.y;
-            out->extraUV = 0;
-            out->info = 0xff000000;
-            ++out;
+        };
+#if defined(NANOEM_ENABLE_TBB)
+        if (corners.size() >= 65536) {
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, corners.size(), 16384),
+                [&](const tbb::blocked_range<size_t> &r) { fill(r.begin(), r.end()); });
+            return;
         }
+#endif
+        fill(0, corners.size());
     }
 };
 
