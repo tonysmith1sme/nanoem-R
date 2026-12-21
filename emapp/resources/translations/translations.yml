@@ -6294,3 +6294,8 @@
     en_US: 'Skip stored normals to reduce disk reads. This can soften hard edges.'
     ja_JP: '法線を読み込まずに再計算します。鋭いエッジも滑らかになります。'
     zh_CN: '跳过文件里的法线数据，降低磁盘读取量。硬边可能变得平滑。'
+- key: nanoem.gui.panel.alembic.unavailable
+  phrase:
+    en_US: 'Unavailable  %s'
+    ja_JP: '読み込み不可  %s'
+    zh_CN: '无法载入  %s'

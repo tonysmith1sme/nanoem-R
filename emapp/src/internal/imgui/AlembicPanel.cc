@@ -152,18 +152,28 @@ ImGuiWindow::drawAlembicPanel(const ImVec2 &panelSize, Model *activeModel, Proje
                     material->setVisible(visible);
                     activeModel->setDirty(true);
                 }
-                const auto *image = material->diffuseImage();
-                ImGui::TextUnformatted(
-                    image ? URI::lastPathComponent(image->filename()).c_str() : tr("nanoem.gui.panel.alembic.empty"));
-                if (image && ImGui::IsItemHovered()) {
-                    drawTextTooltip(image->filenameConstString());
+                const URI imageURI(activeModel->alembicTextureURI(index));
+                if (imageURI.isEmpty()) {
+                    ImGui::TextUnformatted(tr("nanoem.gui.panel.alembic.empty"));
+                }
+                else {
+                    if (material->diffuseImage()) {
+                        ImGui::TextUnformatted(imageURI.lastPathComponentConstString());
+                    }
+                    else {
+                        ImGui::TextColored(ImVec4(1, 0.65f, 0.3f, 1), tr("nanoem.gui.panel.alembic.unavailable"),
+                            imageURI.lastPathComponentConstString());
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        drawTextTooltip(imageURI.absolutePathConstString());
+                    }
                 }
                 if (handleTranslatedButton(
                         "nanoem.gui.panel.alembic.image", ImGui::GetContentRegionAvail().x * 0.62f, enabled)) {
                     TextureRequest::open(project, activeModel, index);
                 }
                 ImGui::SameLine();
-                if (handleTranslatedButton("nanoem.gui.panel.alembic.clear", -1, enabled && image)) {
+                if (handleTranslatedButton("nanoem.gui.panel.alembic.clear", -1, enabled && !imageURI.isEmpty())) {
                     Error error;
                     activeModel->setAlembicTexture(index, URI(), error);
                 }

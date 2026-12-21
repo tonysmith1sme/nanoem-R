@@ -182,6 +182,7 @@ public:
     nanoem_frame_index_t alembicDuration() const NANOEM_DECL_NOEXCEPT;
 #if defined(NANOEM_ENABLE_ALEMBIC)
     nanoem_rsize_t bindAlembicTextures(const URI &sourceURI, Error &error);
+    URI alembicTextureURI(nanoem_rsize_t index) const;
     bool setAlembicTexture(nanoem_rsize_t index, const URI &imageURI, Error &error);
     void saveAlembicSettings(StringMap &annotations) const;
     void restoreAlembicSettings(const StringMap &annotations, URIList &missingImages);

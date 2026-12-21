@@ -1368,7 +1368,11 @@ DefaultFileManager::internalLoadModel(const URI &fileURI, DialogType type, Proje
         if (type == kDialogTypeLoadModelFile) {
             IModalDialog *dialog =
                 ModalDialogFactory::createLoadingModelConfirmDialog(m_applicationPtr, model, callback);
-            dialog->onAccepted(project);
+            // Non-interactive project loads report missing images through
+            // diagnostics. No UI takes ownership of a follow-up dialog here.
+            if (IModalDialog *next = dialog->onAccepted(project)) {
+                nanoem_delete(next);
+            }
             succeeded = !dialog->isCancelled();
             nanoem_delete(dialog);
         }

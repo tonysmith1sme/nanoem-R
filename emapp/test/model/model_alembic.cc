@@ -373,7 +373,9 @@ TEST_CASE("model_alembic_match_textures", "[emapp][model][alembic]")
     CHECK(invalid.hasReason());
     CHECK_FALSE(model->setAlembicTexture(0, URI::createFromFilePath("missing.png"), error));
     CHECK(first->diffuseImage() == retained);
+    CHECK(model->alembicTextureURI(0) == another);
     CHECK(model->setAlembicTexture(0, URI(), error));
+    CHECK(model->alembicTextureURI(0).isEmpty());
     model->getAllImageViews(images);
     CHECK(images.empty());
 }
@@ -529,6 +531,14 @@ TEST_CASE("model_alembic_missing_external_files", "[emapp][model][alembic][proje
     fixture.write(Alembic::AbcCoreOgawa::WriteArchive());
     Fixture image;
     image.path = NANOEM_TEST_OUTPUT_PATH "/outfit_override.png";
+    Fixture atlas;
+    atlas.path = NANOEM_TEST_OUTPUT_PATH "/model_alembic_diffuse_1001.png";
+    {
+        std::ifstream input(NANOEM_TEST_FIXTURE_PATH "/1px.png", std::ios::binary);
+        std::ofstream output(atlas.path, std::ios::binary);
+        output << input.rdbuf();
+        REQUIRE(output.good());
+    }
     const auto restoreImage = [&]() {
         std::ifstream input(NANOEM_TEST_FIXTURE_PATH "/1px.png", std::ios::binary);
         std::ofstream output(image.path, std::ios::binary);
@@ -597,19 +607,42 @@ TEST_CASE("model_alembic_missing_external_files", "[emapp][model][alembic][proje
         REQUIRE(object->m_project->activeModel());
         REQUIRE(diagnostics.missing.size() == 1);
         CHECK(diagnostics.missing.front() == imageURI);
+        auto *model = object->m_project->activeModel();
+        nanoem_rsize_t count;
+        const auto materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+        REQUIRE(count == 2);
+        CHECK(model::Material::cast(materials[0])->diffuseImage());
+        CHECK_FALSE(model::Material::cast(materials[1])->diffuseImage());
+        CHECK(model->alembicTextureURI(1) == imageURI);
         save(object->m_project);
     }
     restoreImage();
     {
+        std::ofstream output(atlas.path, std::ios::binary);
+        output << "invalid image";
+    }
+    {
         auto object = scope.createProject();
         load(object->m_project);
-        REQUIRE(diagnostics.missing.empty());
+        REQUIRE(diagnostics.missing.size() == 1);
+        CHECK(diagnostics.missing.front() == URI::createFromFilePath(atlas.path.c_str()));
         auto *model = object->m_project->activeModel();
         REQUIRE(model);
         nanoem_rsize_t count;
         const auto materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
         REQUIRE(count == 2);
+        CHECK_FALSE(model::Material::cast(materials[0])->diffuseImage());
         CHECK(model::Material::cast(materials[1])->diffuseImage());
+        CHECK(model->alembicTextureURI(1) == imageURI);
+        REQUIRE(model->setAlembicTexture(0, URI(), error));
+        save(object->m_project);
+    }
+    {
+        auto object = scope.createProject();
+        load(object->m_project);
+        REQUIRE(diagnostics.missing.empty());
+        REQUIRE(object->m_project->activeModel());
+        CHECK(object->m_project->activeModel()->alembicTextureURI(0).isEmpty());
     }
     REQUIRE(std::remove(fixture.path.c_str()) == 0);
     {

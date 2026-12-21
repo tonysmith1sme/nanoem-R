@@ -197,7 +197,7 @@ isTextureFile(const URI &uri)
 }
 
 URI
-findTexture(const URI &uri, const MaterialData &data, const String &atlas)
+findTexture(const URI &uri, const MaterialData &data, const String &atlas, bool keepMissing)
 {
     if (data.texture.empty()) {
         return atlas.empty() ? URI() : Project::resolveArchiveURI(uri, atlas);
@@ -210,10 +210,11 @@ findTexture(const URI &uri, const MaterialData &data, const String &atlas)
     if (!isTextureFile(target)) {
         return URI();
     }
-    if (!FileUtils::exists(target)) {
-        target = Project::resolveArchiveURI(uri, URI::lastPathComponent(texture));
+    if (FileUtils::exists(target)) {
+        return target;
     }
-    return FileUtils::exists(target) ? target : URI();
+    const URI local(Project::resolveArchiveURI(uri, URI::lastPathComponent(texture)));
+    return FileUtils::exists(local) ? local : keepMissing ? target : URI();
 }
 
 void
@@ -288,7 +289,7 @@ Model::loadAlembic(const URI &fileURI, Error &error)
     auto *model = nanoemMutableModelCreateAsReference(m_opaque, &status);
     for (const auto &part : cache.parts()) {
         const auto data = findMaterial(materials, part.name);
-        state->textures.push_back(findTexture(fileURI, data, atlas));
+        state->textures.push_back(findTexture(fileURI, data, atlas, true));
         addMaterial(model, factory, part, data, status);
         if (status != NANOEM_STATUS_SUCCESS) {
             break;
@@ -322,6 +323,12 @@ Model::loadAlembicImages(Progress &progress, Error &error)
         }
         progress.increment();
     }
+}
+
+URI
+Model::alembicTextureURI(nanoem_rsize_t index) const
+{
+    return m_alembic && index < m_alembic->textures.size() ? m_alembic->textures[index] : URI();
 }
 
 bool
@@ -454,7 +461,7 @@ Model::bindAlembicTextures(const URI &sourceURI, Error &error)
         }
         if (candidate) {
             const auto data = findMaterial(materials, candidate->name);
-            const URI texture(findTexture(archiveURI, data, atlas));
+            const URI texture(findTexture(archiveURI, data, atlas, false));
             if (!texture.isEmpty()) {
                 if (!setAlembicTexture(index, texture, error)) {
                     break;
@@ -531,7 +538,8 @@ Model::restoreAlembicSettings(const StringMap &annotations, URIList &missingImag
             continue;
         }
         const auto &value = entry->second;
-        if (auto *material = model::Material::cast(materials[i])) {
+        auto *material = model::Material::cast(materials[i]);
+        if (material) {
             material->setVisible(value.c_str()[0] != '0');
         }
         URI uri;
@@ -540,9 +548,19 @@ Model::restoreAlembicSettings(const StringMap &annotations, URIList &missingImag
             uri = URI::createFromFilePath(
                 value.c_str()[1] == 'R' ? FileUtils::canonicalizePath(fileURI().absolutePath(), path) : path);
         }
+        if (uri == m_alembic->textures[i]) {
+            // Automatic assignments record the path before decoding the file.
+            if (!uri.isEmpty() && (!material || !material->diffuseImage())) {
+                missingImages.push_back(uri);
+            }
+            continue;
+        }
         Error error;
-        if (!(uri == m_alembic->textures[i]) && !setAlembicTexture(i, uri, error)) {
-            // Retain missing overrides so saving again does not forget the reference.
+        if (!setAlembicTexture(i, uri, error)) {
+            // Don't display an unrelated automatic atlas in place of a missing
+            // override. Keep the saved path until the user clears or replaces it.
+            Error ignored;
+            setAlembicTexture(i, URI(), ignored);
             m_alembic->textures[i] = uri;
             missingImages.push_back(uri);
         }
