@@ -6299,3 +6299,13 @@
     en_US: 'Unavailable  %s'
     ja_JP: '読み込み不可  %s'
     zh_CN: '无法载入  %s'
+- key: nanoem.gui.panel.alembic.relink
+  phrase:
+    en_US: 'Relink ABC'
+    ja_JP: 'ABC を再リンク'
+    zh_CN: '重新链接 ABC'
+- key: nanoem.gui.panel.alembic.relink-tip
+  phrase:
+    en_US: 'Select the original cache at its new location. The project keeps this model and its keyframes while the file is missing.'
+    ja_JP: '移動した元の ABC を選択してください。ファイルがなくてもモデルとキーフレームは保存されます。'
+    zh_CN: '请选择移动后的原始 ABC。文件缺失期间，工程仍会保存此模型的设置和关键帧。'

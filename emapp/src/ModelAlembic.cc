@@ -217,14 +217,32 @@ findTexture(const URI &uri, const MaterialData &data, const String &atlas, bool 
     return FileUtils::exists(local) ? local : keepMissing ? target : URI();
 }
 
-void
-addMaterial(nanoem_mutable_model_t *model, nanoem_unicode_string_factory_t *factory,
-    const model::AlembicCache::Part &part, const MaterialData &data, nanoem_status_t &status)
+String
+partKey(const model::AlembicCache::Part &part)
 {
-    nanoem_model_t *origin = nanoemMutableModelGetOriginObject(model);
-    nanoem_mutable_model_material_t *material = nanoemMutableModelMaterialCreate(origin, &status);
+    return String(("alembic.part." + part.path + "/" + part.name).c_str());
+}
+
+String
+layoutKey(size_t index)
+{
+    return String(("alembic.layout." + std::to_string(index)).c_str());
+}
+
+String
+layoutValue(const model::AlembicCache::Part &part)
+{
+    return String(
+        (std::to_string(part.numPoints) + " " + std::to_string(part.numIndices) + " " + part.path + "/" + part.name)
+            .c_str());
+}
+
+void
+setMaterialData(nanoem_mutable_model_material_t *material, nanoem_unicode_string_factory_t *factory,
+    const std::string &name, const MaterialData &data, nanoem_status_t &status)
+{
     StringUtils::UnicodeStringScope scope(factory);
-    if (StringUtils::tryGetString(factory, part.name.c_str(), part.name.size(), scope)) {
+    if (StringUtils::tryGetString(factory, name.c_str(), name.size(), scope)) {
         nanoemMutableModelMaterialSetName(material, scope.value(), NANOEM_LANGUAGE_TYPE_JAPANESE, &status);
         nanoemMutableModelMaterialSetName(material, scope.value(), NANOEM_LANGUAGE_TYPE_ENGLISH, &status);
     }
@@ -239,6 +257,15 @@ addMaterial(nanoem_mutable_model_t *model, nanoem_unicode_string_factory_t *fact
     nanoemMutableModelMaterialSetShadowMapEnabled(material, true);
     nanoemMutableModelMaterialSetToonShared(material, true);
     nanoemMutableModelMaterialSetToonTextureIndex(material, 0);
+}
+
+void
+addMaterial(nanoem_mutable_model_t *model, nanoem_unicode_string_factory_t *factory, const std::string &name,
+    const MaterialData &data, nanoem_status_t &status)
+{
+    nanoem_model_t *origin = nanoemMutableModelGetOriginObject(model);
+    nanoem_mutable_model_material_t *material = nanoemMutableModelMaterialCreate(origin, &status);
+    setMaterialData(material, factory, name, data, status);
     // The PMX metadata deliberately owns no indices. Editor and physics code
     // see an empty mesh, while all rendering passes use the cache's part ranges.
     nanoemMutableModelInsertMaterialObject(model, material, -1, &status);
@@ -255,7 +282,24 @@ struct Model::AlembicState {
     double lastTime = -1;
     bool playing = false;
     bool failed = false;
+    bool missing = false;
 };
+
+bool
+Model::createAlembicMetadata(const URI &fileURI, const String &comment, Error &error)
+{
+    NewModelDescription desc;
+    desc.m_name[0] = desc.m_name[1] = URI::stringByDeletingPathExtension(fileURI.lastPathComponent());
+    desc.m_comment[0] = desc.m_comment[1] = comment;
+    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+    ByteArray metadata;
+    generateNewModelData(desc, m_project->unicodeStringFactory(), metadata, status);
+    if (status != NANOEM_STATUS_SUCCESS) {
+        error = Error("Cannot create Alembic model.", status, Error::kDomainTypeNanoem);
+        return false;
+    }
+    return load(metadata, error);
+}
 
 bool
 Model::loadAlembic(const URI &fileURI, Error &error)
@@ -268,21 +312,16 @@ Model::loadAlembic(const URI &fileURI, Error &error)
             Error(reason.c_str(), "Choose a fixed-topology Ogawa or HDF5 Alembic mesh.", Error::kDomainTypeApplication);
         return false;
     }
-    NewModelDescription desc;
-    String name(URI::stringByDeletingPathExtension(fileURI.lastPathComponent())), comment;
+    String comment;
     StringUtils::format(comment, "Alembic / %s\n%u points, %u parts\n%.3f s, scale %.4g\n%s",
         cache.isHDF5() ? "HDF5" : "Ogawa", Inline::saturateInt32U(cache.numPoints()),
         Inline::saturateInt32U(cache.parts().size()), cache.duration(), cache.settings().scale,
         fileURI.absolutePathConstString());
-    desc.m_name[0] = desc.m_name[1] = name;
-    desc.m_comment[0] = desc.m_comment[1] = comment;
-    nanoem_unicode_string_factory_t *factory = m_project->unicodeStringFactory();
-    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
-    ByteArray metadata;
-    generateNewModelData(desc, factory, metadata, status);
-    if (status != NANOEM_STATUS_SUCCESS || !load(metadata, error)) {
+    if (!createAlembicMetadata(fileURI, comment, error)) {
         return false;
     }
+    nanoem_unicode_string_factory_t *factory = m_project->unicodeStringFactory();
+    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
     MaterialLibrary materials;
     readMaterialLibrary(fileURI, m_project, materials);
     const String atlas(materials.empty() ? findAtlas(fileURI) : String());
@@ -290,7 +329,7 @@ Model::loadAlembic(const URI &fileURI, Error &error)
     for (const auto &part : cache.parts()) {
         const auto data = findMaterial(materials, part.name);
         state->textures.push_back(findTexture(fileURI, data, atlas, true));
-        addMaterial(model, factory, part, data, status);
+        addMaterial(model, factory, part.name, data, status);
         if (status != NANOEM_STATUS_SUCCESS) {
             break;
         }
@@ -303,6 +342,112 @@ Model::loadAlembic(const URI &fileURI, Error &error)
     setFileURI(fileURI);
     m_alembic = state.release();
     return true;
+}
+
+bool
+Model::loadMissingAlembic(const URI &fileURI, const StringMap &annotations, Error &error)
+{
+    // Keep bone, motion, material and effect handles alive without GPU geometry.
+    // Older projects have part keys but no explicit material order.
+    if (!isAlembicFile(fileURI) || !createAlembicMetadata(fileURI, fileURI.absolutePath(), error)) {
+        return false;
+    }
+    std::unique_ptr<AlembicState> state(new AlembicState);
+    auto *factory = m_project->unicodeStringFactory();
+    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+    auto *model = nanoemMutableModelCreateAsReference(m_opaque, &status);
+    for (const auto &entry : annotations) {
+        if (!StringUtils::equals(entry.first.c_str(), "alembic.part.", 13)) {
+            continue;
+        }
+        const auto layout = annotations.find(layoutKey(state->textures.size()));
+        const String name(
+            layout != annotations.end() ? URI::lastPathComponent(layout->second) : URI::lastPathComponent(entry.first));
+        addMaterial(model, factory, name.c_str(), MaterialData(), status);
+        if (status != NANOEM_STATUS_SUCCESS) {
+            break;
+        }
+        state->textures.push_back(URI());
+    }
+    nanoemMutableModelDestroy(model);
+    if (status != NANOEM_STATUS_SUCCESS) {
+        error = Error("Cannot restore Alembic materials.", status, Error::kDomainTypeNanoem);
+        return false;
+    }
+    state->missing = true;
+    setAnnotations(annotations);
+    setFileURI(fileURI);
+    m_alembic = state.release();
+    return true;
+}
+
+bool
+Model::relinkAlembic(const URI &fileURI, Error &error)
+{
+    if (!m_alembic || !m_alembic->missing || !isAlembicFile(fileURI)) {
+        error = Error("Select the missing Alembic file.", 0, Error::kDomainTypeApplication);
+        return false;
+    }
+    std::unique_ptr<AlembicState> candidate(new AlembicState);
+    std::string reason;
+    if (!candidate->cache.open(fileURI.absolutePathConstString(), reason)) {
+        error = Error(reason.c_str(), fileURI.absolutePathConstString(), Error::kDomainTypeApplication);
+        return false;
+    }
+    const auto &parts = candidate->cache.parts();
+    nanoem_rsize_t count;
+    auto materials = nanoemModelGetAllMaterialObjects(m_opaque, &count);
+    bool matches = parts.size() == count;
+    StringMap settings(m_annotations);
+    for (size_t i = 0; matches && i < count; ++i) {
+        const auto &part = parts[i];
+        const auto layout = settings.find(layoutKey(i));
+        const auto entry = settings.find(partKey(part));
+        matches = entry != settings.end() && (layout == settings.end() || layout->second == layoutValue(part));
+        if (matches && entry->second.size() > 2 && entry->second.c_str()[1] == 'R') {
+            // Textures may have moved with the cache or stayed at their old locations.
+            const String relative(entry->second.c_str() + 2);
+            const String oldPath(FileUtils::canonicalizePath(m_fileURI.absolutePath(), relative));
+            if (!FileUtils::exists(FileUtils::canonicalizePath(fileURI.absolutePath(), relative).c_str()) &&
+                FileUtils::exists(oldPath.c_str())) {
+                String value(entry->second.c_str(), 1);
+                value.append("A");
+                value.append(oldPath.c_str());
+                entry->second = value;
+            }
+        }
+    }
+    if (!matches) {
+        error = Error("The Alembic mesh or material layout differs from the saved project.",
+            "Select the original cache or import the new file as another model.", Error::kDomainTypeApplication);
+        return false;
+    }
+    MaterialLibrary library;
+    readMaterialLibrary(fileURI, m_project, library);
+    auto *factory = m_project->unicodeStringFactory();
+    candidate->textures.resize(count);
+    for (size_t i = 0; i < count; ++i) {
+        nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+        auto *reference = nanoemMutableModelMaterialCreateAsReference(materials[i], &status);
+        setMaterialData(reference, factory, parts[i].name, findMaterial(library, parts[i].name), status);
+        nanoemMutableModelMaterialDestroy(reference);
+        auto *material = model::Material::cast(materials[i]);
+        material->reset(materials[i]);
+        material->resetLanguage(materials[i], factory, m_project->castLanguage());
+    }
+    delete m_alembic;
+    m_alembic = candidate.release();
+    setFileURI(fileURI);
+    URIList missing;
+    restoreAlembicSettings(settings, missing);
+    initializeAlembicBuffers();
+    m_project->setBaseDuration(alembicDuration());
+    setDirty(true);
+    if (!missing.empty()) {
+        Error("Cannot load Alembic texture.", missing.front().absolutePathConstString(), Error::kDomainTypeApplication)
+            .notify(m_project->eventPublisher());
+    }
+    return !m_alembic->failed;
 }
 
 void
@@ -424,7 +569,7 @@ Model::setAlembicTexture(nanoem_rsize_t index, const URI &imageURI, Error &error
 nanoem_rsize_t
 Model::bindAlembicTextures(const URI &sourceURI, Error &error)
 {
-    if (!m_alembic) {
+    if (!alembicCache()) {
         return 0;
     }
     const bool library = StringUtils::equalsIgnoreCase(sourceURI.pathExtension().c_str(), "mtl");
@@ -481,6 +626,9 @@ Model::bindAlembicTextures(const URI &sourceURI, Error &error)
 void
 Model::saveAlembicSettings(StringMap &annotations) const
 {
+    if (!alembicCache()) {
+        return; // Preserve the original annotations while the cache is offline.
+    }
     const auto &cache = m_alembic->cache;
     const auto &s = cache.settings();
     std::ostringstream stream;
@@ -494,7 +642,8 @@ Model::saveAlembicSettings(StringMap &annotations) const
     auto materials = nanoemModelGetAllMaterialObjects(m_opaque, &count);
     for (size_t i = 0; i < count && i < cache.parts().size(); ++i) {
         const auto &part = cache.parts()[i];
-        const String key(("alembic.part." + part.path + "/" + part.name).c_str());
+        const String key(partKey(part));
+        annotations[layoutKey(i)] = layoutValue(part);
         const auto *material = model::Material::cast(materials[i]);
         const auto &uri = m_alembic->textures[i];
         String value(material && material->isVisible() ? "1" : "0");
@@ -510,6 +659,9 @@ Model::saveAlembicSettings(StringMap &annotations) const
 void
 Model::restoreAlembicSettings(const StringMap &annotations, URIList &missingImages)
 {
+    if (!alembicCache()) {
+        return;
+    }
     auto &cache = m_alembic->cache;
     const auto normals = annotations.find("alembic.recomputeNormals");
     if (normals != annotations.end()) {
@@ -532,7 +684,7 @@ Model::restoreAlembicSettings(const StringMap &annotations, URIList &missingImag
     auto materials = nanoemModelGetAllMaterialObjects(m_opaque, &count);
     for (size_t i = 0; i < count && i < cache.parts().size(); ++i) {
         const auto &part = cache.parts()[i];
-        const String key(("alembic.part." + part.path + "/" + part.name).c_str());
+        const String key(partKey(part));
         const auto entry = annotations.find(key);
         if (entry == annotations.end() || entry->second.empty()) {
             continue;
@@ -577,7 +729,7 @@ Model::destroyAlembic()
 model::AlembicCache *
 Model::alembicCache() const NANOEM_DECL_NOEXCEPT
 {
-    return m_alembic ? &m_alembic->cache : nullptr;
+    return m_alembic && !m_alembic->missing ? &m_alembic->cache : nullptr;
 }
 
 nanoem_frame_index_t
@@ -606,6 +758,9 @@ Model::setAlembicVertexLayout(sg_layout_desc &layout)
 void
 Model::initializeAlembicBuffers()
 {
+    if (!alembicCache()) {
+        return;
+    }
     const auto &cache = m_alembic->cache;
     sg_buffer_desc vertices = {};
     vertices.usage = SG_USAGE_STREAM;
@@ -634,6 +789,9 @@ void
 Model::updateAlembicBuffer()
 {
     auto &state = *m_alembic;
+    if (state.missing) {
+        return;
+    }
     const auto &settings = state.cache.settings();
     const double seconds = m_project->effectTimeSeconds(true).x - double(settings.startFrame) / m_project->baseFPS();
     const double time = glm::clamp(seconds, 0.0, state.cache.duration());
@@ -732,7 +890,7 @@ Model::numRenderVertices() const NANOEM_DECL_NOEXCEPT
 {
 #if defined(NANOEM_ENABLE_ALEMBIC)
     if (m_alembic) {
-        return m_alembic->cache.numVertices();
+        return m_alembic->missing ? 0 : m_alembic->cache.numVertices();
     }
 #endif
     nanoem_rsize_t count;

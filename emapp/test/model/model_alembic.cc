@@ -597,7 +597,19 @@ TEST_CASE("model_alembic_missing_external_files", "[emapp][model][alembic][proje
         project->setFilePathMode(Project::kFilePathModeRelative);
         REQUIRE(project->fileManager()->loadFromFile(cacheURI, IFileManager::kDialogTypeLoadModelFile, project, error));
         REQUIRE(project->activeModel());
-        REQUIRE(project->activeModel()->setAlembicTexture(1, imageURI, error));
+        Model *model = project->activeModel();
+        REQUIRE(model->setAlembicTexture(1, imageURI, error));
+        model->alembicCache()->settings().startFrame = 45;
+        model->alembicCache()->settings().scale = 2;
+        nanoem_rsize_t count;
+        const auto materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+        REQUIRE(count == 2);
+        model::Material::cast(materials[0])->setVisible(false);
+        model::Material::cast(materials[1])->setEffectEnabled(Effect::kOffscreenOwnerNameMain, false);
+        Motion::FrameIndexList frames;
+        frames.push_back(46);
+        CommandRegistrator(project).registerAddModelKeyframesCommand(frames, model, project->resolveMotion(model));
+        project->seek(46, true);
         save(project);
     }
     REQUIRE(std::remove(image.path.c_str()) == 0);
@@ -650,8 +662,76 @@ TEST_CASE("model_alembic_missing_external_files", "[emapp][model][alembic][proje
         load(object->m_project);
         REQUIRE(diagnostics.missing.size() == 1);
         CHECK(diagnostics.missing.front() == cacheURI);
-        CHECK(object->m_project->allModels()->empty());
-        CHECK(object->m_project->drawableOrderList()->empty());
+        auto *project = object->m_project;
+        REQUIRE(project->allModels()->size() == 1);
+        CHECK(project->drawableOrderList()->size() == 1);
+        auto *model = project->activeModel();
+        REQUIRE(model);
+        CHECK(model->isAlembic());
+        CHECK_FALSE(model->alembicCache());
+        CHECK(model->numRenderVertices() == 0);
+        CHECK(project->resolveMotion(model)->findModelKeyframe(46));
+        project->update();
+        save(project);
+    }
+    Fixture moved;
+    moved.path = NANOEM_TEST_OUTPUT_PATH "/moved_outfit.abc";
+    const URI relocated(URI::createFromFilePath(moved.path.c_str()));
+    {
+        auto object = scope.createProject();
+        auto *project = object->m_project;
+        load(project);
+        REQUIRE(diagnostics.missing.size() == 1);
+        auto *model = project->activeModel();
+        REQUIRE(model);
+        CHECK_FALSE(model->alembicCache());
+        CHECK(model->fileURI() == cacheURI);
+        CHECK(project->resolveMotion(model)->findModelKeyframe(46));
+        {
+            OArchive writer(Alembic::AbcCoreOgawa::WriteArchive(), moved.path);
+            OPolyMesh mesh(writer.getTop(), "different");
+            const int32_t indices[] = { 0, 1, 2 }, count = 3;
+            const V3f vertices[] = { { 0, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+            mesh.getSchema().set(OPolyMeshSchema::Sample(
+                V3fArraySample(vertices, 3), Int32ArraySample(indices, 3), Int32ArraySample(&count, 1)));
+        }
+        Error wrong;
+        CHECK_FALSE(model->relinkAlembic(relocated, wrong));
+        CHECK(wrong.hasReason());
+        CHECK_FALSE(model->alembicCache());
+        CHECK(model->fileURI() == cacheURI);
+        moved.write(Alembic::AbcCoreOgawa::WriteArchive());
+        REQUIRE(model->relinkAlembic(relocated, error));
+        REQUIRE(model->alembicCache());
+        CHECK(model->isDirty());
+        CHECK(model->numRenderVertices() == 7);
+        CHECK(model->fileURI() == relocated);
+        CHECK(model->alembicCache()->settings().startFrame == 45);
+        CHECK(model->alembicCache()->settings().scale == Approx(2));
+        CHECK(project->resolveMotion(model)->findModelKeyframe(46));
+        CHECK(model->alembicTextureURI(1) == imageURI);
+        project->update();
+        save(project);
+    }
+    {
+        auto object = scope.createProject();
+        auto *project = object->m_project;
+        load(project);
+        REQUIRE(diagnostics.missing.empty());
+        auto *model = project->activeModel();
+        REQUIRE(model);
+        REQUIRE(model->alembicCache());
+        CHECK(model->fileURI() == relocated);
+        CHECK(project->resolveMotion(model)->findModelKeyframe(46));
+        CHECK(model->alembicCache()->settings().startFrame == 45);
+        CHECK(model->alembicCache()->settings().scale == Approx(2));
+        nanoem_rsize_t count;
+        const auto materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+        REQUIRE(count == 2);
+        CHECK_FALSE(model::Material::cast(materials[0])->isVisible());
+        CHECK_FALSE(model::Material::cast(materials[0])->diffuseImage());
+        CHECK(model::Material::cast(materials[1])->diffuseImage());
+        CHECK_FALSE(model::Material::cast(materials[1])->effectBinding(Effect::kOffscreenOwnerNameMain).m_enabled);
     }
 }
 #endif /* NANOEM_ENABLE_ALEMBIC */

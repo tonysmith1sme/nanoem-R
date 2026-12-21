@@ -1,5 +1,5 @@
 
-��@
+��@
 nanoem.gui.unimplemented$未実装のため現在利用不可
 nanoem.gui.camera	カメラ%
 nanoem.gui.keyframe.copy	コピー'
@@ -1214,8 +1214,10 @@ $nanoem.gui.window.project.order.down下L
 nanoem.gui.panel.alembic.points%u 頂点   %.2f 秒8
 "nanoem.gui.panel.alembic.recompute法線を再計算�
 &nanoem.gui.panel.alembic.recompute-tip]法線を読み込まずに再計算します。鋭いエッジも滑らかになります。>
-$nanoem.gui.panel.alembic.unavailable読み込み不可  %s
-�F
+$nanoem.gui.panel.alembic.unavailable読み込み不可  %s6
+nanoem.gui.panel.alembic.relinkABC を再リンク�
+#nanoem.gui.panel.alembic.relink-tip�移動した元の ABC を選択してください。ファイルがなくてもモデルとキーフレームは保存されます。
+��F
 nanoem.gui.unimplemented*Currently Unavailable due to unimplemented
 nanoem.gui.cameraCamera 
 nanoem.gui.keyframe.copyCopy
@@ -2454,8 +2456,11 @@ No texture2
 nanoem.gui.panel.alembic.points%u points   %.2f s5
 "nanoem.gui.panel.alembic.recomputeRebuild normalso
 &nanoem.gui.panel.alembic.recompute-tipESkip stored normals to reduce disk reads. This can soften hard edges.7
-$nanoem.gui.panel.alembic.unavailableUnavailable  %s
-��=
+$nanoem.gui.panel.alembic.unavailableUnavailable  %s-
+nanoem.gui.panel.alembic.relink
+Relink ABC�
+#nanoem.gui.panel.alembic.relink-tipxSelect the original cache at its new location. The project keeps this model and its keyframes while the file is missing.
+��=
 nanoem.gui.unimplemented!由于未实现，当前不可用
 nanoem.gui.camera相机"
 nanoem.gui.keyframe.copy复制!
@@ -3686,4 +3691,6 @@ $nanoem.gui.window.project.order.down下移T
 nanoem.gui.panel.alembic.points%u 个顶点   %.2f 秒2
 "nanoem.gui.panel.alembic.recompute重算法线~
 &nanoem.gui.panel.alembic.recompute-tipT跳过文件里的法线数据，降低磁盘读取量。硬边可能变得平滑。8
-$nanoem.gui.panel.alembic.unavailable无法载入  %s
+$nanoem.gui.panel.alembic.unavailable无法载入  %s3
+nanoem.gui.panel.alembic.relink重新链接 ABC�
+#nanoem.gui.panel.alembic.relink-tipj请选择移动后的原始 ABC。文件缺失期间，工程仍会保存此模型的设置和关键帧。

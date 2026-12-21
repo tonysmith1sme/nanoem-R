@@ -20,16 +20,20 @@ namespace nanoem {
 namespace internal {
 namespace {
 
-struct TextureRequest {
+struct AlembicRequest {
+    enum { kRelink = -2, kMatch = -1 };
     nanoem_u16_t handle;
     int index;
     static void
     accept(const URI &uri, Project *project, Error &error, void *opaque)
     {
-        const auto *request = static_cast<const TextureRequest *>(opaque);
+        const auto *request = static_cast<const AlembicRequest *>(opaque);
         Model *model = project->findModelByHandle(request->handle);
         if (model && model->isAlembic()) {
-            if (request->index < 0) {
+            if (request->index == kRelink) {
+                model->relinkAlembic(uri, error);
+            }
+            else if (request->index == kMatch) {
                 model->bindAlembicTextures(uri, error);
             }
             else {
@@ -40,7 +44,7 @@ struct TextureRequest {
     static void
     destroy(void *opaque)
     {
-        auto *request = static_cast<TextureRequest *>(opaque);
+        auto *request = static_cast<AlembicRequest *>(opaque);
         nanoem_delete(request);
     }
     static void
@@ -49,14 +53,16 @@ struct TextureRequest {
         StringList extensions;
         if (index < 0) {
             extensions.push_back("abc");
-            extensions.push_back("mtl");
+            if (index == kMatch) {
+                extensions.push_back("mtl");
+            }
         }
         else {
             for (const char *extension : { "png", "jpg", "jpeg", "bmp", "tga", "dds" }) {
                 extensions.push_back(extension);
             }
         }
-        auto *request = nanoem_new(TextureRequest);
+        auto *request = nanoem_new(AlembicRequest);
         request->handle = model->handle();
         request->index = index;
         const IFileManager::QueryFileDialogCallbacks callbacks = { request, accept, nullptr, destroy };
@@ -74,7 +80,20 @@ ImGuiWindow::drawAlembicPanel(const ImVec2 &panelSize, Model *activeModel, Proje
     auto *cache = activeModel->alembicCache();
     ImGui::BeginChild("alembic", ImVec2(panelSize.x * 1.7f, panelSize.y), true);
     ImGui::PushID(activeModel->handle());
-    if (ImGui::BeginTabBar("##tabs")) {
+    const bool enabled = !project->isPlaying() && !project->fileManager()->hasTransientQueryFileDialogCallback();
+    if (!cache) {
+        const URI fileURI(activeModel->fileURI());
+        ImGui::TextColored(ImVec4(1, 0.65f, 0.3f, 1), tr("nanoem.gui.panel.alembic.unavailable"),
+            fileURI.lastPathComponentConstString());
+        if (ImGui::IsItemHovered()) {
+            drawTextTooltip(fileURI.absolutePathConstString());
+        }
+        if (handleTranslatedButton("nanoem.gui.panel.alembic.relink", -1, enabled)) {
+            AlembicRequest::open(project, activeModel, AlembicRequest::kRelink);
+        }
+        ImGui::TextWrapped("%s", tr("nanoem.gui.panel.alembic.relink-tip"));
+    }
+    else if (ImGui::BeginTabBar("##tabs")) {
         if (ImGui::BeginTabItem(tr("nanoem.gui.panel.alembic.settings"))) {
             ImGui::Text(
                 tr("nanoem.gui.panel.alembic.points"), Inline::saturateInt32U(cache->numPoints()), cache->duration());
@@ -110,10 +129,8 @@ ImGuiWindow::drawAlembicPanel(const ImVec2 &panelSize, Model *activeModel, Proje
             nanoem_rsize_t numMaterials;
             auto materials = nanoemModelGetAllMaterialObjects(activeModel->data(), &numMaterials);
             const int count = Inline::saturateInt32(numMaterials);
-            const bool enabled =
-                !project->isPlaying() && !project->fileManager()->hasTransientQueryFileDialogCallback();
             if (handleTranslatedButton("nanoem.gui.panel.alembic.match", -1, enabled)) {
-                TextureRequest::open(project, activeModel, -1);
+                AlembicRequest::open(project, activeModel, AlembicRequest::kMatch);
             }
             if (ImGui::IsItemHovered()) {
                 drawTextTooltip(tr("nanoem.gui.panel.alembic.match-tip"));
@@ -170,7 +187,7 @@ ImGuiWindow::drawAlembicPanel(const ImVec2 &panelSize, Model *activeModel, Proje
                 }
                 if (handleTranslatedButton(
                         "nanoem.gui.panel.alembic.image", ImGui::GetContentRegionAvail().x * 0.62f, enabled)) {
-                    TextureRequest::open(project, activeModel, index);
+                    AlembicRequest::open(project, activeModel, index);
                 }
                 ImGui::SameLine();
                 if (handleTranslatedButton("nanoem.gui.panel.alembic.clear", -1, enabled && !imageURI.isEmpty())) {

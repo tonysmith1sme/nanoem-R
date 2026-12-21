@@ -181,6 +181,8 @@ public:
     model::AlembicCache *alembicCache() const NANOEM_DECL_NOEXCEPT;
     nanoem_frame_index_t alembicDuration() const NANOEM_DECL_NOEXCEPT;
 #if defined(NANOEM_ENABLE_ALEMBIC)
+    bool loadMissingAlembic(const URI &fileURI, const StringMap &annotations, Error &error);
+    bool relinkAlembic(const URI &fileURI, Error &error);
     nanoem_rsize_t bindAlembicTextures(const URI &sourceURI, Error &error);
     URI alembicTextureURI(nanoem_rsize_t index) const;
     bool setAlembicTexture(nanoem_rsize_t index, const URI &imageURI, Error &error);
@@ -538,6 +540,7 @@ private:
     void initializeStagingIndexBuffer();
     void initializeAlembicBuffers();
 #if defined(NANOEM_ENABLE_ALEMBIC)
+    bool createAlembicMetadata(const URI &fileURI, const String &comment, Error &error);
     void loadAlembicImages(Progress &progress, Error &error);
 #endif
     void updateAlembicBuffer();

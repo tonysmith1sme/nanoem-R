@@ -1075,28 +1075,48 @@ Native::Context::loadModelFromFile(const Nanoem__Project__Model *m, nanoem_rsize
         return;
     }
     const bool externalCache = cache && !m->has_file_checksum;
+    Model *loadedModel = nullptr;
     if (FileUtils::exists(fileURI)) {
         IFileManager *manager = m_project->fileManager();
         const auto count = m_project->allModels()->size();
         if ((externalCache || testFileContentDigest(fileURI, m->file_checksum, error)) &&
             manager->loadFromFile(fileURI, IFileManager::kDialogTypeLoadModelFile, m_project, error) &&
             m_project->allModels()->size() > count) {
-            Model *model = m_project->allModels()->back();
-            loadModel(m, model, Inline::saturateInt32(numDrawables), drawableOrderList, transformOrderList,
-                activeModelPtr, error, diagnostics);
-            handles.insert(tinystl::make_pair(static_cast<nanoem_u16_t>(m->model_handle), model->handle()));
-            model->setDirty(false);
-        }
-        if (isAbsolutePath) {
-            m_project->setFilePathMode(Project::kFilePathModeAbsolute);
+            loadedModel = m_project->allModels()->back();
         }
     }
     else if (diagnostics) {
         diagnostics->addNotFoundFileURI(fileURI);
+#if defined(NANOEM_ENABLE_ALEMBIC)
+        if (externalCache) {
+            Model *model = m_project->createModel();
+            const auto annotations = toAnnotations(m->annotations, m->n_annotations);
+            if (model->loadMissingAlembic(fileURI, annotations, error)) {
+                model->setupAllBindings();
+                model->createAllImages();
+                model->upload();
+                m_project->addModel(model);
+                model->setVisible(true);
+                loadedModel = model;
+            }
+            else {
+                m_project->destroyModel(model);
+            }
+        }
+#endif
     }
     else if (externalCache && !error.hasReason()) {
         error = Error("Cannot find external Alembic cache.", fileURI.absolutePathConstString(),
             Error::kDomainTypeApplication);
+    }
+    if (loadedModel) {
+        loadModel(m, loadedModel, Inline::saturateInt32(numDrawables), drawableOrderList, transformOrderList,
+            activeModelPtr, error, diagnostics);
+        handles.insert(tinystl::make_pair(static_cast<nanoem_u16_t>(m->model_handle), loadedModel->handle()));
+        loadedModel->setDirty(false);
+        if (isAbsolutePath) {
+            m_project->setFilePathMode(Project::kFilePathModeAbsolute);
+        }
     }
 }
 
