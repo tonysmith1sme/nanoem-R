@@ -14,6 +14,7 @@
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <stdio.h>
+#include <wrl/client.h>
 
 #include "COMInline.h"
 #include "emapp/Error.h"
@@ -25,6 +26,17 @@
 
 namespace nanoem {
 namespace win32 {
+namespace {
+
+LONGLONG
+sampleTime(uint64_t index, uint64_t rate)
+{
+    // Media Foundation timestamps are in 100 ns units. Round endpoints
+    // independently so fractional frame durations do not accumulate drift.
+    return (index * 10000000 + rate / 2) / rate;
+}
+
+} /* namespace anonymous */
 
 const char *const D3D11VideoRecorder::kGUIDFormat =
     "%08lX-%04hX-%04hX-%02hhX%02hhX-%02hhX%02hhX%02hhX%02hhX%02hhX%02hhX";
@@ -173,7 +185,7 @@ D3D11VideoRecorder::capture(nanoem_frame_index_t frameIndex)
         colorImageDescription.d3d11_texture = m_texture;
         colorImageDescription.render_target = true;
         updateDepthImage(width, height);
-        char label[Inline::kMarkerStringLength];
+        char label[Inline::kMarkerStringLength] = {};
         if (Inline::isDebugLabelEnabled()) {
             StringUtils::format(label, sizeof(label), "%s/Color/%d", kLabelPrefixName, frameIndex);
             colorImageDescription.label = label;
@@ -190,7 +202,7 @@ D3D11VideoRecorder::capture(nanoem_frame_index_t frameIndex)
         }
         sg::destroy_pass(m_videoFramePass);
         m_videoFramePass = sg::make_pass(&pd);
-        m_project->setRenderPassName(m_videoFramePass, label);
+        m_project->setRenderPassName(m_videoFramePass, Inline::isDebugLabelEnabled() ? label : kLabelPrefixName);
         sg::PassBlock::IDrawQueue *drawQueue = m_project->sharedBatchDrawQueue();
         blitPass(drawQueue, m_videoFramePass);
         sg_pass_action pa = {};
@@ -206,45 +218,93 @@ D3D11VideoRecorder::capture(nanoem_frame_index_t frameIndex)
             [](sg_pass, void *opaque) {
                 auto args = static_cast<CallbackArgument *>(opaque);
                 D3D11VideoRecorder *self = args->m_self;
-                Error error;
-                IMFMediaBuffer *buffer = nullptr;
-                COMInline::wrapCall(
-                    self->_MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), self->m_texture, 0, false, &buffer),
-                    error);
-                /*
-                   see https://stackoverflow.com/questions/47930340/sinkwriter-writesample-fails-with-e-invalidarg
-                  */
-                IMF2DBuffer2 *buffer2D = nullptr;
-                COMInline::wrapCall(buffer->QueryInterface(IID_PPV_ARGS(&buffer2D)), error);
-                DWORD length;
-                COMInline::wrapCall(buffer2D->GetContiguousLength(&length), error);
-                COMInline::wrapCall(buffer->SetCurrentLength(length), error);
-                IMFSample *sample = nullptr;
-                COMInline::wrapCall(MFCreateVideoSampleFromSurface(nullptr, &sample), error);
-                if (!error.hasReason() && sample) {
-                    static const uint64_t kNanoSecondsUnit = 10000000;
-                    const uint64_t unit = (1.0 / self->m_fps) * kNanoSecondsUnit;
-                    sample->SetSampleTime(args->m_frameIndex * unit);
-                    sample->SetSampleDuration(unit);
-                    sample->AddBuffer(buffer);
-                    COMInline::wrapCall(self->m_writer->WriteSample(self->m_videoStreamIndex, sample), error);
-                    COMInline::safeRelease(sample);
+                HRESULT result = self->writeVideoSample(args->m_frameIndex);
+                if (SUCCEEDED(result) && self->m_audioStreamIndex != MAXDWORD) {
+                    result = self->writeAudioSample(args->m_frameIndex);
                 }
-                COMInline::safeRelease(buffer);
-                COMInline::safeRelease(buffer2D);
+                if (FAILED(result)) {
+                    self->m_writeResult = result;
+                    self->m_cancelled = true;
+                }
                 nanoem_delete(args);
             },
             argument);
     }
     SG_POP_GROUP();
-    return !error.hasReason();
+    if (error.hasReason()) {
+        m_writeResult = error.code();
+        m_cancelled = true;
+    }
+    return !m_cancelled;
+}
+
+HRESULT
+D3D11VideoRecorder::writeVideoSample(nanoem_frame_index_t frameIndex)
+{
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IMFMediaBuffer> buffer;
+    ComPtr<IMF2DBuffer2> surface;
+    ComPtr<IMFSample> sample;
+    DWORD length = 0;
+    const LONGLONG start = sampleTime(frameIndex, m_fps);
+    HRESULT result = _MFCreateDXGISurfaceBuffer(__uuidof(ID3D11Texture2D), m_texture, 0, FALSE, &buffer);
+    if (SUCCEEDED(result) && SUCCEEDED(result = buffer.As(&surface)) &&
+        SUCCEEDED(result = surface->GetContiguousLength(&length)) &&
+        SUCCEEDED(result = buffer->SetCurrentLength(length)) &&
+        SUCCEEDED(result = MFCreateVideoSampleFromSurface(nullptr, &sample)) &&
+        SUCCEEDED(result = sample->SetSampleTime(start)) &&
+        SUCCEEDED(result = sample->SetSampleDuration(sampleTime(uint64_t(frameIndex) + 1, m_fps) - start)) &&
+        SUCCEEDED(result = sample->AddBuffer(buffer.Get()))) {
+        result = m_writer->WriteSample(m_videoStreamIndex, sample.Get());
+    }
+    return result;
+}
+
+HRESULT
+D3D11VideoRecorder::writeAudioSample(nanoem_frame_index_t frameIndex)
+{
+    using Microsoft::WRL::ComPtr;
+    const IAudioPlayer *audio = m_project->audioPlayer();
+    const ByteArray *pcm = audio->linearPCMSamples();
+    const uint64_t rate = audio->sampleRate(), stride = audio->numChannels() * (audio->bitsPerSample() / 8);
+    // The source starts at the requested project frame, while the movie starts at zero.
+    const uint64_t first = rate * m_lastFrameIndex / m_project->baseFPS();
+    const uint64_t begin = rate * frameIndex / m_fps, end = rate * (uint64_t(frameIndex) + 1) / m_fps;
+    const uint64_t offset = (first + begin) * stride, size = (end - begin) * stride;
+    if (!size || size > MAXDWORD) {
+        return E_INVALIDARG;
+    }
+    ComPtr<IMFMediaBuffer> buffer;
+    ComPtr<IMFSample> sample;
+    BYTE *bytes = nullptr;
+    HRESULT result = MFCreateMemoryBuffer(DWORD(size), &buffer);
+    if (SUCCEEDED(result) && SUCCEEDED(result = buffer->Lock(&bytes, nullptr, nullptr))) {
+        const size_t copied = offset < pcm->size() ? size_t(glm::min(uint64_t(pcm->size()) - offset, size)) : 0;
+        if (copied) {
+            memcpy(bytes, pcm->data() + size_t(offset), copied);
+        }
+        memset(bytes + copied, audio->bitsPerSample() == 8 ? 128 : 0, size_t(size) - copied);
+        result = buffer->Unlock();
+    }
+    const LONGLONG start = sampleTime(begin, rate);
+    if (SUCCEEDED(result) && SUCCEEDED(result = buffer->SetCurrentLength(DWORD(size))) &&
+        SUCCEEDED(result = MFCreateSample(&sample)) && SUCCEEDED(result = sample->SetSampleTime(start)) &&
+        SUCCEEDED(result = sample->SetSampleDuration(sampleTime(end, rate) - start)) &&
+        SUCCEEDED(result = sample->AddBuffer(buffer.Get()))) {
+        result = m_writer->WriteSample(m_audioStreamIndex, sample.Get());
+    }
+    return result;
 }
 
 bool
 D3D11VideoRecorder::finish(Error &error)
 {
     if (m_writer) {
+        if (FAILED(m_writeResult)) {
+            error = Error("Cannot write a video or audio sample.", m_writeResult, Error::kDomainTypeOS);
+        }
         COMInline::wrapCall(m_writer->Finalize(), error);
+        m_started = false;
         m_project->setActiveAccessory(m_lastActiveAccessory);
         m_project->setActiveModel(m_lastActiveModel);
         m_project->setViewportCaptured(false);

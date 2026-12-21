@@ -70,6 +70,8 @@ private:
     void setOutputAudioStream(Error &error);
     void setInputVideoStream(Error &error);
     void setOutputVideoStream(Error &error);
+    HRESULT writeAudioSample(nanoem_frame_index_t frameIndex);
+    HRESULT writeVideoSample(nanoem_frame_index_t frameIndex);
     void blitPass(sg::PassBlock::IDrawQueue *drawQueue, sg_pass value);
     void updateDepthImage(int width, int height);
     void updateAllMSAAImages(int width, int height);
@@ -104,6 +106,7 @@ private:
     nanoem_u32_t m_maxBitRate = 0;
     DWORD m_audioStreamIndex = MAXDWORD;
     DWORD m_videoStreamIndex = MAXDWORD;
+    HRESULT m_writeResult = S_OK;
     nanoem_frame_index_t m_lastFrameIndex = 0;
     nanoem_frame_index_t m_duration = 0;
     nanoem_f32_t m_lastDevicePixelViewportRatio = 1.0f;
