@@ -395,14 +395,16 @@ Archive::loadAllEffects(Native &native, Error &error)
         for (Project::DrawableList::const_iterator it = drawableOrderList->begin(), end = drawableOrderList->end();
              it != end && continuable; ++it) {
             IDrawable *drawable = *it;
-            continuable &= loadEffectFromSource(drawable->fileURI(), drawable, plugin, native, error);
+            if (drawable->fileURI().hasFragment()) {
+                continuable &= loadEffectFromSource(drawable->fileURI(), drawable, plugin, native, error);
+            }
         }
     }
     if (continuable) {
         for (Project::DrawableList::const_iterator it = drawableOrderList->begin(), end = drawableOrderList->end();
              it != end && continuable; ++it) {
             IDrawable *drawable = *it;
-            if (!m_project->upcastEffect(drawable->activeEffect())) {
+            if (drawable->fileURI().hasFragment() && !m_project->upcastEffect(drawable->activeEffect())) {
                 continuable &= loadEffectFromBinary(drawable->fileURI(), drawable, error);
             }
         }

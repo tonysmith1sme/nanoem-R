@@ -2082,9 +2082,12 @@ Native::Context::saveOffscreenRenderTargetEffect(
                 const String filename(effect->filename());
                 copyString(attachment->path, filename);
                 const URI fileURI(effect->fileURI());
-                attachment->file_uri = newURI(m_project, fileURI, filename, fileType);
+                // External caches have no model directory in the archive to hold their effects.
+                const Model *model = m_project->findModelByHandle(drawable->handle());
+                const FileType storage = model && model->isAlembic() ? kFileTypeData : fileType;
+                attachment->file_uri = newURI(m_project, fileURI, filename, storage);
                 FileReaderScope scope(m_project->translator());
-                if (fileType == kFileTypeData && !fileURI.isEmpty() && scope.open(fileURI, error)) {
+                if (storage == kFileTypeData && !fileURI.isEmpty() && scope.open(fileURI, error)) {
                     attachment->has_file_checksum = 1;
                     calculateFileContentDigest(scope.reader(), attachment->file_checksum);
                 }

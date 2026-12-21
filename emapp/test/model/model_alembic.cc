@@ -9,6 +9,7 @@
 
 #include "../common.h"
 #include "emapp/CommandRegistrator.h"
+#include "emapp/Effect.h"
 #include "emapp/FileUtils.h"
 #include "emapp/IFileManager.h"
 #include "emapp/Model.h"
@@ -241,6 +242,8 @@ TEST_CASE("model_alembic_external_project_reference", "[emapp][model][alembic][p
         REQUIRE(project->fileManager()->loadFromFile(cacheURI, IFileManager::kDialogTypeLoadModelFile, project, error));
         Model *model = project->activeModel();
         REQUIRE(model);
+        project->setEffectPluginEnabled(true);
+        REQUIRE(first->createSourceEffect(model, "effects/main.fx"));
         auto &s = model->alembicCache()->settings();
         s.startFrame = 480;
         s.recomputeNormals = true;
@@ -287,6 +290,10 @@ TEST_CASE("model_alembic_external_project_reference", "[emapp][model][alembic][p
         auto *model = project->activeModel();
         REQUIRE(model);
         REQUIRE(model->isAlembic());
+        const auto *effect = project->resolveEffect(model);
+        REQUIRE(effect);
+        CHECK(effect->fileURI() == URI::createFromFilePath(NANOEM_TEST_FIXTURE_PATH "/effects/main.fx"));
+        CHECK(effect->allImageResources().size() == 1);
         const auto &s = model->alembicCache()->settings();
         CHECK(model->fileURI() == cacheURI);
         CHECK(s.scale == 0.012345678f);
