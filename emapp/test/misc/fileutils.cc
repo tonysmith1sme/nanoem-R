@@ -62,6 +62,8 @@ TEST_CASE("fileutils_relative_path", "[emapp][misc]")
     CHECK(FileUtils::relativePath("C:/", "C:/path/to/base") == String("../../../"));
     CHECK(FileUtils::relativePath("C:/path/to/relative", "") == String());
     CHECK(FileUtils::relativePath("C:/path/to/relative", "C:/") == String("path/to/relative"));
+    CHECK(FileUtils::relativePath("C:/texture.png", "C:") == String("texture.png"));
+    CHECK(FileUtils::relativePath("D:/texture.png", "C:") == String());
     CHECK(FileUtils::relativePath("D:/path/to/relative", "D:/path/to/base") == String("../relative"));
     CHECK(FileUtils::relativePath("D:/relative", "D:/path/to/base") == String("../../../relative"));
     CHECK(FileUtils::relativePath("D:/path/to/relative", "D:/base") == String("../path/to/relative"));

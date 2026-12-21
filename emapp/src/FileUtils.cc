@@ -1030,6 +1030,11 @@ FileUtils::relativePath(const String &value, const String &basePath)
             const char *q = value.c_str();
             if (*q != '/') {
                 const char *p = strchr(q, '/');
+                // Deleting the filename from a file at a drive root leaves "K:".
+                if (!p) {
+                    components.push_back(value);
+                    return;
+                }
                 const String part(q, p - q);
                 if (!part.empty()) {
                     components.push_back(part);
