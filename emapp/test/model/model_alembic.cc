@@ -1,0 +1,120 @@
+/*
+   This file is part of emapp component and it's licensed under Mozilla Public License. see LICENSE.md for more details.
+ */
+
+#if defined(NANOEM_ENABLE_ALEMBIC)
+#include <Alembic/AbcCoreHDF5/All.h>
+#include <Alembic/AbcCoreOgawa/All.h>
+#include <Alembic/AbcGeom/All.h>
+
+#include "../common.h"
+#include "emapp/model/AlembicCache.h"
+
+namespace {
+using namespace Alembic::AbcGeom;
+using nanoem::model::AlembicCache;
+
+struct Fixture {
+    std::string path = NANOEM_TEST_OUTPUT_PATH "/model_alembic.abc";
+    ~Fixture()
+    {
+        std::remove(path.c_str());
+    }
+    template <typename Writer>
+    void
+    write(Writer writer, bool varying = false)
+    {
+        OArchive archive(writer, path);
+        const auto sampling = archive.addTimeSampling(TimeSampling(0.04, 2.0));
+        OXform parent(archive.getTop(), "character", sampling);
+        OPolyMesh mesh(parent, "outfit", sampling);
+        const V3f points[] = { { 0, 0, 1 }, { 1, 0, 1 }, { 1, 1, 1 }, { 0, 1, 1 }, { 0, 2, 1 } };
+        const int32_t indices[] = { 0, 1, 2, 3, 3, 2, 4 }, counts[] = { 4, 3 };
+        const V2f texcoords[] = { { 0, 0 }, { 1, 0 }, { 1, 1 }, { 0, 1 }, { 0.25f, 0.75f }, { 1, 1 }, { 0, 1 } };
+        const OV2fGeomParam::Sample uv(V2fArraySample(texcoords, 7), kVertexScope);
+        OPolyMeshSchema::Sample sample(
+            V3fArraySample(points, 5), Int32ArraySample(indices, 7), Int32ArraySample(counts, 2), uv);
+        mesh.getSchema().set(sample);
+        auto set = mesh.getSchema().createFaceSet("cloth");
+        const int32_t face = 1;
+        set.getSchema().set(OFaceSetSchema::Sample(Int32ArraySample(&face, 1)));
+        V3f moved[5];
+        for (int i = 0; i < 5; ++i) {
+            moved[i] = points[i] + V3f(0, 2, 0);
+        }
+        sample.setPositions(V3fArraySample(moved, 5));
+        if (varying) {
+            sample.setFaceIndices(Int32ArraySample(indices, 4));
+            sample.setFaceCounts(Int32ArraySample(counts, 1));
+        }
+        mesh.getSchema().set(sample);
+        for (int i = 0; i < 2; ++i) {
+            XformSample xform;
+            xform.setTranslation(V3d(i * 4, 0, 0));
+            parent.getSchema().set(xform);
+        }
+    }
+};
+} /* namespace anonymous */
+
+TEST_CASE("model_alembic_samples_and_face_sets", "[emapp][model][alembic]")
+{
+    Fixture fixture;
+    bool hdf5 = false;
+    SECTION("Ogawa")
+    {
+        fixture.write(Alembic::AbcCoreOgawa::WriteArchive());
+    }
+    SECTION("legacy HDF5")
+    {
+        hdf5 = true;
+        fixture.write(Alembic::AbcCoreHDF5::WriteArchive());
+    }
+    AlembicCache cache;
+    std::string error;
+    INFO(error);
+    REQUIRE(cache.open(fixture.path, error));
+    CHECK(cache.isHDF5() == hdf5);
+    CHECK(cache.firstSampleTime() == Approx(2));
+    CHECK(cache.duration() == Approx(0.04));
+    CHECK(cache.numPoints() == 5);
+    CHECK(cache.numVertices() == 7);
+    CHECK(cache.indices().size() == 9);
+    REQUIRE(cache.parts().size() == 2);
+    CHECK(cache.parts()[0].numIndices == 6);
+    CHECK(cache.parts()[1].name == "cloth");
+    CHECK(cache.parts()[1].numIndices == 3);
+    for (double s : { 0., 0.02, 0.04, 5., -5., 0.03, 0.01, 0. }) {
+        const auto *frame = cache.read(s, 0.02, error);
+        REQUIRE(frame);
+        REQUIRE(frame->vertices.size() == 7);
+        const auto &v = frame->vertices[0];
+        CHECK(v.position[0] == Approx(std::max(0., std::min(s, .04)) * 100));
+        CHECK(v.position[1] == Approx(std::max(0., std::min(s, .04)) * 50));
+        CHECK(v.position[2] == Approx(-1));
+        CHECK(v.normal[2] == Approx(1));
+        CHECK(frame->vertices[4].uv[0] == Approx(0.25));
+        CHECK(frame->vertices[4].uv[1] == Approx(0.25));
+    }
+    cache.settings().flipV = cache.settings().flipZ = false;
+    cache.settings().scale = 2;
+    cache.settings().translation[2] = 3;
+    const auto *changed = cache.read(0, 0, error);
+    REQUIRE(changed);
+    CHECK(changed->vertices[0].position[2] == Approx(5));
+    CHECK(changed->vertices[4].uv[1] == Approx(0.75));
+}
+
+TEST_CASE("model_alembic_rejects_invalid_or_changing_geometry", "[emapp][model][alembic]")
+{
+    Fixture fixture;
+    std::string error;
+    AlembicCache cache;
+    CHECK_FALSE(cache.open(fixture.path + ".missing", error));
+    CHECK_FALSE(error.empty());
+    fixture.write(Alembic::AbcCoreOgawa::WriteArchive(), true);
+    CHECK_FALSE(cache.open(fixture.path, error));
+    CHECK(error.find("topology") != std::string::npos);
+    CHECK_FALSE(cache.read(0., 0., error));
+}
+#endif /* NANOEM_ENABLE_ALEMBIC */
