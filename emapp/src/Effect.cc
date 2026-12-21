@@ -3441,9 +3441,8 @@ Effect::setAllModelParameters(const Model *model, const Project *project, Pass *
             }
         }
     }
-    nanoem_rsize_t numVertices, numMaterials;
-    nanoemModelGetAllVertexObjects(model->data(), &numVertices);
-    writeUniformBuffer("VertexCount", pass, nanoem_f32_t(numVertices));
+    nanoem_rsize_t numMaterials;
+    writeUniformBuffer("VertexCount", pass, nanoem_f32_t(model->numRenderVertices()));
     nanoemModelGetAllMaterialObjects(model->data(), &numMaterials);
     writeUniformBuffer("SubsetCount", pass, nanoem_f32_t(numMaterials));
     writeUniformBuffer("transp", pass, model->isTranslucent());

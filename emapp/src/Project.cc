@@ -1824,6 +1824,9 @@ Project::addModel(Model *model)
     }
     m_transformModelOrderList.push_back(model);
     m_allModelPtrs.push_back(model);
+    if (model->isAlembic()) {
+        setBaseDuration(model->alembicDuration());
+    }
     addEffectOrderSet(model);
     eventPublisher()->publishAddModelEvent(model);
     Motion *motion = createMotion();
@@ -6664,7 +6667,7 @@ void
 Project::setModelEditingEnabled(bool value)
 {
     Model *model = activeModel();
-    if (model && isModelEditingEnabled() != value) {
+    if (model && !model->isAlembic() && isModelEditingEnabled() != value) {
         model->rebuildAllVertexBuffers(value ? false : true);
         undoStackClear(model->editingUndoStack());
         EnumUtils::setEnabled(kEnableModelEditing, m_stateFlags, value);

@@ -1,0 +1,433 @@
+/*
+   This file is part of emapp component and it's licensed under Mozilla Public License. see LICENSE.md for more details.
+ */
+
+#include "emapp/Model.h"
+
+#include "emapp/Error.h"
+#include "emapp/FileUtils.h"
+#include "emapp/Project.h"
+#include "emapp/StringUtils.h"
+#include "emapp/model/AlembicCache.h"
+#include "emapp/private/CommonInclude.h"
+
+#if defined(NANOEM_ENABLE_ALEMBIC)
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <sstream>
+#include <unordered_map>
+#endif
+
+namespace nanoem {
+
+StringList
+Model::importableExtensions()
+{
+    StringList extensions(loadableExtensions());
+#if defined(NANOEM_ENABLE_ALEMBIC)
+    extensions.push_back("abc");
+#endif
+    return extensions;
+}
+
+bool
+Model::isAlembicFile(const URI &fileURI)
+{
+#if defined(NANOEM_ENABLE_ALEMBIC)
+    return !fileURI.hasFragment() && StringUtils::equalsIgnoreCase(fileURI.pathExtension().c_str(), "abc");
+#else
+    BX_UNUSED_1(fileURI);
+    return false;
+#endif
+}
+
+bool
+Model::isAlembic() const NANOEM_DECL_NOEXCEPT
+{
+    return m_alembic != nullptr;
+}
+
+#if defined(NANOEM_ENABLE_ALEMBIC)
+namespace {
+
+struct MaterialData {
+    Vector4 ambient = Vector4(0.35f);
+    Vector4 diffuse = Vector4(0.8f);
+    Vector4 specular = Vector4(0);
+    float opacity = 1, power = 1, lum = 0;
+    std::string texture;
+};
+typedef std::unordered_map<std::string, MaterialData> MaterialLibrary;
+
+std::string
+restOfLine(std::istringstream &stream)
+{
+    std::string value;
+    std::getline(stream >> std::ws, value);
+    value.erase(value.find_last_not_of(" \t\r\n") + 1);
+    if (value.size() > 1 && value.front() == '"' && value.back() == '"') {
+        value = value.substr(1, value.size() - 2);
+    }
+    return value;
+}
+
+void
+readMaterialLibrary(const URI &fileURI, const Project *project, MaterialLibrary &materials)
+{
+    String path(fileURI.absolutePathByDeletingPathExtension());
+    path.append(".mtl");
+    const URI libraryURI(URI::createFromFilePath(path));
+    FileReaderScope reader(project->translator());
+    Error error;
+    if (!FileUtils::exists(libraryURI) || !reader.open(libraryURI, error) ||
+        reader.reader()->size() > 16 * 1024 * 1024) {
+        return;
+    }
+    ByteArray bytes;
+    FileUtils::read(reader, bytes, error);
+    if (bytes.empty() || error.hasReason()) {
+        return;
+    }
+    std::string text(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+    if (text.compare(0, 3, "\xef\xbb\xbf") == 0) {
+        text.erase(0, 3);
+    }
+#if BX_PLATFORM_WINDOWS
+    // MMD bridge writes its MTL using the system ANSI code page.
+    if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.c_str(), -1, nullptr, 0)) {
+        MutableWideString wide;
+        MutableString utf8;
+        const UINT codePage = GetACP() == 932 ? 932 : 936;
+        StringUtils::getWideCharString(text.c_str(), wide, codePage);
+        StringUtils::getMultiBytesString(wide.data(), utf8);
+        text = utf8.data();
+    }
+#endif
+    std::istringstream input(text);
+    std::string line;
+    MaterialData *current = nullptr;
+    while (std::getline(input, line)) {
+        std::istringstream stream(line);
+        stream.imbue(std::locale::classic());
+        std::string key;
+        stream >> key;
+        if (key == "newmtl") {
+            current = &materials[restOfLine(stream)];
+        }
+        else if (current) {
+            if (key == "map_Kd") {
+                current->texture = restOfLine(stream);
+            }
+            else if (key == "Ka" || key == "Kd" || key == "Ks") {
+                Vector4 &c = key == "Ka" ? current->ambient : key == "Kd" ? current->diffuse : current->specular;
+                stream >> c.x >> c.y >> c.z;
+            }
+            else if (key == "Ns") {
+                stream >> current->power;
+            }
+            else if (key == "d") {
+                stream >> current->opacity;
+            }
+            else if (key == "Tr") {
+                float transparent;
+                if (stream >> transparent) {
+                    current->opacity = 1 - transparent;
+                }
+            }
+            else if (key == "lum") {
+                stream >> current->lum;
+            }
+        }
+    }
+}
+
+MaterialData
+findMaterial(const MaterialLibrary &materials, const std::string &name)
+{
+    auto it = materials.find(name);
+    if (it == materials.end() && name.compare(0, 5, "mesh_") == 0) {
+        const size_t sep = name.find("_material_", 5);
+        if (sep != std::string::npos) {
+            it = materials.find("material_" + name.substr(5, sep - 5) + "_" + name.substr(sep + 10));
+        }
+    }
+    MaterialData result;
+    if (it != materials.end()) {
+        result = it->second;
+        // Bridge mode 0 writes black colors and zero opacity as placeholders.
+        if (result.lum == 1 && result.power == 0 && Vector3(result.diffuse) == Vector3(0) &&
+            Vector3(result.ambient) == Vector3(0) && Vector3(result.specular) == Vector3(0)) {
+            result.ambient = Vector4(0.4f);
+            result.diffuse = Vector4(1);
+            result.opacity = 1;
+        }
+    }
+    return result;
+}
+
+void
+addMaterial(nanoem_mutable_model_t *model, nanoem_unicode_string_factory_t *factory, const URI &uri,
+    const model::AlembicCache::Part &part, const MaterialLibrary &materials, nanoem_status_t &status)
+{
+    const MaterialData data = findMaterial(materials, part.name);
+    nanoem_model_t *origin = nanoemMutableModelGetOriginObject(model);
+    nanoem_mutable_model_material_t *material = nanoemMutableModelMaterialCreate(origin, &status);
+    StringUtils::UnicodeStringScope scope(factory);
+    if (StringUtils::tryGetString(factory, part.name.c_str(), part.name.size(), scope)) {
+        nanoemMutableModelMaterialSetName(material, scope.value(), NANOEM_LANGUAGE_TYPE_JAPANESE, &status);
+        nanoemMutableModelMaterialSetName(material, scope.value(), NANOEM_LANGUAGE_TYPE_ENGLISH, &status);
+    }
+    nanoemMutableModelMaterialSetAmbientColor(material, glm::value_ptr(data.ambient));
+    nanoemMutableModelMaterialSetDiffuseColor(material, glm::value_ptr(data.diffuse));
+    nanoemMutableModelMaterialSetSpecularColor(material, glm::value_ptr(data.specular));
+    nanoemMutableModelMaterialSetSpecularPower(material, data.power);
+    nanoemMutableModelMaterialSetDiffuseOpacity(material, glm::clamp(data.opacity, 0.0f, 1.0f));
+    nanoemMutableModelMaterialSetCullingDisabled(material, true);
+    nanoemMutableModelMaterialSetCastingShadowEnabled(material, true);
+    nanoemMutableModelMaterialSetCastingShadowMapEnabled(material, true);
+    nanoemMutableModelMaterialSetShadowMapEnabled(material, true);
+    nanoemMutableModelMaterialSetToonShared(material, true);
+    nanoemMutableModelMaterialSetToonTextureIndex(material, 0);
+    if (!data.texture.empty()) {
+        String texture;
+        FileUtils::canonicalizePathSeparator(data.texture.c_str(), texture);
+        if (!FileUtils::exists(Project::resolveArchiveURI(uri, texture))) {
+            texture = URI::lastPathComponent(texture);
+        }
+        if (FileUtils::exists(Project::resolveArchiveURI(uri, texture)) &&
+            StringUtils::tryGetString(factory, texture, scope)) {
+            nanoem_mutable_model_texture_t *image = nanoemMutableModelTextureCreate(origin, &status);
+            nanoemMutableModelTextureSetPath(image, scope.value(), &status);
+            nanoemMutableModelMaterialSetDiffuseTextureObject(material, image, &status);
+            nanoemMutableModelTextureDestroy(image);
+        }
+    }
+    // The PMX metadata deliberately owns no indices. Editor and physics code
+    // see an empty mesh, while all rendering passes use the cache's part ranges.
+    nanoemMutableModelInsertMaterialObject(model, material, -1, &status);
+    nanoemMutableModelMaterialDestroy(material);
+}
+
+} /* namespace anonymous */
+
+struct Model::AlembicState {
+    model::AlembicCache cache;
+    const model::AlembicCache::Frame *frame = nullptr;
+    model::AlembicCache::Settings lastSettings;
+    double lastTime = -1;
+    bool failed = false;
+};
+
+bool
+Model::loadAlembic(const URI &fileURI, Error &error)
+{
+    std::unique_ptr<AlembicState> state(new AlembicState);
+    std::string reason;
+    model::AlembicCache &cache = state->cache;
+    if (!cache.open(fileURI.absolutePathConstString(), reason)) {
+        error =
+            Error(reason.c_str(), "Choose a fixed-topology Ogawa or HDF5 Alembic mesh.", Error::kDomainTypeApplication);
+        return false;
+    }
+    NewModelDescription desc;
+    String name(URI::stringByDeletingPathExtension(fileURI.lastPathComponent())), comment;
+    StringUtils::format(comment, "Alembic / %s\n%u points, %u parts\n%.3f s, scale %.4g\n%s",
+        cache.isHDF5() ? "HDF5" : "Ogawa", Inline::saturateInt32U(cache.numPoints()),
+        Inline::saturateInt32U(cache.parts().size()), cache.duration(), cache.settings().scale,
+        fileURI.absolutePathConstString());
+    desc.m_name[0] = desc.m_name[1] = name;
+    desc.m_comment[0] = desc.m_comment[1] = comment;
+    nanoem_unicode_string_factory_t *factory = m_project->unicodeStringFactory();
+    nanoem_status_t status = NANOEM_STATUS_SUCCESS;
+    ByteArray metadata;
+    generateNewModelData(desc, factory, metadata, status);
+    if (status != NANOEM_STATUS_SUCCESS || !load(metadata, error)) {
+        return false;
+    }
+    MaterialLibrary materials;
+    readMaterialLibrary(fileURI, m_project, materials);
+    auto *model = nanoemMutableModelCreateAsReference(m_opaque, &status);
+    for (const auto &part : cache.parts()) {
+        addMaterial(model, factory, fileURI, part, materials, status);
+        if (status != NANOEM_STATUS_SUCCESS) {
+            break;
+        }
+    }
+    nanoemMutableModelDestroy(model);
+    if (status != NANOEM_STATUS_SUCCESS) {
+        error = Error("Cannot create Alembic materials", status, Error::kDomainTypeNanoem);
+        return false;
+    }
+    setFileURI(fileURI);
+    m_alembic = state.release();
+    return true;
+}
+
+void
+Model::destroyAlembic()
+{
+    delete m_alembic;
+    m_alembic = nullptr;
+}
+
+model::AlembicCache *
+Model::alembicCache() const NANOEM_DECL_NOEXCEPT
+{
+    return m_alembic ? &m_alembic->cache : nullptr;
+}
+
+nanoem_frame_index_t
+Model::alembicDuration() const NANOEM_DECL_NOEXCEPT
+{
+    const auto *cache = alembicCache();
+    const double end =
+        cache ? cache->settings().startFrame + std::ceil(cache->duration() * m_project->baseFPS() - 1e-6) : 0;
+    return nanoem_frame_index_t(glm::clamp(end, 0.0, double(Project::kMaximumBaseDuration)));
+}
+
+void
+Model::setAlembicVertexLayout(sg_layout_desc &layout)
+{
+    typedef model::AlembicCache::Vertex Vertex;
+    layout.buffers[0].stride = sizeof(Vertex);
+    layout.attrs[0] = sg_vertex_attr_desc { 0, offsetof(Vertex, position), SG_VERTEXFORMAT_FLOAT3 };
+    layout.attrs[1] = sg_vertex_attr_desc { 0, offsetof(Vertex, normal), SG_VERTEXFORMAT_FLOAT3 };
+    layout.attrs[2] = sg_vertex_attr_desc { 0, offsetof(Vertex, uv), SG_VERTEXFORMAT_FLOAT2 };
+    for (int i = 3; i < 7; ++i) {
+        layout.attrs[i] = sg_vertex_attr_desc { 0, offsetof(Vertex, extraUV), SG_VERTEXFORMAT_UBYTE4N };
+    }
+    layout.attrs[7] = sg_vertex_attr_desc { 0, offsetof(Vertex, info), SG_VERTEXFORMAT_UBYTE4N };
+}
+
+void
+Model::initializeAlembicBuffers()
+{
+    const auto &cache = m_alembic->cache;
+    sg_buffer_desc vertices = {};
+    vertices.usage = SG_USAGE_STREAM;
+    vertices.size = cache.numVertices() * sizeof(model::AlembicCache::Vertex);
+    m_vertexBuffers[0] = sg::make_buffer(&vertices);
+    m_vertexBuffers[1] = sg::make_buffer(&vertices);
+    sg_buffer_desc indices = {};
+    indices.type = SG_BUFFERTYPE_INDEXBUFFER;
+    indices.usage = SG_USAGE_IMMUTABLE;
+    indices.data.ptr = cache.indices().data();
+    indices.data.size = indices.size = cache.indices().size() * sizeof(uint32_t);
+    m_indexBuffer = sg::make_buffer(&indices);
+    if (sg::query_buffer_state(m_indexBuffer) != SG_RESOURCESTATE_VALID ||
+        sg::query_buffer_state(m_vertexBuffers[0]) != SG_RESOURCESTATE_VALID ||
+        sg::query_buffer_state(m_vertexBuffers[1]) != SG_RESOURCESTATE_VALID) {
+        m_alembic->failed = true;
+        Error("Cannot allocate Alembic GPU buffers.", "Reduce mesh density or free GPU memory.",
+            Error::kDomainTypeApplication)
+            .notify(m_project->eventPublisher());
+        return;
+    }
+    updateAlembicBuffer();
+}
+
+void
+Model::updateAlembicBuffer()
+{
+    auto &state = *m_alembic;
+    const auto &settings = state.cache.settings();
+    const double seconds = m_project->effectTimeSeconds(true).x - double(settings.startFrame) / m_project->baseFPS();
+    const double time = glm::clamp(seconds, 0.0, state.cache.duration());
+    if (state.failed || (std::abs(time - state.lastTime) < 1e-7 && settings == state.lastSettings)) {
+        return;
+    }
+    std::string reason;
+    const double step = m_project->isPlaying() ? 1.0 / m_project->preferredMotionFPS() : 0;
+    state.frame = state.cache.read(time, step, reason);
+    if (state.frame) {
+        const auto &vertices = state.frame->vertices;
+        sg::update_buffer(m_vertexBuffers[m_stageVertexBufferIndex], vertices.data(),
+            Inline::saturateInt32(vertices.size() * sizeof(vertices[0])));
+        m_stageVertexBufferIndex = 1 - m_stageVertexBufferIndex;
+    }
+    else {
+        Error(reason.c_str(), "Check the Alembic file and sample layout.", Error::kDomainTypeApplication)
+            .notify(m_project->eventPublisher());
+    }
+    state.lastTime = time;
+    state.lastSettings = settings;
+}
+
+nanoem_rsize_t
+Model::numRenderIndices(const nanoem_model_material_t *material, nanoem_rsize_t index) const
+{
+    if (m_alembic) {
+        const auto *frame = m_alembic->frame;
+        return frame && index < frame->visible.size() ? m_alembic->cache.parts()[index].numIndices : 0;
+    }
+    return nanoemModelMaterialGetNumVertexIndices(material);
+}
+
+bool
+Model::isAlembicPartVisible(nanoem_rsize_t index) const
+{
+    return !m_alembic ||
+        (m_alembic->frame && index < m_alembic->frame->visible.size() && m_alembic->frame->visible[index]);
+}
+#else
+
+bool
+Model::loadAlembic(const URI &, Error &error)
+{
+    error = Error("This build has no Alembic support.", 0, Error::kDomainTypeApplication);
+    return false;
+}
+
+void
+Model::destroyAlembic()
+{
+}
+void
+Model::setAlembicVertexLayout(sg_layout_desc &)
+{
+}
+void
+Model::initializeAlembicBuffers()
+{
+}
+void
+Model::updateAlembicBuffer()
+{
+}
+bool
+Model::isAlembicPartVisible(nanoem_rsize_t) const
+{
+    return true;
+}
+model::AlembicCache *
+Model::alembicCache() const NANOEM_DECL_NOEXCEPT
+{
+    return nullptr;
+}
+nanoem_frame_index_t
+Model::alembicDuration() const NANOEM_DECL_NOEXCEPT
+{
+    return 0;
+}
+nanoem_rsize_t
+Model::numRenderIndices(const nanoem_model_material_t *material, nanoem_rsize_t) const
+{
+    return nanoemModelMaterialGetNumVertexIndices(material);
+}
+#endif
+
+nanoem_rsize_t
+Model::numRenderVertices() const NANOEM_DECL_NOEXCEPT
+{
+#if defined(NANOEM_ENABLE_ALEMBIC)
+    if (m_alembic) {
+        return m_alembic->cache.numVertices();
+    }
+#endif
+    nanoem_rsize_t count;
+    nanoemModelGetAllVertexObjects(m_opaque, &count);
+    return count;
+}
+
+} /* namespace nanoem */

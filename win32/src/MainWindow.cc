@@ -1781,7 +1781,12 @@ MainWindow::handleMenuItem(HWND hwnd, ApplicationMenuBuilder::MenuItemType menuT
     case ApplicationMenuBuilder::kMenuItemTypeFileImportModel: {
         Dialog dialog(m_windowHandle);
         Dialog::FilterList filters;
+#if defined(NANOEM_ENABLE_ALEMBIC)
+        filters.push_back(COMDLG_FILTERSPEC { L"MikuMikuDance / Alembic (*.pmd *.pmx *.abc)", L"*.pmd;*.pmx;*.abc" });
+        filters.push_back(COMDLG_FILTERSPEC { L"Alembic (*.abc)", L"*.abc" });
+#else
         filters.push_back(COMDLG_FILTERSPEC { L"MikuMikuDance Model Format (*.pmd *.pmx)", L"*.pmd;*.pmx" });
+#endif
         if (dialog.open(filters)) {
             loadFile(dialog, IFileManager::kDialogTypeOpenModelFile);
         }

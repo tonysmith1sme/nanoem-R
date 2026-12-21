@@ -689,7 +689,7 @@ ImGuiApplicationMenuBuilder::ImGuiMenuItem::draw()
                 case kMenuItemTypeFileImportModel: {
                     IEventPublisher *eventPublisher = builder->m_eventPublisher;
                     eventPublisher->publishQueryOpenSingleFileDialogEvent(
-                        IFileManager::kDialogTypeOpenModelFile, Model::loadableExtensions());
+                        IFileManager::kDialogTypeOpenModelFile, Model::importableExtensions());
                     break;
                 }
                 case kMenuItemTypeFileImportModelPose: {

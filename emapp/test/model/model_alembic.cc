@@ -8,6 +8,9 @@
 #include <Alembic/AbcGeom/All.h>
 
 #include "../common.h"
+#include "emapp/IFileManager.h"
+#include "emapp/Model.h"
+#include "emapp/Project.h"
 #include "emapp/model/AlembicCache.h"
 
 namespace {
@@ -116,5 +119,40 @@ TEST_CASE("model_alembic_rejects_invalid_or_changing_geometry", "[emapp][model][
     CHECK_FALSE(cache.open(fixture.path, error));
     CHECK(error.find("topology") != std::string::npos);
     CHECK_FALSE(cache.read(0., 0., error));
+}
+
+TEST_CASE("model_alembic_import_and_render", "[emapp][model][alembic]")
+{
+    using namespace nanoem;
+    Fixture fixture;
+    fixture.write(Alembic::AbcCoreOgawa::WriteArchive());
+    const URI uri(URI::createFromFilePath(fixture.path.c_str()));
+    CHECK(Model::isAlembicFile(uri));
+    CHECK(Model::isAlembicFile(URI::createFromFilePath("test.ABC")));
+    CHECK_FALSE(Model::isLoadableExtension(uri));
+    test::TestScope scope;
+    auto object = scope.createProject();
+    Project *project = object->m_project;
+    Error error;
+    REQUIRE(project->fileManager()->loadFromFile(uri, IFileManager::kDialogTypeLoadModelFile, project, error));
+    REQUIRE_FALSE(error.hasReason());
+    Model *model = project->activeModel();
+    REQUIRE(model);
+    REQUIRE(model->isAlembic());
+    CHECK(model->numRenderVertices() == 7);
+    CHECK(model->alembicDuration() == 2);
+    CHECK(model->isUploaded());
+    nanoem_rsize_t count;
+    nanoemModelGetAllMaterialObjects(model->data(), &count);
+    CHECK(count == 2);
+    nanoemModelGetAllVertexObjects(model->data(), &count);
+    CHECK(count == 0);
+    project->seek(1, true);
+    project->update();
+    project->setModelEditingEnabled(true);
+    CHECK_FALSE(project->isModelEditingEnabled());
+    ByteArray bytes;
+    CHECK_FALSE(model->save(bytes, error));
+    CHECK(error.hasReason());
 }
 #endif /* NANOEM_ENABLE_ALEMBIC */

@@ -5084,7 +5084,8 @@ BaseApplicationService::handleCommandMessage(Nanoem__Application__Command *comma
                 : IFileManager::kDialogTypeOpenCameraMotionFile;
             succeeded = loadFromFile(fileURI, project, type, error);
         }
-        else if (Model::isLoadableExtension(fileURI) || Accessory::isLoadableExtension(fileURI)) {
+        else if (Model::isLoadableExtension(fileURI) || Model::isAlembicFile(fileURI) ||
+            Accessory::isLoadableExtension(fileURI)) {
             succeeded = loadFromFile(fileURI, project, IFileManager::kDialogTypeOpenModelFile, error);
         }
         else if (Effect::isLoadableExtension(fileURI)) {

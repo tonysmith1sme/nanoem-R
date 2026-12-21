@@ -408,6 +408,7 @@ ModelProgramBundle::CommonPass::execute(const IDrawable * /* drawable */, const 
     hash.add(techniqueType);
     hash.add(isAddBlend);
     hash.add(isDepthEnabled);
+    hash.add(buffer.m_alembic);
     hash.add(isOffscreenRenderPassActive);
     format.addHash(hash);
     nanoem_u32_t key = hash.end();
@@ -424,6 +425,9 @@ ModelProgramBundle::CommonPass::execute(const IDrawable * /* drawable */, const 
         }
         else {
             Model::setStandardPipelineDescription(desc);
+        }
+        if (buffer.m_alembic) {
+            Model::setAlembicVertexLayout(desc.layout);
         }
         desc.shader = m_parentTechnique->shader();
         desc.primitive_type = m_primitiveType;

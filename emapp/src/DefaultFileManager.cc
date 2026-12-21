@@ -1136,7 +1136,7 @@ DefaultFileManager::loadModel(
             }
         }
     }
-    else if (Model::isLoadableExtension(fileURI)) {
+    else if (Model::isLoadableExtension(fileURI) || Model::isAlembicFile(fileURI)) {
         succeeded = m_applicationPtr->hasModalDialog() ? true : internalLoadModel(fileURI, type, project, error);
     }
     else if (Accessory::isLoadableExtension(fileURI)) {
@@ -1417,6 +1417,9 @@ DefaultFileManager::internalLoadModelFromFile(const URI &fileURI, Model *model, 
 {
     nanoem_parameter_assert(!fileURI.isEmpty(), "must NOT be empty");
     nanoem_parameter_assert(model, "must NOT be nullptr");
+    if (Model::isAlembicFile(fileURI)) {
+        return model->loadAlembic(fileURI, error);
+    }
     FileReaderScope scope(&m_translator);
     bool succeeded = false;
     if (scope.open(fileURI, error)) {

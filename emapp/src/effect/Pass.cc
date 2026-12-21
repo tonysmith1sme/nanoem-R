@@ -174,6 +174,9 @@ Pass::interpretScriptCommand(ScriptCommandType type, const String &value, const 
             }
             PipelineDescriptor dest(m_pipelineDescriptor);
             m_techniquePtr->overrideObjectPipelineDescription(drawable, dest);
+            if (buffer.m_alembic) {
+                Model::setAlembicVertexLayout(dest.m_body.layout);
+            }
             sg_bindings bindings;
             Inline::clearZeroMemory(bindings);
             bindings.vertex_buffers[0] = buffer.m_vertexBuffer;

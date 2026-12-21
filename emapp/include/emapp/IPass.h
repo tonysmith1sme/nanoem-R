@@ -39,6 +39,7 @@ public:
         sg_buffer m_vertexBuffer;
         sg_buffer m_indexBuffer;
         bool m_depthEnabled;
+        bool m_alembic = false;
     };
     virtual ~IPass() NANOEM_DECL_NOEXCEPT
     {
