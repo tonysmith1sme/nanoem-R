@@ -12,6 +12,7 @@
 #include "emapp/Model.h"
 #include "emapp/Project.h"
 #include "emapp/model/AlembicCache.h"
+#include <fstream>
 
 namespace {
 using namespace Alembic::AbcGeom;
@@ -87,6 +88,12 @@ TEST_CASE("model_alembic_samples_and_face_sets", "[emapp][model][alembic]")
     CHECK(cache.parts()[0].numIndices == 6);
     CHECK(cache.parts()[1].name == "cloth");
     CHECK(cache.parts()[1].numIndices == 3);
+    auto renamed = cache.parts()[0];
+    renamed.name = "renumbered";
+    REQUIRE(renamed.matches(cache.parts()[0]));
+    CHECK_FALSE(renamed.matches(cache.parts()[1]));
+    renamed.uvMoments[2] += 0.25;
+    CHECK_FALSE(renamed.matches(cache.parts()[0]));
     for (double s : { 0., 0.02, 0.04, 5., -5., 0.03, 0.01, 0. }) {
         const auto *frame = cache.read(s, 0.02, error);
         REQUIRE(frame);
@@ -154,5 +161,45 @@ TEST_CASE("model_alembic_import_and_render", "[emapp][model][alembic]")
     ByteArray bytes;
     CHECK_FALSE(model->save(bytes, error));
     CHECK(error.hasReason());
+}
+
+TEST_CASE("model_alembic_match_textures", "[emapp][model][alembic]")
+{
+    using namespace nanoem;
+    Fixture target, source;
+    source.path = NANOEM_TEST_OUTPUT_PATH "/source.abc";
+    source.write(Alembic::AbcCoreOgawa::WriteArchive());
+    target.write(Alembic::AbcCoreOgawa::WriteArchive());
+    const char *atlas = NANOEM_TEST_OUTPUT_PATH "/source_diffuse_1001.png";
+    {
+        std::ifstream input(NANOEM_TEST_FIXTURE_PATH "/1px.png", std::ios::binary);
+        std::ofstream output(atlas, std::ios::binary);
+        output << input.rdbuf();
+        REQUIRE(output.good());
+    }
+    test::TestScope scope;
+    auto object = scope.createProject();
+    Project *project = object->m_project;
+    Error error;
+    const URI uri(URI::createFromFilePath(target.path.c_str()));
+    REQUIRE(project->fileManager()->loadFromFile(uri, IFileManager::kDialogTypeLoadModelFile, project, error));
+    Model *model = project->activeModel();
+    REQUIRE(model);
+    nanoem_rsize_t count;
+    const auto materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+    REQUIRE(count == 2);
+    auto *first = model::Material::cast(materials[0]);
+    auto *second = model::Material::cast(materials[1]);
+    CHECK_FALSE(first->diffuseImage());
+    const auto matches = model->bindAlembicTextures(URI::createFromFilePath(source.path.c_str()), error);
+    std::remove(atlas);
+    INFO(error.reasonConstString());
+    CHECK(matches == 2);
+    REQUIRE(first->diffuseImage());
+    CHECK(first->diffuseImage() == second->diffuseImage());
+    CHECK(model->setAlembicTexture(1, URI(), error));
+    CHECK_FALSE(second->diffuseImage());
+    CHECK_FALSE(model->setAlembicTexture(0, URI::createFromFilePath("missing.png"), error));
+    CHECK(first->diffuseImage());
 }
 #endif /* NANOEM_ENABLE_ALEMBIC */

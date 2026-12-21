@@ -30,6 +30,10 @@ public:
         std::string name;
         std::string path;
         uint32_t numIndices;
+        uint32_t numPoints;
+        double uvMoments[4];
+        bool hasUVs;
+        bool matches(const Part &other) const;
     };
     struct Settings {
         float scale = 1;

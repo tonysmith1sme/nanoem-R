@@ -180,6 +180,10 @@ public:
     bool isAlembic() const NANOEM_DECL_NOEXCEPT;
     model::AlembicCache *alembicCache() const NANOEM_DECL_NOEXCEPT;
     nanoem_frame_index_t alembicDuration() const NANOEM_DECL_NOEXCEPT;
+#if defined(NANOEM_ENABLE_ALEMBIC)
+    nanoem_rsize_t bindAlembicTextures(const URI &sourceURI, Error &error);
+    bool setAlembicTexture(nanoem_rsize_t index, const URI &imageURI, Error &error);
+#endif
     nanoem_rsize_t numRenderVertices() const NANOEM_DECL_NOEXCEPT;
     bool load(const nanoem_u8_t *bytes, size_t length, const ImportDescription &desc, Error &error);
     bool load(const ByteArray &bytes, const ImportDescription &desc, Error &error);

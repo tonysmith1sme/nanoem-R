@@ -468,7 +468,23 @@ struct Archive {
             if (!src.empty()) {
                 require(indices.size() + src.size() <= kMaxIndices, "Alembic mesh exceeds the GPU index buffer limit");
                 const auto &name = i ? groups[i - 1] : object.getName();
-                parts.push_back({ name, object.getFullName(), uint32_t(src.size()) });
+                AlembicCache::Part part = { name, object.getFullName(), uint32_t(src.size()), uint32_t(pointCount), {},
+                    mesh.uvs.count != 0 };
+                // C4D can rename, reorder and split the corners of meshes. Compute
+                // order-independent UV statistics from the original first sample.
+                if (part.hasUVs) {
+                    for (uint32_t id : src) {
+                        const auto uv = mesh.uvs.value(mesh.corners[id - numVertices].uv);
+                        part.uvMoments[0] += uv.x;
+                        part.uvMoments[1] += uv.y;
+                        part.uvMoments[2] += double(uv.x) * uv.x;
+                        part.uvMoments[3] += double(uv.y) * uv.y;
+                    }
+                    for (double &value : part.uvMoments) {
+                        value /= src.size();
+                    }
+                }
+                parts.push_back(std::move(part));
                 indices.insert(indices.end(), src.begin(), src.end());
             }
         }
@@ -638,6 +654,20 @@ struct AlembicCache::State {
         return &current;
     }
 };
+
+bool
+AlembicCache::Part::matches(const Part &other) const
+{
+    if (numIndices != other.numIndices || numPoints != other.numPoints || !hasUVs || !other.hasUVs) {
+        return false;
+    }
+    for (size_t i = 0; i < 4; ++i) {
+        if (!(std::abs(uvMoments[i] - other.uvMoments[i]) <= 1e-5)) {
+            return false;
+        }
+    }
+    return true;
+}
 
 bool
 AlembicCache::Settings::operator==(const Settings &other) const
