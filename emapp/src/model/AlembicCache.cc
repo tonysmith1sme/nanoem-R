@@ -270,7 +270,7 @@ struct Node {
 };
 
 struct Mesh {
-    size_t node = 0, firstVertex = 0, firstPart = 0, numParts = 0;
+    size_t node = 0, firstVertex = 0, firstPart = 0, numParts = 0, firstIndex = 0, numIndices = 0;
     Channel<Abc::IP3fArrayProperty> positions;
     Channel<Abc::IN3fArrayProperty> normals;
     Channel<Abc::IV2fArrayProperty> uvs;
@@ -279,8 +279,15 @@ struct Mesh {
     std::vector<V3f> smoothNormals;
 
     void
-    reconstructNormals()
+    reconstructNormals(const std::vector<uint32_t> &indices)
     {
+        if (normalTriangles.empty()) {
+            smoothNormals.resize(positions.count);
+            normalTriangles.reserve(numIndices);
+            for (size_t i = 0; i < numIndices; ++i) {
+                normalTriangles.push_back(corners[indices[firstIndex + i] - firstVertex].point);
+            }
+        }
         std::fill(smoothNormals.begin(), smoothNormals.end(), V3f(0));
         for (size_t i = 0; i < normalTriangles.size(); i += 3) {
             const uint32_t a = normalTriangles[i], b = normalTriangles[i + 1], c = normalTriangles[i + 2];
@@ -294,7 +301,8 @@ struct Mesh {
         }
     }
     void
-    read(double time, const Node &parent, AlembicCache::Frame &frame, const AlembicCache::Settings &settings)
+    read(double time, const Node &parent, const std::vector<uint32_t> &indices, AlembicCache::Frame &frame,
+        const AlembicCache::Settings &settings)
     {
         std::fill_n(frame.visible.begin() + firstPart, numParts, uint8_t(parent.visible));
         if (!parent.visible) {
@@ -304,11 +312,12 @@ struct Mesh {
         if (uvs.count) {
             uvs.read(time);
         }
-        if (normals.count) {
+        const bool useNormals = normals.count && !settings.recomputeNormals;
+        if (useNormals) {
             normals.read(time);
         }
         else {
-            reconstructNormals();
+            reconstructNormals(indices);
         }
         const Imath::M44f world(parent.world), normalMatrix(parent.world.inverse().transposed());
         const bool identity = world == Imath::M44f();
@@ -316,7 +325,7 @@ struct Mesh {
         AlembicCache::Vertex *out = frame.vertices.data() + firstVertex;
         for (const Corner &corner : corners) {
             V3f p = positions.value(corner.point);
-            V3f n = normals.count ? normals.value(corner.normal) : smoothNormals[corner.point];
+            V3f n = useNormals ? normals.value(corner.normal) : smoothNormals[corner.point];
             if (!identity) {
                 world.multVecMatrix(p, p);
                 normalMatrix.multDirMatrix(n, n);
@@ -385,10 +394,6 @@ struct Archive {
             mesh.normals.init(normal.getValueProperty(), range);
             normalMap.init(normal, mesh.normals.count, pointCount, counts->size(), points->size());
         }
-        else {
-            mesh.smoothNormals.resize(pointCount);
-            mesh.normalTriangles.reserve(points->size());
-        }
         std::vector<std::string> groups;
         schema.getFaceSetNames(groups);
         std::vector<uint32_t> faceGroups;
@@ -451,11 +456,6 @@ struct Archive {
                         dest.push_back(uint32_t(numVertices + first));
                         dest.push_back(uint32_t(numVertices + prev));
                         dest.push_back(uint32_t(numVertices + id));
-                        if (!mesh.normals.count) {
-                            mesh.normalTriangles.push_back(mesh.corners[first].point);
-                            mesh.normalTriangles.push_back(mesh.corners[prev].point);
-                            mesh.normalTriangles.push_back(point);
-                        }
                     }
                     prev = id;
                 }
@@ -463,6 +463,7 @@ struct Archive {
             offset += n;
         }
         require(offset == points->size(), "Inconsistent Alembic face counts");
+        mesh.firstIndex = indices.size();
         for (size_t i = 0; i < triangles.size(); ++i) {
             const auto &src = triangles[i];
             if (!src.empty()) {
@@ -489,6 +490,7 @@ struct Archive {
             }
         }
         if (!mesh.corners.empty()) {
+            mesh.numIndices = indices.size() - mesh.firstIndex;
             mesh.numParts = parts.size() - mesh.firstPart;
             numVertices += mesh.corners.size();
             numPoints += pointCount;
@@ -542,7 +544,7 @@ struct Archive {
             node.update(time, nodes);
         }
         for (auto &mesh : meshes) {
-            mesh.read(time, nodes[mesh.node], frame, settings);
+            mesh.read(time, nodes[mesh.node], indices, frame, settings);
         }
     }
 };
@@ -673,7 +675,7 @@ bool
 AlembicCache::Settings::operator==(const Settings &other) const
 {
     return scale == other.scale && flipV == other.flipV && flipZ == other.flipZ && startFrame == other.startFrame &&
-        std::equal(translation, translation + 3, other.translation);
+        recomputeNormals == other.recomputeNormals && std::equal(translation, translation + 3, other.translation);
 }
 
 AlembicCache::AlembicCache() = default;

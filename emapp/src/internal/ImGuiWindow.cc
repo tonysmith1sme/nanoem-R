@@ -4625,6 +4625,12 @@ ImGuiWindow::drawBonePanel(const ImVec2 &panelSize, Model *activeModel, Project 
 void
 ImGuiWindow::drawMorphPanel(const ImVec2 &panelSize, Model *activeModel, Project *project)
 {
+#if defined(NANOEM_ENABLE_ALEMBIC)
+    if (activeModel->isAlembic()) {
+        drawAlembicPanel(panelSize, activeModel, project);
+        return;
+    }
+#endif
     ImGui::BeginChild("morph", ImVec2(panelSize.x * 1.7f, panelSize.y), true);
     ImGui::TextUnformatted(tr("nanoem.gui.panel.morph.title"));
     ImGui::Separator();

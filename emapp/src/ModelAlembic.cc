@@ -434,6 +434,7 @@ Model::saveAlembicSettings(StringMap &annotations) const
     stream << s.scale << ' ' << s.translation[0] << ' ' << s.translation[1] << ' ' << s.translation[2] << ' '
            << s.startFrame << ' ' << s.flipZ << ' ' << s.flipV;
     annotations["alembic.transform"] = stream.str().c_str();
+    annotations["alembic.recomputeNormals"] = s.recomputeNormals ? "1" : "0";
     nanoem_rsize_t count;
     auto materials = nanoemModelGetAllMaterialObjects(m_opaque, &count);
     for (size_t i = 0; i < count && i < cache.parts().size(); ++i) {
@@ -455,6 +456,10 @@ void
 Model::restoreAlembicSettings(const StringMap &annotations, URIList &missingImages)
 {
     auto &cache = m_alembic->cache;
+    const auto normals = annotations.find("alembic.recomputeNormals");
+    if (normals != annotations.end()) {
+        cache.settings().recomputeNormals = normals->second == String("1");
+    }
     const auto it = annotations.find("alembic.transform");
     if (it != annotations.end()) {
         std::istringstream stream(it->second.c_str());

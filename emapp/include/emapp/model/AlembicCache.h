@@ -41,6 +41,7 @@ public:
         int startFrame = 0;
         bool flipZ = true;
         bool flipV = true;
+        bool recomputeNormals = false;
         bool operator==(const Settings &other) const;
     };
     struct Frame {

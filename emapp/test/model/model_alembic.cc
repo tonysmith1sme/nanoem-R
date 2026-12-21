@@ -243,6 +243,7 @@ TEST_CASE("model_alembic_external_project_reference", "[emapp][model][alembic][p
         REQUIRE(model);
         auto &s = model->alembicCache()->settings();
         s.startFrame = 480;
+        s.recomputeNormals = true;
         s.scale = 0.012345678f;
         s.flipV = s.flipZ = false;
         s.translation[0] = -1.5f;
@@ -290,6 +291,7 @@ TEST_CASE("model_alembic_external_project_reference", "[emapp][model][alembic][p
         CHECK(model->fileURI() == cacheURI);
         CHECK(s.scale == 0.012345678f);
         CHECK(s.startFrame == 480);
+        CHECK(s.recomputeNormals);
         CHECK_FALSE(s.flipV);
         CHECK_FALSE(s.flipZ);
         CHECK(s.translation[0] == -1.5f);

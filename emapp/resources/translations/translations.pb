@@ -1,5 +1,5 @@
 
-��@
+��@
 nanoem.gui.unimplemented$未実装のため現在利用不可
 nanoem.gui.camera	カメラ%
 nanoem.gui.keyframe.copy	コピー'
@@ -1197,8 +1197,24 @@ $nanoem.gui.window.project.order.down下L
 0nanoem.gui.window.project.order.accessory.before$モデルより前に描画する数[
 /nanoem.gui.window.project.order.accessory.after(残り %d 個はモデルの後に描画,
 "nanoem.gui.window.project.order.ok決定9
-&nanoem.gui.window.project.order.cancelキャンセル
-��F
+&nanoem.gui.window.project.order.cancelキャンセル,
+!nanoem.gui.panel.alembic.settingsAlembic,
+"nanoem.gui.panel.alembic.materials材質(
+nanoem.gui.panel.alembic.scale倍率4
+nanoem.gui.panel.alembic.start開始フレーム)
+nanoem.gui.panel.alembic.offset移動+
+nanoem.gui.panel.alembic.flip-zZ 反転+
+nanoem.gui.panel.alembic.flip-vV 反転8
+nanoem.gui.panel.alembic.matchABC / MTL から照合�
+"nanoem.gui.panel.alembic.match-tip�元の ABC または MTL を選択します。一致する材質のみ更新され、複数のファイルを順に指定できます。.
+nanoem.gui.panel.alembic.image画像選択(
+nanoem.gui.panel.alembic.clear解除.
+nanoem.gui.panel.alembic.empty画像なし6
+nanoem.gui.panel.alembic.count設定済み %d / %d7
+nanoem.gui.panel.alembic.points%u 頂点   %.2f 秒8
+"nanoem.gui.panel.alembic.recompute法線を再計算�
+&nanoem.gui.panel.alembic.recompute-tip]法線を読み込まずに再計算します。鋭いエッジも滑らかになります。
+��F
 nanoem.gui.unimplemented*Currently Unavailable due to unimplemented
 nanoem.gui.cameraCamera 
 nanoem.gui.keyframe.copyCopy
@@ -2419,8 +2435,25 @@ $nanoem.gui.window.project.order.downDownG
 0nanoem.gui.window.project.order.accessory.beforeAccessories drawn before modelsV
 /nanoem.gui.window.project.order.accessory.after#Draw the remaining %d after models.(
 "nanoem.gui.window.project.order.okOK0
-&nanoem.gui.window.project.order.cancelCancel
-��=
+&nanoem.gui.window.project.order.cancelCancel,
+!nanoem.gui.panel.alembic.settingsAlembic/
+"nanoem.gui.panel.alembic.materials	Materials'
+nanoem.gui.panel.alembic.scaleScale-
+nanoem.gui.panel.alembic.startStart frame)
+nanoem.gui.panel.alembic.offsetOffset)
+nanoem.gui.panel.alembic.flip-zFlip Z)
+nanoem.gui.panel.alembic.flip-vFlip V?
+nanoem.gui.panel.alembic.matchMatch textures from ABC / MTLz
+"nanoem.gui.panel.alembic.match-tipTSelect a source ABC or MTL. Only matching parts are updated. Repeat for each source..
+nanoem.gui.panel.alembic.imageChoose image'
+nanoem.gui.panel.alembic.clearClear,
+nanoem.gui.panel.alembic.empty
+No texture2
+nanoem.gui.panel.alembic.count%d / %d textured5
+nanoem.gui.panel.alembic.points%u points   %.2f s5
+"nanoem.gui.panel.alembic.recomputeRebuild normalso
+&nanoem.gui.panel.alembic.recompute-tipESkip stored normals to reduce disk reads. This can soften hard edges.
+��=
 nanoem.gui.unimplemented!由于未实现，当前不可用
 nanoem.gui.camera相机"
 nanoem.gui.keyframe.copy复制!
@@ -3634,4 +3667,20 @@ $nanoem.gui.window.project.order.down下移T
 0nanoem.gui.window.project.order.accessory.before在模型前绘制的附件数X
 /nanoem.gui.window.project.order.accessory.after%其余 %d 个附件在模型后绘制,
 "nanoem.gui.window.project.order.ok确定0
-&nanoem.gui.window.project.order.cancel取消
+&nanoem.gui.window.project.order.cancel取消,
+!nanoem.gui.panel.alembic.settingsAlembic,
+"nanoem.gui.panel.alembic.materials材质(
+nanoem.gui.panel.alembic.scale缩放+
+nanoem.gui.panel.alembic.start	起始帧)
+nanoem.gui.panel.alembic.offset位移+
+nanoem.gui.panel.alembic.flip-z翻转 Z+
+nanoem.gui.panel.alembic.flip-v翻转 V<
+nanoem.gui.panel.alembic.match从 ABC / MTL 匹配贴图�
+"nanoem.gui.panel.alembic.match-tip]选择原始 ABC 或 MTL，只更新匹配的部件。角色和布料可以分两次匹配。.
+nanoem.gui.panel.alembic.image选择贴图(
+nanoem.gui.panel.alembic.clear清除+
+nanoem.gui.panel.alembic.empty	无贴图3
+nanoem.gui.panel.alembic.count已匹配 %d / %d:
+nanoem.gui.panel.alembic.points%u 个顶点   %.2f 秒2
+"nanoem.gui.panel.alembic.recompute重算法线~
+&nanoem.gui.panel.alembic.recompute-tipT跳过文件里的法线数据，降低磁盘读取量。硬边可能变得平滑。
