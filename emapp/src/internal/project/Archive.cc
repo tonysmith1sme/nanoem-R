@@ -80,7 +80,7 @@ Archive::~Archive() NANOEM_DECL_NOEXCEPT
 }
 
 bool
-Archive::load(ISeekableReader *reader, Error &error)
+Archive::load(ISeekableReader *reader, Error &error, Project::IDiagnostics *diagnostics)
 {
     SG_PUSH_GROUPF("internal::project::Archive::load(fileURI=%s)", m_fileURI.absolutePathConstString());
     m_archiver = nanoem_new(Archiver(reader));
@@ -118,7 +118,7 @@ Archive::load(ISeekableReader *reader, Error &error)
             loadAllModels(modelList, error) && loadAllMotions(motionList, error);
         if (succeeded) {
             Native native(m_project);
-            succeeded &= native.load(bytes.data(), bytes.size(), Native::kFileTypeArchive, error, nullptr);
+            succeeded &= native.load(bytes.data(), bytes.size(), Native::kFileTypeArchive, error, diagnostics);
             succeeded &= loadAllEffects(native, error);
             succeeded &= loadAudio(native, error);
             succeeded &= loadVideo(native, error);

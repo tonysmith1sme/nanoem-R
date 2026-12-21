@@ -1397,12 +1397,12 @@ Project::loadFromBinary(const ByteArray &bytes, BinaryFormatType format, Error &
 }
 
 bool
-Project::loadFromArchive(ISeekableReader *reader, const URI &fileURI, Error &error)
+Project::loadFromArchive(ISeekableReader *reader, const URI &fileURI, Error &error, IDiagnostics *diagnostics)
 {
     const URI previousURI(this->fileURI());
     setFileURI(fileURI);
     internal::project::Archive archive(this, fileURI);
-    const bool loaded = archive.load(reader, error);
+    const bool loaded = archive.load(reader, error, diagnostics);
     if (!loaded) {
         setFileURI(previousURI);
     }

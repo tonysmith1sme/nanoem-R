@@ -267,7 +267,7 @@ public:
     bool loadFromBinary(
         const nanoem_u8_t *data, size_t size, BinaryFormatType format, Error &error, IDiagnostics *diagnostics);
     bool loadFromBinary(const ByteArray &value, BinaryFormatType format, Error &error, IDiagnostics *diagnostics);
-    bool loadFromArchive(ISeekableReader *reader, const URI &fileURI, Error &error);
+    bool loadFromArchive(ISeekableReader *reader, const URI &fileURI, Error &error, IDiagnostics *diagnostics = nullptr);
     void saveAsJSON(JSON_Value *value);
     bool saveAsBinary(ByteArray &value, BinaryFormatType format, Error &error);
     bool saveAsBinary(ISeekableWriter *writer, BinaryFormatType format, nanoem_u8_t *checksum, Error &error);

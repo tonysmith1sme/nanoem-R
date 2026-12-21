@@ -37,7 +37,7 @@ public:
     Archive(Project *project, const URI &fileURI);
     ~Archive() NANOEM_DECL_NOEXCEPT;
 
-    bool load(ISeekableReader *reader, Error &error);
+    bool load(ISeekableReader *reader, Error &error, Project::IDiagnostics *diagnostics);
     bool save(ISeekableWriter *writer, Error &error);
 
 private:

@@ -13,9 +13,11 @@
 #include "emapp/Effect.h"
 #include "emapp/FileUtils.h"
 #include "emapp/IFileManager.h"
+#include "emapp/IModalDialog.h"
 #include "emapp/Model.h"
 #include "emapp/Project.h"
 #include "emapp/model/AlembicCache.h"
+#include "emapp/src/protoc/application.pb-c.h"
 #include <fstream>
 #include <limits>
 
@@ -288,6 +290,37 @@ TEST_CASE("model_alembic_import_and_render", "[emapp][model][alembic]")
     CHECK(error.hasReason());
 }
 
+TEST_CASE("model_alembic_drop_file_confirmation", "[emapp][model][alembic]")
+{
+    using namespace nanoem;
+    Fixture fixture;
+    fixture.write(Alembic::AbcCoreOgawa::WriteArchive());
+    test::TestScope scope;
+    auto object = scope.createProject();
+    Project *project = object->m_project;
+    Nanoem__Application__URI uri = NANOEM__APPLICATION__URI__INIT;
+    uri.absolute_path = &fixture.path[0];
+    Nanoem__Application__DropFileCommand drop = NANOEM__APPLICATION__DROP_FILE_COMMAND__INIT;
+    drop.file_uri = &uri;
+    Nanoem__Application__Command command = NANOEM__APPLICATION__COMMAND__INIT;
+    command.type_case = NANOEM__APPLICATION__COMMAND__TYPE_DROP_FILE;
+    command.drop_file = &drop;
+    ByteArray data(nanoem__application__command__get_packed_size(&command));
+    REQUIRE(nanoem__application__command__pack(&command, data.data()) == data.size());
+    auto *application = scope.application();
+    application->dispatchCommandMessage(data.data(), data.size(), project, false);
+    auto *dialog = application->currentModalDialog();
+    REQUIRE(dialog);
+    CHECK(project->allModels()->empty());
+    CHECK(dialog->buttons() == (IModalDialog::kButtonTypeCancel | IModalDialog::kButtonTypeOk));
+    CHECK_FALSE(dialog->onAccepted(project));
+    application->clearAllModalDialog();
+    REQUIRE(project->allModels()->size() == 1);
+    REQUIRE(project->activeModel());
+    CHECK(project->activeModel()->isAlembic());
+    CHECK(project->activeModel()->numRenderVertices() == 7);
+}
+
 TEST_CASE("model_alembic_match_textures", "[emapp][model][alembic]")
 {
     using namespace nanoem;
@@ -486,6 +519,106 @@ TEST_CASE("model_alembic_external_project_reference", "[emapp][model][alembic][p
         auto materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
         CHECK_FALSE(model::Material::cast(materials[1])->isVisible());
         REQUIRE(model::Material::cast(materials[0])->diffuseImage());
+    }
+}
+
+TEST_CASE("model_alembic_missing_external_files", "[emapp][model][alembic][project]")
+{
+    using namespace nanoem;
+    Fixture fixture;
+    fixture.write(Alembic::AbcCoreOgawa::WriteArchive());
+    Fixture image;
+    image.path = NANOEM_TEST_OUTPUT_PATH "/outfit_override.png";
+    const auto restoreImage = [&]() {
+        std::ifstream input(NANOEM_TEST_FIXTURE_PATH "/1px.png", std::ios::binary);
+        std::ofstream output(image.path, std::ios::binary);
+        output << input.rdbuf();
+        REQUIRE(output.good());
+    };
+    restoreImage();
+    const bool archive = GENERATE(false, true);
+    const URI projectURI(
+        URI::createFromFilePath(archive ? NANOEM_TEST_OUTPUT_PATH "/abc.nma" : NANOEM_TEST_OUTPUT_PATH "/abc.nmm"));
+    const URI cacheURI(URI::createFromFilePath(fixture.path.c_str()));
+    const URI imageURI(URI::createFromFilePath(image.path.c_str()));
+    struct Diagnostics : Project::IDiagnostics {
+        void
+        addNotFoundFileURI(const URI &file) NANOEM_DECL_OVERRIDE
+        {
+            missing.push_back(file);
+        }
+        void
+        addDigestMismatchFileURI(const URI &) NANOEM_DECL_OVERRIDE
+        {
+            FAIL("Unexpected checksum mismatch");
+        }
+        URIList missing;
+    } diagnostics;
+    Error error;
+    ByteArray bytes;
+    test::TestScope scope;
+    const auto save = [&](Project *project) {
+        bytes.clear();
+        if (archive) {
+            MemoryWriter writer(&bytes);
+            REQUIRE(project->saveAsArchive(&writer, error));
+        }
+        else {
+            REQUIRE(project->saveAsBinary(bytes, Project::kBinaryFormatNative, error));
+        }
+        REQUIRE_FALSE(error.hasReason());
+    };
+    const auto load = [&](Project *project) {
+        diagnostics.missing.clear();
+        if (archive) {
+            MemoryReader reader(&bytes);
+            REQUIRE(project->loadFromArchive(&reader, projectURI, error, &diagnostics));
+        }
+        else {
+            project->setFileURI(projectURI);
+            REQUIRE(project->loadFromBinary(bytes, Project::kBinaryFormatNative, error, &diagnostics));
+        }
+        REQUIRE_FALSE(error.hasReason());
+    };
+    {
+        auto object = scope.createProject();
+        auto *project = object->m_project;
+        project->setFileURI(projectURI);
+        project->setFilePathMode(Project::kFilePathModeRelative);
+        REQUIRE(project->fileManager()->loadFromFile(cacheURI, IFileManager::kDialogTypeLoadModelFile, project, error));
+        REQUIRE(project->activeModel());
+        REQUIRE(project->activeModel()->setAlembicTexture(1, imageURI, error));
+        save(project);
+    }
+    REQUIRE(std::remove(image.path.c_str()) == 0);
+    {
+        auto object = scope.createProject();
+        load(object->m_project);
+        REQUIRE(object->m_project->activeModel());
+        REQUIRE(diagnostics.missing.size() == 1);
+        CHECK(diagnostics.missing.front() == imageURI);
+        save(object->m_project);
+    }
+    restoreImage();
+    {
+        auto object = scope.createProject();
+        load(object->m_project);
+        REQUIRE(diagnostics.missing.empty());
+        auto *model = object->m_project->activeModel();
+        REQUIRE(model);
+        nanoem_rsize_t count;
+        const auto materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+        REQUIRE(count == 2);
+        CHECK(model::Material::cast(materials[1])->diffuseImage());
+    }
+    REQUIRE(std::remove(fixture.path.c_str()) == 0);
+    {
+        auto object = scope.createProject();
+        load(object->m_project);
+        REQUIRE(diagnostics.missing.size() == 1);
+        CHECK(diagnostics.missing.front() == cacheURI);
+        CHECK(object->m_project->allModels()->empty());
+        CHECK(object->m_project->drawableOrderList()->empty());
     }
 }
 #endif /* NANOEM_ENABLE_ALEMBIC */

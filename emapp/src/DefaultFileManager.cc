@@ -647,8 +647,60 @@ DefaultFileManager::loadProject(const URI &fileURI, Project *project, Error &err
     FileReaderScope scope(&m_translator);
     bool succeeded = false;
     if (scope.open(fileURI, error)) {
+        struct Diagnostics : Project::IDiagnostics {
+            void
+            addNotFoundFileURI(const URI &fileURI) NANOEM_DECL_OVERRIDE
+            {
+                if (!fileURI.isEmpty() && m_missingPaths.insert(fileURI.absolutePath()).second) {
+                    m_fileURIsNotFound.push_back(fileURI);
+                }
+            }
+            void
+            addDigestMismatchFileURI(const URI &fileURI) NANOEM_DECL_OVERRIDE
+            {
+                m_fileURIsMismatch.push_back(fileURI);
+            }
+            void
+            addModalDialog(BaseApplicationService *service)
+            {
+                if (!m_fileURIsNotFound.empty() || !m_fileURIsMismatch.empty()) {
+                    String message;
+                    const ITranslator *translator = service->translator();
+                    StringUtils::format(
+                        message, "%s\n\n", translator->translate("nanoem.project.diagnostics.message.main"));
+                    if (!m_fileURIsNotFound.empty()) {
+                        StringUtils::format(message, "%s\n",
+                            translator->translate("nanoem.project.diagnostics.message.not-found"));
+                        for (URIList::const_iterator it = m_fileURIsNotFound.begin(),
+                                                     end = m_fileURIsNotFound.end();
+                             it != end; ++it) {
+                            message.append(it->absolutePathConstString());
+                            message.append("\n");
+                        }
+                        message.append("\n");
+                    }
+                    if (!m_fileURIsMismatch.empty()) {
+                        StringUtils::format(message, "%s\n",
+                            translator->translate("nanoem.project.diagnostics.message.digest-mismatch"));
+                        for (URIList::const_iterator it = m_fileURIsMismatch.begin(),
+                                                     end = m_fileURIsMismatch.end();
+                             it != end; ++it) {
+                            message.append(it->absolutePathConstString());
+                            message.append("\n");
+                        }
+                    }
+                    IModalDialog *dialog = ModalDialogFactory::createDisplayPlainTextDialog(
+                        service, translator->translate("nanoem.project.diagnostics.title"), message);
+                    service->addModalDialog(dialog);
+                }
+            }
+            StringSet m_missingPaths;
+            URIList m_fileURIsNotFound;
+            URIList m_fileURIsMismatch;
+        };
+        Diagnostics diagnostics;
         if (Project::isArchiveURI(fileURI)) {
-            succeeded = project->loadFromArchive(scope.reader(), fileURI, error);
+            succeeded = project->loadFromArchive(scope.reader(), fileURI, error, &diagnostics);
         }
         else {
             const String extension(fileURI.pathExtension());
@@ -656,58 +708,6 @@ DefaultFileManager::loadProject(const URI &fileURI, Project *project, Error &err
             FileUtils::read(scope, bytes, error);
             if (!error.hasReason()) {
                 project->setFileURI(fileURI);
-                struct Diagnostics : Project::IDiagnostics {
-                    void
-                    addNotFoundFileURI(const URI &fileURI) NANOEM_DECL_OVERRIDE
-                    {
-                        if (!fileURI.isEmpty() && m_missingPaths.insert(fileURI.absolutePath()).second) {
-                            m_fileURIsNotFound.push_back(fileURI);
-                        }
-                    }
-                    void
-                    addDigestMismatchFileURI(const URI &fileURI) NANOEM_DECL_OVERRIDE
-                    {
-                        m_fileURIsMismatch.push_back(fileURI);
-                    }
-                    void
-                    addModalDialog(BaseApplicationService *service)
-                    {
-                        if (!m_fileURIsNotFound.empty() || !m_fileURIsMismatch.empty()) {
-                            String message;
-                            const ITranslator *translator = service->translator();
-                            StringUtils::format(
-                                message, "%s\n\n", translator->translate("nanoem.project.diagnostics.message.main"));
-                            if (!m_fileURIsNotFound.empty()) {
-                                StringUtils::format(message, "%s\n",
-                                    translator->translate("nanoem.project.diagnostics.message.not-found"));
-                                for (URIList::const_iterator it = m_fileURIsNotFound.begin(),
-                                                             end = m_fileURIsNotFound.end();
-                                     it != end; ++it) {
-                                    message.append(it->absolutePathConstString());
-                                    message.append("\n");
-                                }
-                                message.append("\n");
-                            }
-                            if (!m_fileURIsMismatch.empty()) {
-                                StringUtils::format(message, "%s\n",
-                                    translator->translate("nanoem.project.diagnostics.message.digest-mismatch"));
-                                for (URIList::const_iterator it = m_fileURIsMismatch.begin(),
-                                                             end = m_fileURIsMismatch.end();
-                                     it != end; ++it) {
-                                    message.append(it->absolutePathConstString());
-                                    message.append("\n");
-                                }
-                            }
-                            IModalDialog *dialog = ModalDialogFactory::createDisplayPlainTextDialog(
-                                service, translator->translate("nanoem.project.diagnostics.title"), message);
-                            service->addModalDialog(dialog);
-                        }
-                    }
-                    StringSet m_missingPaths;
-                    URIList m_fileURIsNotFound;
-                    URIList m_fileURIsMismatch;
-                };
-                Diagnostics diagnostics;
                 if ((StringUtils::equals(extension.c_str(), Project::kFileSystemBasedNativeFormatFileExtension) &&
                         project->loadFromBinary(bytes, Project::kBinaryFormatNative, error, &diagnostics)) ||
                     (StringUtils::equals(extension.c_str(), Project::kPolygonMovieMakerFileExtension) &&
@@ -733,9 +733,11 @@ DefaultFileManager::loadProject(const URI &fileURI, Project *project, Error &err
                             reportMissingTextures(accessory);
                         }
                     }
-                    diagnostics.addModalDialog(m_applicationPtr);
                 }
             }
+        }
+        if (succeeded && !error.hasReason()) {
+            diagnostics.addModalDialog(m_applicationPtr);
         }
     }
     if (succeeded) {
