@@ -16,6 +16,27 @@
 
 using namespace fx9;
 
+TEST_CASE("modern ray supplies the final SSGI view ray exactly once", "[fx9][ray-mmd]")
+{
+    const std::string path = GENERATE("ray-mmd-alpha/Shader/PostProcessSSGI.fxsub", "PostProcessSSGI.fxsub");
+    const std::string source =
+        "float4x4 matProjectInverse;\r\n"
+        "float4 SSGIUpSampleVS(in float4 Position : POSITION,\r\n"
+        "    in float2 Texcoord : TEXCOORD, out float4 oTexcoord : TEXCOORD0,\r\n"
+        "    uniform float2 dstOffset, uniform float2 srcOffset) : POSITION\r\n"
+        "{ oTexcoord = float4(Texcoord + dstOffset, Texcoord + srcOffset); return Position; }\r\n"
+        "float4 SSGIFinalCombinePS(in float4 uv : TEXCOORD0, in float3 viewdir : TEXCOORD1) : COLOR\r\n"
+        "{ return float4(normalize(viewdir), uv.x); }\r\n";
+    const std::string fixed = translation::prepareEffectSource(path, source);
+    CHECK(fixed.find("oTexcoord : TEXCOORD0, out float3 nanoemViewRay : TEXCOORD1,") != std::string::npos);
+    CHECK(fixed.find("{ nanoemViewRay = -mul(Position, matProjectInverse).xyz;") != std::string::npos);
+    CHECK(translation::prepareEffectSource(path, fixed) == fixed);
+    CHECK(translation::prepareEffectSource("Other.fxsub", source) == source);
+    std::string authored(source);
+    authored.insert(authored.find("uniform float2 dstOffset"), "out float3 viewRay : TEXCOORD1, ");
+    CHECK(translation::prepareEffectSource(path, authored) == authored);
+}
+
 TEST_CASE("ray-mmd keeps sphere highlights separate from deferred albedo", "[fx9][ray-mmd]")
 {
     const std::string source = "return float4(GetSpecularHighlight(normal, coord), 0);\n";

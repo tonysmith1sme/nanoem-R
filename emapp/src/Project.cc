@@ -7983,9 +7983,9 @@ Project::resolveSourceEffectCachePath(const URI &fileURI)
     sha256_init(&ctx);
     // A translated program is only valid for the compiler and binding layout that produced it.
 #if defined(NANOEM_EFFECT_COMPILER_ID)
-    static const char kEffectCacheVersion[] = "mme-15/" NANOEM_EFFECT_COMPILER_ID;
+    static const char kEffectCacheVersion[] = "mme-16/" NANOEM_EFFECT_COMPILER_ID;
 #else
-    static const char kEffectCacheVersion[] = "mme-15/unknown";
+    static const char kEffectCacheVersion[] = "mme-16/unknown";
 #endif
     sha256_update(&ctx, reinterpret_cast<const nanoem_u8_t *>(kEffectCacheVersion), sizeof(kEffectCacheVersion));
     nanoem_u32_t renderer = static_cast<nanoem_u32_t>(sg::query_backend());
