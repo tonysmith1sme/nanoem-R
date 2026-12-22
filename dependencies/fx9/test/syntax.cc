@@ -16,6 +16,23 @@
 
 using namespace fx9;
 
+TEST_CASE("ray-mmd keeps normal and lighting math finite for a cleared opaque layer", "[fx9][ray-mmd]")
+{
+    const std::string source =
+        "float3 DecodeNormal(float3 enc) { float2 xy = enc.xy * 4 - 2; float f = dot(xy, xy);"
+        "float g = sqrt(1 - f / 4); return normalize(float3(xy * g, f / 2 - 1)); }\n"
+        "float3 EncodeYcbcr(float3 col) { col = sqrt(col); return col; }\n"
+        "void DecodeGbuffer(float3 enc, out float3 n) { n = DecodeNormal(enc); }\n";
+    const std::string path = GENERATE("ray-mmd-1.5.2/Shader/gbuffer.fxsub", "Shader/GBuffer.fxsub");
+    const std::string result = translation::prepareEffectSource(path, source);
+    CHECK(result.find("sqrt(saturate(1 - f / 4))") != std::string::npos);
+    CHECK(result.find("sqrt(max(col, 0.0f))") != std::string::npos);
+    CHECK(translation::prepareEffectSource(path, result) == result);
+    CHECK(translation::prepareEffectSource("other.fxsub", source) == source);
+    const std::string unrelated("float g = sqrt(1 - f / 4);");
+    CHECK(translation::prepareEffectSource(path, unrelated) == unrelated);
+}
+
 TEST_CASE("SJ rim light preserves the scene outside the depth mask", "[fx9][rim-light]")
 {
     const std::string source =

@@ -464,6 +464,19 @@ std::string
 applyRayMMDCompatibilityRules(const std::string &path, const std::string &source)
 {
     std::string patched(source);
+    // A transparent surface can have no opaque surface behind it. Ray still
+    // decodes both layers for IBL. Cleared normals and quantized rim normals
+    // can lie outside the unit disk and produce NaNs in the lighting targets.
+    if (endsWithIgnoreCase(path, "gbuffer.fxsub") &&
+        source.find("float3 DecodeNormal(float3 enc)") != std::string::npos &&
+        source.find("void DecodeGbuffer(") != std::string::npos) {
+        replaceExact(patched, "float g = sqrt(1 - f / 4);", "float g = sqrt(saturate(1 - f / 4));");
+        // With no specular material, the environment BRDF fit can be slightly
+        // negative. Its square-root encoding must preserve positive HDR values.
+        if (source.find("float3 EncodeYcbcr(float3 col)") != std::string::npos) {
+            replaceExact(patched, "col = sqrt(col);", "col = sqrt(max(col, 0.0f));");
+        }
+    }
     // Modern Ray's final SSGI pass normalizes TEXCOORD1, but its upsample VS only
     // writes TEXCOORD0. Supply the same view ray as ScreenSpaceQuadVS. Includes
     // from an archive may only have a relative path.
