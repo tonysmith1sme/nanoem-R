@@ -681,7 +681,18 @@ PMM::Context::EffectMap::applyMaterialAndVisibilityProperties(
             else if (!value.empty()) {
                 const auto type = target == Effect::kOffscreenOwnerNameMain ? effect::kAttachmentTypeMaterial
                                                                            : effect::kAttachmentTypeOffscreenPassive;
-                Effect *effect = compileEffect(value, type, progress, error);
+                // A model can move separately from the PMM. For a missing absolute
+                // subset FX, also try directory suffixes under this model only.
+                // Do not cache this fallback across models with the same filenames.
+                String source(value);
+                if (value.size() >= 3 && value.c_str()[1] == ':' && !FileUtils::exists(value.c_str())) {
+                    size_t matched = 0;
+                    const URI moved = findRelocatedAsset(model->fileURI(), value, matched);
+                    if (!moved.isEmpty()) {
+                        source = moved.absolutePath();
+                    }
+                }
+                Effect *effect = compileEffect(source, type, progress, error);
                 if (error.isCancelled() || error.hasReason()) {
                     return;
                 }

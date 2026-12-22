@@ -411,7 +411,8 @@ TEST_CASE("project_load_pmm_reconnects_moved_asset_directories_and_emm_bindings"
         const char emm[] = "[Object]\nPmd1=D:\\missing-project\\UserFile\\MME\\effects\\main.pmx\n"
                            "Acs2=D:\\missing-library\\effects\\main.x\n"
                            "[Effect]\nPmd1=D:\\missing-library\\effects\\empty-shadow.fx\n"
-                           "Acs2=D:\\missing-library\\effects\\parameters\\material\\color.fx\n";
+                           "Acs2=D:\\missing-library\\effects\\parameters\\material\\color.fx\n"
+                           "Pmd1[0]=D:\\missing-library\\old-model\\parameters\\material\\alpha_layer.fx\n";
         FileWriterScope writer;
         REQUIRE(writer.open(metadata, error));
         FileUtils::write(writer.writer(), emm, sizeof(emm) - 1, error);
@@ -438,6 +439,13 @@ TEST_CASE("project_load_pmm_reconnects_moved_asset_directories_and_emm_bindings"
     REQUIRE(accessoryEffect);
     CHECK(modelEffect->fileURI().lastPathComponent() == String("empty-shadow.fx"));
     CHECK(accessoryEffect->fileURI().lastPathComponent() == String("color.fx"));
+    nanoem_rsize_t count;
+    const auto materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+    REQUIRE(count > 0);
+    const Effect *subset = model::Material::cast(materials[0])->effect();
+    REQUIRE(subset);
+    CHECK(subset->fileURI().absolutePath() ==
+        String(NANOEM_TEST_FIXTURE_PATH "/effects/parameters/material/alpha_layer.fx"));
     CHECK(project->effectErrors().empty());
 }
 
