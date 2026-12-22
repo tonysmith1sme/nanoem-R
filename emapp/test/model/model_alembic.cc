@@ -8,6 +8,7 @@
 #include <Alembic/AbcGeom/All.h>
 
 #include "../common.h"
+#include "emapp/Accessory.h"
 #include "emapp/BaseAudioPlayer.h"
 #include "emapp/CommandRegistrator.h"
 #include "emapp/Effect.h"
@@ -288,6 +289,55 @@ TEST_CASE("model_alembic_import_and_render", "[emapp][model][alembic]")
     ByteArray bytes;
     CHECK_FALSE(model->save(bytes, error));
     CHECK(error.hasReason());
+}
+
+TEST_CASE("model_alembic_offscreen_model_defaults", "[emapp][model][alembic][effect]")
+{
+    using namespace nanoem;
+    Fixture fixture;
+    fixture.write(Alembic::AbcCoreOgawa::WriteArchive());
+    const URI uri(URI::createFromFilePath(fixture.path.c_str()));
+    test::TestScope scope;
+    auto context = scope.createProject();
+    Project *project = context->m_project;
+    project->setEffectPluginEnabled(true);
+    Accessory *owner = context->createAccessory();
+    project->addAccessory(owner);
+    auto loadEffect = [&]() { REQUIRE(context->createSourceEffect(owner, "effects/alembic-offscreen.fx")); };
+    auto loadModel = [&]() {
+        Error error;
+        REQUIRE(project->fileManager()->loadFromFile(uri, IFileManager::kDialogTypeLoadModelFile, project, error));
+        REQUIRE_FALSE(error.hasReason());
+    };
+    SECTION("import into an existing scene")
+    {
+        loadEffect();
+        loadModel();
+    }
+    SECTION("attach the renderer after importing")
+    {
+        loadModel();
+        loadEffect();
+    }
+    Model *model = project->activeModel();
+    REQUIRE(model);
+    CHECK(model->fileURI().equalsTo(uri));
+    for (const char *name : { "MaterialMap", "DepthMap", "ShadowMap", "LegacyMap" }) {
+        INFO(name);
+        CHECK(model->isOffscreenPassiveRenderTargetEffectEnabled(name));
+        const Effect *passive = project->upcastEffect(model->findOffscreenPassiveRenderTargetEffect(name));
+        CHECK(passive);
+        if (passive) {
+            CHECK(passive->fileURI().lastPathComponent() == String("main.fx"));
+        }
+    }
+    CHECK_FALSE(model->isOffscreenPassiveRenderTargetEffectEnabled("ExcludedMap"));
+    CHECK_FALSE(model->isOffscreenPassiveRenderTargetEffectEnabled("Lights"));
+    CHECK_FALSE(owner->isOffscreenPassiveRenderTargetEffectEnabled("MaterialMap"));
+    model->setOffscreenPassiveRenderTargetEffectEnabled("MaterialMap", false);
+    project->seek(1, true);
+    project->update();
+    CHECK_FALSE(model->isOffscreenPassiveRenderTargetEffectEnabled("MaterialMap"));
 }
 
 TEST_CASE("model_alembic_drop_file_confirmation", "[emapp][model][alembic]")

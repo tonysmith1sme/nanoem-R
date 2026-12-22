@@ -7913,6 +7913,8 @@ Project::applyDrawableToOffscreenRenderTargetEffect(
 {
     OffscreenRenderTargetConditionListMap::const_iterator it = m_allOffscreenRenderTargets.find(ownerEffect);
     if (it != m_allOffscreenRenderTargets.end()) {
+        const Model *model = dynamic_cast<const Model *>(drawable);
+        const bool isAlembic = model && model->isAlembic();
         const NamedOffscreenRenderTargetConditionListMap &conditionMap = it->second;
         for (NamedOffscreenRenderTargetConditionListMap::const_iterator it2 = conditionMap.begin(),
                                                                         end2 = conditionMap.end();
@@ -7922,26 +7924,44 @@ Project::applyDrawableToOffscreenRenderTargetEffect(
                 continue;
             }
             const OffscreenRenderTargetConditionList &conditions = it2->second;
-            bool matched = false;
-            for (OffscreenRenderTargetConditionList::const_iterator it3 = conditions.begin(), end3 = conditions.end();
-                 it3 != end3; ++it3) {
-                const OffscreenRenderTargetCondition &condition = *it3;
-                matched = matchDrawableEffect(drawable, ownerEffect, condition.m_pattern);
-                if (matched) {
-                    const bool enabled = !condition.m_hidden;
-                    if (enabled) {
-                        if (!condition.m_none) {
-                            setOffscreenPassiveRenderTargetEffect(ownerName, drawable, condition.m_passiveEffect);
-                        }
-                        else {
-                            setOffscreenDefaultRenderTargetEffect(ownerName, drawable, true);
-                        }
+            const OffscreenRenderTargetCondition *matched = nullptr, *legacy = nullptr;
+            for (const auto &condition : conditions) {
+                const String &pattern = condition.m_pattern;
+                if (matchDrawableEffect(drawable, ownerEffect, pattern)) {
+                    if ((matched || legacy) && (pattern == String("*") || pattern == String("*.*"))) {
+                        break;
                     }
-                    drawable->setOffscreenPassiveRenderTargetEffectEnabled(ownerName, enabled);
+                    matched = &condition;
                     break;
+                }
+                // MME effects often hide every file after their generic model rules. Prefer an actual
+                // ABC match, then the PMX default, then PMD. Never impersonate a named light or controller.
+                if (isAlembic && !matched) {
+                    const String lower(StringUtils::toLowerCase(pattern));
+                    if (lower == String("*.pmx") || lower == String("*.pm*") || lower == String("*.pm?")) {
+                        matched = &condition;
+                    }
+                    else if (!legacy && lower == String("*.pmd")) {
+                        legacy = &condition;
+                    }
                 }
             }
             if (!matched) {
+                matched = legacy;
+            }
+            if (matched) {
+                const bool enabled = !matched->m_hidden;
+                if (enabled) {
+                    if (!matched->m_none) {
+                        setOffscreenPassiveRenderTargetEffect(ownerName, drawable, matched->m_passiveEffect);
+                    }
+                    else {
+                        setOffscreenDefaultRenderTargetEffect(ownerName, drawable, true);
+                    }
+                }
+                drawable->setOffscreenPassiveRenderTargetEffectEnabled(ownerName, enabled);
+            }
+            else {
                 setOffscreenDefaultRenderTargetEffect(ownerName, drawable, true);
             }
         }
