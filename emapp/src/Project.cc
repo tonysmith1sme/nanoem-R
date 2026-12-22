@@ -903,27 +903,18 @@ Project::RenderPassBundle::~RenderPassBundle() NANOEM_DECL_NOEXCEPT
 URI
 Project::resolveArchiveURI(const URI &fileURI, const String &filename)
 {
-    String path;
-    URI resolvedURI;
     if (isArchiveURI(fileURI)) {
         const String &basePath = URI::stringByDeletingLastPathComponent(fileURI.fragment());
-        if (!basePath.empty()) {
-            path.append(basePath.c_str());
-        }
-        resolvedURI = URI::createFromFilePath(fileURI.absolutePath(), FileUtils::canonicalizePath(path, filename));
+        return URI::createFromFilePath(fileURI.absolutePath(), FileUtils::canonicalizePath(basePath, filename));
     }
-    else {
-        path.append(fileURI.absolutePathByDeletingLastPathComponent().c_str());
-        if (filename.size() >= 3) {
-            const char *c = filename.c_str();
-            /* remove drive letter for windows */
-            if (((c[0] >= 'a' && c[0] <= 'z') || (c[0] >= 'A' && c[0] <= 'Z')) && c[1] == ':' && c[2] == '/') {
-                path.append(c + 3);
-            }
-        }
-        resolvedURI = URI::createFromFilePath(FileUtils::canonicalizePath(path, filename));
+    // MME ResourceName can point to a texture on a different drive.
+    const char *c = filename.c_str();
+    if (*c == '/' || (filename.size() >= 3 && ((c[0] >= 'a' && c[0] <= 'z') || (c[0] >= 'A' && c[0] <= 'Z')) &&
+                         c[1] == ':' && c[2] == '/')) {
+        return URI::createFromFilePath(filename);
     }
-    return resolvedURI;
+    const String &basePath = fileURI.absolutePathByDeletingLastPathComponent();
+    return URI::createFromFilePath(FileUtils::canonicalizePath(basePath, filename));
 }
 
 String
