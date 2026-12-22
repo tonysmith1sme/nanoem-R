@@ -577,6 +577,15 @@ applyRayMMDCompatibilityRules(const std::string &path, const std::string &source
 std::string
 runCompatibilityRules(const std::string &path, const std::string &source)
 {
+    if (endsWithIgnoreCase(path, "SJ_RimLight.fx") && source.find("PS_RimLightBuffer") != std::string::npos) {
+        // SJ_RimDepth clears to (0.5, 0.5, 1, 1). An unmasked pixel therefore has
+        // no direction. normalize(0) would poison the scene even at zero intensity.
+        std::string patched(source);
+        replaceExact(patched,
+            "float2 normal = normalize(float3(DepthColor.r * 2.0f - 1.0f, DepthColor.g * 2.0f - 1.0f, 0));",
+            "float2 normal = DepthColor.rg * 2.0f - 1.0f; normal *= rsqrt(max(dot(normal, normal), 1e-12f));");
+        return patched;
+    }
     return applyRayMMDCompatibilityRules(path, source);
 }
 

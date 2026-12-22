@@ -16,6 +16,20 @@
 
 using namespace fx9;
 
+TEST_CASE("SJ rim light preserves the scene outside the depth mask", "[fx9][rim-light]")
+{
+    const std::string source =
+        "float4 PS_RimLightBuffer(float4 DepthColor : TEXCOORD) : COLOR {"
+        "float2 normal = normalize(float3(DepthColor.r * 2.0f - 1.0f, DepthColor.g * 2.0f - 1.0f, 0));"
+        "return float4(normal, 0, 1); }";
+    const std::string path("RimLight/SJ_RimLight.fx");
+    const std::string result = translation::prepareEffectSource(path, source);
+    CHECK(result.find("normalize(") == std::string::npos);
+    CHECK(result.find("normal *= rsqrt(max(dot(normal, normal), 1e-12f))") != std::string::npos);
+    CHECK(translation::prepareEffectSource(path, result) == result);
+    CHECK(translation::prepareEffectSource("other.fx", source) == source);
+}
+
 TEST_CASE("modern ray supplies the final SSGI view ray exactly once", "[fx9][ray-mmd]")
 {
     const std::string path = GENERATE("ray-mmd-alpha/Shader/PostProcessSSGI.fxsub", "PostProcessSSGI.fxsub");
