@@ -580,8 +580,11 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
         CHECK(material->effectBindings().size() == 3);
         project->attachModelMaterialEffect(material, nested, nullptr);
         CHECK_FALSE(material->effectBinding(nested).m_useDefault);
+        project->attachModelMaterialEffect(material, nested, material->effect());
+        stock->setOffscreenPassiveRenderTargetEffectEnabled(nested, false);
         project->setFileURI(nativeURI);
         REQUIRE(project->saveAsBinary(nativeBytes, Project::kBinaryFormatNative, error));
+        project->attachModelMaterialEffect(material, nested, nullptr);
         project->attachModelMaterialEffect(material, "Mask", nullptr, true);
         material->setEffectEnabled("Main", false);
         REQUIRE(project->saveAsBinary(defaultBytes, Project::kBinaryFormatNative, error));
@@ -612,6 +615,15 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
         REQUIRE(material->effect());
         CHECK(material->effect()->fileURI().lastPathComponent() == String("import-face.fx"));
         CHECK(material->effectBinding("Main").m_enabled == !useDefault);
+        Accessory *stock = project->findAccessoryByURI(URI::createFromFilePath(files[1]));
+        REQUIRE(stock);
+        String nested = Project::nestedOffscreenPrefix(model, "Mask");
+        nested.append("Mask");
+        const Effect *shadow = project->upcastEffect(stock->findOffscreenPassiveRenderTargetEffect(nested));
+        REQUIRE(shadow);
+        CHECK(shadow->fileURI().lastPathComponent() == String("import-shadow.fx"));
+        CHECK_FALSE(stock->isOffscreenPassiveRenderTargetEffectEnabled(nested));
+        CHECK(material->effectBinding(nested).m_effect == (useDefault ? nullptr : material->effect()));
         const auto &mask = material->effectBinding("Mask");
         CHECK_FALSE(mask.m_enabled);
         CHECK(mask.m_useDefault == useDefault);
