@@ -617,6 +617,10 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
         CHECK(material->effectBinding("Main").m_enabled == !useDefault);
         Accessory *stock = project->findAccessoryByURI(URI::createFromFilePath(files[1]));
         REQUIRE(stock);
+        // The adjacent stock.fx must not supersede the original EMM's explicit "none".
+        CHECK_FALSE(project->upcastEffect(stock->activeEffect()));
+        CHECK(stock->isOffscreenPassiveRenderTargetEffectEnabled("Main"));
+        CHECK_FALSE(model->isOffscreenPassiveRenderTargetEffectEnabled("Main"));
         String nested = Project::nestedOffscreenPrefix(model, "Mask");
         nested.append("Mask");
         const Effect *shadow = project->upcastEffect(stock->findOffscreenPassiveRenderTargetEffect(nested));

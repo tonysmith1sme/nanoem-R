@@ -1386,6 +1386,12 @@ Native::Context::loadOffscreenRenderTargetEffectAttachment(
         effect.m_target = target;
         effect.m_filePath = attachment->path;
         effect.m_enabled = !attachment->has_enabled || attachment->enabled;
+        if (fileType == kFileTypeData && effect.m_name == Effect::kOffscreenOwnerNameMain &&
+            !attachment->file_uri && effect.m_filePath == String("none")) {
+            // Loading a local drawable may have picked up a sibling .fx despite an explicit EMM "none".
+            m_project->setOffscreenDefaultRenderTargetEffect(effect.m_name, target, effect.m_enabled);
+            return;
+        }
         if (effect.m_filePath.empty() && !attachment->file_uri) {
             if (effect.m_name == Effect::kOffscreenOwnerNameMain) {
                 // Main can be an automatically loaded post-process owner. Only restore visibility.
@@ -2109,10 +2115,11 @@ Native::Context::saveOffscreenRenderTargetEffect(
         e->owner_handle = ownerEffect->handle();
     }
     const Project::DrawableList *drawables = m_project->drawableOrderList();
-    const auto needsAttachment = [this, &ownerName](const IDrawable *drawable) {
+    const bool saveBuiltinMain = fileType == kFileTypeData && ownerName == Effect::kOffscreenOwnerNameMain;
+    const auto needsAttachment = [this, &ownerName, saveBuiltinMain](const IDrawable *drawable) {
         const IEffect *binding = drawable->findOffscreenPassiveRenderTargetEffect(ownerName);
         const Effect *effect = m_project->upcastEffect(binding);
-        return (!effect && binding && !(ownerName == Effect::kOffscreenOwnerNameMain)) ||
+        return (!effect && binding && (saveBuiltinMain || !(ownerName == Effect::kOffscreenOwnerNameMain))) ||
             (effect && effect->scriptOrder() == IEffect::kScriptOrderTypeStandard) ||
             (binding && !drawable->isOffscreenPassiveRenderTargetEffectEnabled(ownerName));
     };
@@ -2136,7 +2143,8 @@ Native::Context::saveOffscreenRenderTargetEffect(
                 attachment->enabled = drawable->isOffscreenPassiveRenderTargetEffectEnabled(ownerName);
                 attachment->has_enabled = 1;
                 if (!effect || effect->scriptOrder() != IEffect::kScriptOrderTypeStandard) {
-                    copyString(attachment->path, String());
+                    // An empty path only restores visibility on an automatically attached post-process.
+                    copyString(attachment->path, !effect && saveBuiltinMain ? String("none") : String());
                     continue;
                 }
                 const String filename(effect->filename());
