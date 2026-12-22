@@ -5453,8 +5453,16 @@ Project::resetCurrentRenderPass()
     }
 }
 
+bool
+Project::isRayMMDSceneCaptureActive() const NANOEM_DECL_NOEXCEPT
+{
+    return m_rayMMDSceneCapture && sg::is_valid(m_scriptExternalRenderPass) &&
+        m_scriptExternalRenderPass.id == currentRenderPass().id && !isOffscreenRenderPassActive();
+}
+
 void
-Project::setScriptExternalRenderPass(sg_pass value, const Vector4 &clearColor, nanoem_f32_t clearDepth)
+Project::setScriptExternalRenderPass(
+    sg_pass value, const Vector4 &clearColor, nanoem_f32_t clearDepth, const IEffect *owner)
 {
     SG_INSERT_MARKERF("Project::setScriptExternalRenderPass(id=%d, name=%s)", value, findRenderPassName(value));
     if (!sg::is_valid(m_scriptExternalRenderPass)) {
@@ -5473,12 +5481,18 @@ Project::setScriptExternalRenderPass(sg_pass value, const Vector4 &clearColor, n
         // Only the first destination receives the scene geometry.
         setCurrentRenderPass(value);
         m_scriptExternalRenderPass = value;
+        // Identify the first scene consumer by the buffers it owns. Other post effects can
+        // use ScriptExternal or declare a shared MaterialMap without doing deferred shading.
+        m_rayMMDSceneCapture = owner && findSharedRenderTargetImageContainer("MaterialMap", owner) &&
+            findSharedRenderTargetImageContainer("Gbuffer2RT", owner) &&
+            findSharedRenderTargetImageContainer("Gbuffer8RT", owner);
     }
 }
 
 void
 Project::resetScriptExternalRenderPass()
 {
+    m_rayMMDSceneCapture = false;
     if (sg::is_valid(m_scriptExternalRenderPass)) {
         SG_INSERT_MARKER("Project::resetScriptExternalRenderPass");
         m_scriptExternalRenderPass = { SG_INVALID_ID };

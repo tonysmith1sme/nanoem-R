@@ -629,12 +629,14 @@ public:
     const String &currentMaterialEffectTarget() const NANOEM_DECL_NOEXCEPT;
     sg_pass lastDrawnRenderPass() const NANOEM_DECL_NOEXCEPT;
     sg_pass scriptExternalRenderPass() const NANOEM_DECL_NOEXCEPT;
+    bool isRayMMDSceneCaptureActive() const NANOEM_DECL_NOEXCEPT;
     bool isCurrentRenderPassActive() const NANOEM_DECL_NOEXCEPT;
     bool isOffscreenRenderPassActive() const NANOEM_DECL_NOEXCEPT;
     bool isRenderPassViewport() const NANOEM_DECL_NOEXCEPT;
     void setCurrentRenderPass(sg_pass value);
     void resetCurrentRenderPass();
-    void setScriptExternalRenderPass(sg_pass value, const Vector4 &clearColor, nanoem_f32_t clearDepth);
+    void setScriptExternalRenderPass(
+        sg_pass value, const Vector4 &clearColor, nanoem_f32_t clearDepth, const IEffect *owner = nullptr);
     void resetScriptExternalRenderPass();
     void createAllOffscreenRenderTargets(Effect *ownerEffect, const Archiver *archiver,
         const IncludeEffectSourceMap &includeEffectSources, bool enableEffectPlugin, bool enableSourceCache,
@@ -988,6 +990,7 @@ private:
     bool m_effectLogVisible = false;
     sg_pass m_originOffscreenRenderPass;
     sg_pass m_scriptExternalRenderPass;
+    bool m_rayMMDSceneCapture = false;
     SharedRenderTargetImageContainerMap m_sharedRenderTargetImageContainers;
     OrphanedSharedRenderTargetImageMap m_orphanedSharedRenderTargetImages;
     EditingMode m_editingMode;

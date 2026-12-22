@@ -622,6 +622,39 @@ TEST_CASE("effect_first_external_pass_captures_the_scene", "[emapp][effect]")
     project->resetScriptExternalRenderPass();
 }
 
+TEST_CASE("effect_ray_capture_tracks_only_the_first_owner_of_both_material_layers", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    Effect *owner = project->createEffect();
+    Effect *filter = project->createEffect();
+    effect::RenderTargetColorImageContainer material("MaterialMap"), normal("Gbuffer2RT"), depth("Gbuffer8RT");
+    const sg_pass scene = { 101 }, next = { 102 };
+    project->setSharedRenderTargetImageContainer("MaterialMap", owner, &material);
+    project->setSharedRenderTargetImageContainer("Gbuffer2RT", owner, &normal);
+    project->setScriptExternalRenderPass(scene, Vector4(0), 1.0f, owner);
+    CHECK_FALSE(project->isRayMMDSceneCaptureActive());
+    project->resetScriptExternalRenderPass();
+    project->setSharedRenderTargetImageContainer("Gbuffer8RT", owner, &depth);
+    project->setScriptExternalRenderPass(next, Vector4(0), 1.0f, filter);
+    project->setScriptExternalRenderPass(scene, Vector4(0), 1.0f, owner);
+    CHECK_FALSE(project->isRayMMDSceneCaptureActive());
+    project->resetScriptExternalRenderPass();
+    project->setScriptExternalRenderPass(scene, Vector4(0), 1.0f, owner);
+    project->setScriptExternalRenderPass(next, Vector4(0), 1.0f, filter);
+    CHECK(project->isRayMMDSceneCaptureActive());
+    project->setCurrentRenderPass(next);
+    CHECK_FALSE(project->isRayMMDSceneCaptureActive());
+    project->setCurrentRenderPass(scene);
+    CHECK(project->isRayMMDSceneCaptureActive());
+    project->resetScriptExternalRenderPass();
+    CHECK_FALSE(project->isRayMMDSceneCaptureActive());
+    project->removeAllSharedRenderTargetImageContainers(owner);
+    project->destroyEffect(filter);
+    project->destroyEffect(owner);
+}
+
 TEST_CASE("effect_scene_capture_keeps_viewport_msaa_before_post_processing", "[emapp][effect]")
 {
     TestScope scope;
