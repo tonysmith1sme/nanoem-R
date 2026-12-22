@@ -6,6 +6,7 @@
 
 #include "emapp/DefaultFileManager.h"
 #include "emapp/FileUtils.h"
+#include "emapp/ICamera.h"
 #include "emapp/IModalDialog.h"
 #include "emapp/ITranslator.h"
 #include "emapp/IVideoRecorder.h"
@@ -365,6 +366,28 @@ public:
 };
 
 } /* namespace anonymous */
+
+TEST_CASE("video_export_projects_the_full_image_outside_the_editor_panel", "[emapp][video]")
+{
+    test::TestScope scope;
+    auto context = scope.createProject();
+    Project *project = context->m_project;
+    project->setUniformedViewportImageSizeEnabled(false);
+    project->resizeUniformedViewportLayout(Vector4UI16(0, 0, 96, 64));
+    project->resizeUniformedViewportImage(Vector2UI16(96, 64));
+    project->resetAllPasses();
+    CHECK(project->activeCamera()->aspectRatio() == Approx(1.5f));
+    project->setViewportCaptured(true);
+    for (const Vector2UI16 &size : { Vector2UI16(90, 160), Vector2UI16(160, 90) }) {
+        project->resizeUniformedViewportImage(size);
+        project->resetAllPasses();
+        CHECK(project->activeCamera()->aspectRatio() == Approx(float(size.x) / size.y));
+    }
+    project->setViewportCaptured(false);
+    project->resizeUniformedViewportImage(Vector2UI16(96, 64));
+    project->resetAllPasses();
+    CHECK(project->activeCamera()->aspectRatio() == Approx(1.5f));
+}
 
 TEST_CASE("video_export_reuses_native_recorder_and_preserves_selected_range", "[emapp][video]")
 {
