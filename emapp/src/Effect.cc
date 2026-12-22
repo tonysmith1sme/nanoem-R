@@ -293,6 +293,7 @@ public:
     static void fillShaderImageDescriptions(const char *prefix, sg_shader_image_desc *desc, StringList &names);
     static void parseSubsetString(char *ptr, int numMaterials, Effect::MaterialIndexSet &output);
     static bool hasShaderSource(const sg_shader_desc &desc) NANOEM_DECL_NOEXCEPT;
+    static bool isUnusedEmptyPass(const Fx9__Effect__Pass *pass, const AnnotationMap &annotations);
     static Vector3 angle(const Accessory *accessory);
 
     static inline void
@@ -1191,6 +1192,30 @@ PrivateEffectUtils::hasShaderSource(const sg_shader_desc &desc) NANOEM_DECL_NOEX
     return (desc.vs.source && desc.fs.source) || (desc.vs.bytecode.size > 0 && desc.fs.bytecode.size > 0);
 }
 
+bool
+PrivateEffectUtils::isUnusedEmptyPass(const Fx9__Effect__Pass *pass, const AnnotationMap &annotations)
+{
+    // Some MME post-processes declare a geometry placeholder after the scripted buffer passes.
+    // An implicit technique executes every pass, so only skip proven unused, stateless placeholders.
+    if (pass->implementation_case != FX9__EFFECT__PASS__IMPLEMENTATION__NOT_SET || pass->n_render_states ||
+        !pass->vertex_shader || pass->vertex_shader->body_case != FX9__EFFECT__SHADER__BODY__NOT_SET ||
+        !pass->pixel_shader || pass->pixel_shader->body_case != FX9__EFFECT__SHADER__BODY__NOT_SET) {
+        return false;
+    }
+    ScriptCommandMap commands;
+    Effect::parseScript(annotations.stringAnnotation(kScriptKeyLiteral, String()), commands);
+    bool executesAnotherPass = false;
+    for (const auto &command : commands) {
+        if (command.first == kScriptCommandTypeExecutePass) {
+            if (command.second.empty() || StringUtils::equalsIgnoreCase(command.second.c_str(), pass->name)) {
+                return false;
+            }
+            executesAnotherPass = true;
+        }
+    }
+    return executesAnotherPass;
+}
+
 Vector3
 PrivateEffectUtils::angle(const Accessory *accessory)
 {
@@ -1908,6 +1933,9 @@ Effect::load(const nanoem_u8_t *data, size_t size, Progress &progress, Error &er
                 const size_t numPasses = techniquePtr->n_passes;
                 for (size_t j = 0; j < numPasses; j++) {
                     const Fx9__Effect__Pass *passPtr = techniquePtr->passes[j];
+                    if (PrivateEffectUtils::isUnusedEmptyPass(passPtr, techniqueAnnotations)) {
+                        continue;
+                    }
                     PreshaderPair preshaders;
                     String commonHeaderComment;
                     StringUtils::format(commonHeaderComment,

@@ -799,6 +799,29 @@ TEST_CASE("effect_accessory_particle_ground_shadow", "[emapp][effect]")
     CHECK(find(Effect::kPassTypeShadow, 3) == fallback);
 }
 
+TEST_CASE("effect_only_ignores_unused_stateless_script_placeholders", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Accessory *accessory = context->createAccessory();
+    Project *project = context->m_project;
+    project->addAccessory(accessory);
+    REQUIRE(context->createSourceEffect(accessory, "effects/unused-pass.fx"));
+    const auto &errors = project->effectErrors();
+    for (const auto &message : errors) {
+        INFO(message.c_str());
+        CHECK_FALSE(strstr(message.c_str(), "Placeholder"));
+    }
+    for (const char *name : { "WithState", "Required", "Automatic" }) {
+        bool found = false;
+        for (const auto &message : errors) {
+            found |= strstr(message.c_str(), name) != nullptr;
+        }
+        INFO(name);
+        CHECK(found);
+    }
+}
+
 TEST_CASE("effect_empty_shadow_technique_suppresses_the_default_draw", "[emapp][effect]")
 {
     TestScope scope;
