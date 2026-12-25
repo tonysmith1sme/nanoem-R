@@ -55,6 +55,8 @@
 #define PAR_SHAPES_T uint32_t
 #include "par/par_shapes.h"
 
+#include <utility>
+
 #if defined(NANOEM_ENABLE_TBB)
 #include "tbb/tbb.h"
 #endif /* NANOEM_ENABLE_TBB */
