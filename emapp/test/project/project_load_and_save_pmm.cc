@@ -411,7 +411,8 @@ TEST_CASE("project_load_pmm_reconnects_moved_asset_directories_and_emm_bindings"
         const char emm[] = "[Object]\nPmd1=D:\\missing-project\\UserFile\\MME\\effects\\main.pmx\n"
                            "Acs2=D:\\missing-library\\effects\\main.x\n"
                            "[Effect]\nPmd1=D:\\missing-library\\effects\\empty-shadow.fx\n"
-                           "Acs2=D:\\missing-library\\effects\\parameters\\material\\color.fx\n";
+                           "Acs2=D:\\missing-library\\effects\\parameters\\material\\color.fx\n"
+                           "Pmd1[0]=D:\\missing-library\\old-model\\parameters\\material\\alpha_layer.fx\n";
         FileWriterScope writer;
         REQUIRE(writer.open(metadata, error));
         FileUtils::write(writer.writer(), emm, sizeof(emm) - 1, error);
@@ -438,6 +439,13 @@ TEST_CASE("project_load_pmm_reconnects_moved_asset_directories_and_emm_bindings"
     REQUIRE(accessoryEffect);
     CHECK(modelEffect->fileURI().lastPathComponent() == String("empty-shadow.fx"));
     CHECK(accessoryEffect->fileURI().lastPathComponent() == String("color.fx"));
+    nanoem_rsize_t count;
+    const auto materials = nanoemModelGetAllMaterialObjects(model->data(), &count);
+    REQUIRE(count > 0);
+    const Effect *subset = model::Material::cast(materials[0])->effect();
+    REQUIRE(subset);
+    CHECK(subset->fileURI().absolutePath() ==
+        String(NANOEM_TEST_FIXTURE_PATH "/effects/parameters/material/alpha_layer.fx"));
     CHECK(project->effectErrors().empty());
 }
 
@@ -572,8 +580,11 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
         CHECK(material->effectBindings().size() == 3);
         project->attachModelMaterialEffect(material, nested, nullptr);
         CHECK_FALSE(material->effectBinding(nested).m_useDefault);
+        project->attachModelMaterialEffect(material, nested, material->effect());
+        stock->setOffscreenPassiveRenderTargetEffectEnabled(nested, false);
         project->setFileURI(nativeURI);
         REQUIRE(project->saveAsBinary(nativeBytes, Project::kBinaryFormatNative, error));
+        project->attachModelMaterialEffect(material, nested, nullptr);
         project->attachModelMaterialEffect(material, "Mask", nullptr, true);
         material->setEffectEnabled("Main", false);
         REQUIRE(project->saveAsBinary(defaultBytes, Project::kBinaryFormatNative, error));
@@ -604,6 +615,19 @@ TEST_CASE("project_load_pmm_resolves_main_and_offscreen_sources_in_order", "[ema
         REQUIRE(material->effect());
         CHECK(material->effect()->fileURI().lastPathComponent() == String("import-face.fx"));
         CHECK(material->effectBinding("Main").m_enabled == !useDefault);
+        Accessory *stock = project->findAccessoryByURI(URI::createFromFilePath(files[1]));
+        REQUIRE(stock);
+        // The adjacent stock.fx must not supersede the original EMM's explicit "none".
+        CHECK_FALSE(project->upcastEffect(stock->activeEffect()));
+        CHECK(stock->isOffscreenPassiveRenderTargetEffectEnabled("Main"));
+        CHECK_FALSE(model->isOffscreenPassiveRenderTargetEffectEnabled("Main"));
+        String nested = Project::nestedOffscreenPrefix(model, "Mask");
+        nested.append("Mask");
+        const Effect *shadow = project->upcastEffect(stock->findOffscreenPassiveRenderTargetEffect(nested));
+        REQUIRE(shadow);
+        CHECK(shadow->fileURI().lastPathComponent() == String("import-shadow.fx"));
+        CHECK_FALSE(stock->isOffscreenPassiveRenderTargetEffectEnabled(nested));
+        CHECK(material->effectBinding(nested).m_effect == (useDefault ? nullptr : material->effect()));
         const auto &mask = material->effectBinding("Mask");
         CHECK_FALSE(mask.m_enabled);
         CHECK(mask.m_useDefault == useDefault);

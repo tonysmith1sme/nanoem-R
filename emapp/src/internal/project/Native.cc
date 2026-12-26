@@ -211,6 +211,7 @@ struct Native::Context {
         HandleMap &handles, FileType fileType, Error &error, Project::IDiagnostics *diagnostics);
     void loadAllModelMaterialEffects(
         const Nanoem__Project__Model *m, Model *model, Error &error, Project::IDiagnostics *diagnostics);
+    String resolveRenderTargetName(const char *name);
     void loadModel(const Nanoem__Project__Model *m, Model *model, int numDrawables,
         Project::DrawableList &drawableOrderList, Project::ModelList &transformOrderList, Model *&activeModelPtr,
         Error &error, Project::IDiagnostics *diagnostics);
@@ -952,6 +953,29 @@ Native::Context::loadAllAccessories(const Nanoem__Project__Project *p, Project::
     }
 }
 
+String
+Native::Context::resolveRenderTargetName(const char *name)
+{
+    // A passive light owns private targets named "<handle>@<parent>/<target>".
+    // Runtime handles can change when a project loads accessories before models.
+    if (name && *name >= '0' && *name <= '9') {
+        char *at = nullptr;
+        const int handle = StringUtils::parseInteger(name, &at);
+        if (at && *at == '@') {
+            const char *slash = StringUtils::indexOf(at + 1, '/');
+            if (slash && slash > at + 1 && slash[1]) {
+                if (const IDrawable *owner = findDrawable(handle)) {
+                    String target(Project::nestedOffscreenPrefix(owner, String(at + 1, slash - at - 1)));
+                    target.append(slash + 1);
+                    return target;
+                }
+                return String();
+            }
+        }
+    }
+    return name ? String(name) : String();
+}
+
 void
 Native::Context::loadAllModelMaterialEffects(
     const Nanoem__Project__Model *m, Model *model, Error &error, Project::IDiagnostics *diagnostics)
@@ -970,8 +994,9 @@ Native::Context::loadAllModelMaterialEffects(
         if (!material) {
             continue;
         }
-        const String target = i >= numMain && attachment->render_target ? String(attachment->render_target)
-                                                                        : Effect::kOffscreenOwnerNameMain;
+        const String target = i >= numMain && attachment->render_target
+            ? resolveRenderTargetName(attachment->render_target)
+            : Effect::kOffscreenOwnerNameMain;
         if (target.empty()) {
             continue;
         }
@@ -1033,6 +1058,10 @@ Native::Context::loadModel(const Nanoem__Project__Model *m, Model *model, int nu
         IDrawable *drawable = model;
         m_drawables.insert(tinystl::make_pair(m->model_handle, drawable));
     }
+    else {
+        // Legacy archives have no handles and only store non-nested attachments.
+        loadAllModelMaterialEffects(m, model, error, diagnostics);
+    }
     if (m->is_active) {
         activeModelPtr = model;
     }
@@ -1040,10 +1069,24 @@ Native::Context::loadModel(const Nanoem__Project__Model *m, Model *model, int nu
         const String includePath(m->include_paths[i]);
         m_includeEffectSources[model].insert(tinystl::make_pair(includePath, ByteArray()));
     }
-    loadAllModelMaterialEffects(m, model, error, diagnostics);
     StringMap annotations;
     getAllAnnotations(m->annotations, m->n_annotations, annotations);
     model->setAnnotations(annotations);
+#if defined(NANOEM_ENABLE_ALEMBIC)
+    if (model->isAlembic()) {
+        URIList missingImages;
+        model->restoreAlembicSettings(annotations, missingImages);
+        for (const auto &uri : missingImages) {
+            if (diagnostics) {
+                diagnostics->addNotFoundFileURI(uri);
+            }
+            else if (!error.hasReason()) {
+                error = Error("Cannot load Alembic texture.", uri.absolutePathConstString(),
+                    Error::kDomainTypeApplication);
+            }
+        }
+    }
+#endif
 }
 
 void
@@ -1053,22 +1096,55 @@ Native::Context::loadModelFromFile(const Nanoem__Project__Model *m, nanoem_rsize
 {
     bool isAbsolutePath = true;
     const URI fileURI(toURI(m->file_uri, m_project->fileURI(), isAbsolutePath));
+    const bool cache = StringUtils::equalsIgnoreCase(fileURI.pathExtension().c_str(), "abc");
+    if (cache && !Model::isAlembicFile(fileURI)) {
+        error = Error("This build cannot load external Alembic caches.", fileURI.absolutePathConstString(),
+            Error::kDomainTypeApplication);
+        return;
+    }
+    const bool externalCache = cache && !m->has_file_checksum;
+    Model *loadedModel = nullptr;
     if (FileUtils::exists(fileURI)) {
         IFileManager *manager = m_project->fileManager();
-        if (testFileContentDigest(fileURI, m->file_checksum, error) &&
-            manager->loadFromFile(fileURI, IFileManager::kDialogTypeLoadModelFile, m_project, error)) {
-            Model *model = m_project->allModels()->back();
-            loadModel(m, model, Inline::saturateInt32(numDrawables), drawableOrderList, transformOrderList,
-                activeModelPtr, error, diagnostics);
-            handles.insert(tinystl::make_pair(static_cast<nanoem_u16_t>(m->model_handle), model->handle()));
-            model->setDirty(false);
-        }
-        if (isAbsolutePath) {
-            m_project->setFilePathMode(Project::kFilePathModeAbsolute);
+        const auto count = m_project->allModels()->size();
+        if ((externalCache || testFileContentDigest(fileURI, m->file_checksum, error)) &&
+            manager->loadFromFile(fileURI, IFileManager::kDialogTypeLoadModelFile, m_project, error) &&
+            m_project->allModels()->size() > count) {
+            loadedModel = m_project->allModels()->back();
         }
     }
     else if (diagnostics) {
         diagnostics->addNotFoundFileURI(fileURI);
+#if defined(NANOEM_ENABLE_ALEMBIC)
+        if (externalCache) {
+            Model *model = m_project->createModel();
+            const auto annotations = toAnnotations(m->annotations, m->n_annotations);
+            if (model->loadMissingAlembic(fileURI, annotations, error)) {
+                model->setupAllBindings();
+                model->createAllImages();
+                model->upload();
+                m_project->addModel(model);
+                model->setVisible(true);
+                loadedModel = model;
+            }
+            else {
+                m_project->destroyModel(model);
+            }
+        }
+#endif
+    }
+    else if (externalCache && !error.hasReason()) {
+        error = Error("Cannot find external Alembic cache.", fileURI.absolutePathConstString(),
+            Error::kDomainTypeApplication);
+    }
+    if (loadedModel) {
+        loadModel(m, loadedModel, Inline::saturateInt32(numDrawables), drawableOrderList, transformOrderList,
+            activeModelPtr, error, diagnostics);
+        handles.insert(tinystl::make_pair(static_cast<nanoem_u16_t>(m->model_handle), loadedModel->handle()));
+        loadedModel->setDirty(false);
+        if (isAbsolutePath) {
+            m_project->setFilePathMode(Project::kFilePathModeAbsolute);
+        }
     }
 }
 
@@ -1083,7 +1159,10 @@ Native::Context::loadAllModels(const Nanoem__Project__Project *p, Model *&active
         for (nanoem_rsize_t i = 0, numModels = p->n_models; i < numModels; i++) {
             const Nanoem__Project__Model *m = p->models[i];
             if (const char *name = m->name) {
-                if (Model *model = m_project->findModelByName(name)) {
+                bool absolute = true;
+                const URI uri(toURI(m->file_uri, m_project->fileURI(), absolute));
+                Model *model = Model::isAlembicFile(uri) ? nullptr : m_project->findModelByName(name);
+                if (model) {
                     loadModel(m, model, numDrawables, drawableOrderList, transformOrderList, activeModelPtr, error,
                         diagnostics);
                 }
@@ -1210,8 +1289,11 @@ Native::Context::loadMotion(
                         }
                     }
                 }
-                /* reset dirty morph state at initializing model to apply morph motion correctly */
-                model->updateStagingVertexBuffer();
+                // Baked caches have no morph state. Upload them after the
+                // timeline seek so the first frame is not written twice.
+                if (!model->isAlembic()) {
+                    model->updateStagingVertexBuffer();
+                }
             }
         }
         break;
@@ -1304,6 +1386,12 @@ Native::Context::loadOffscreenRenderTargetEffectAttachment(
         effect.m_target = target;
         effect.m_filePath = attachment->path;
         effect.m_enabled = !attachment->has_enabled || attachment->enabled;
+        if (fileType == kFileTypeData && effect.m_name == Effect::kOffscreenOwnerNameMain &&
+            !attachment->file_uri && effect.m_filePath == String("none")) {
+            // Loading a local drawable may have picked up a sibling .fx despite an explicit EMM "none".
+            m_project->setOffscreenDefaultRenderTargetEffect(effect.m_name, target, effect.m_enabled);
+            return;
+        }
         if (effect.m_filePath.empty() && !attachment->file_uri) {
             if (effect.m_name == Effect::kOffscreenOwnerNameMain) {
                 // Main can be an automatically loaded post-process owner. Only restore visibility.
@@ -1348,10 +1436,11 @@ Native::Context::loadAllOffscreenRenderTargetEffects(const Nanoem__Project__Proj
 {
     for (nanoem_rsize_t i = 0, numEffects = p->n_offscreen_render_target_effects; i < numEffects; i++) {
         const Nanoem__Project__OffscreenRenderTargetEffect *effect = p->offscreen_render_target_effects[i];
-        if (const char *ownerName = effect->name) {
+        const String ownerName(resolveRenderTargetName(effect->name));
+        if (!ownerName.empty()) {
             for (nanoem_rsize_t j = 0, numAttachments = effect->n_attachments; j < numAttachments; j++) {
                 const Nanoem__Project__OffscreenRenderTargetEffect__Attachment *attachment = effect->attachments[j];
-                loadOffscreenRenderTargetEffectAttachment(attachment, ownerName, fileType, error, diagnostics);
+                loadOffscreenRenderTargetEffectAttachment(attachment, ownerName.c_str(), fileType, error, diagnostics);
             }
         }
     }
@@ -1391,6 +1480,15 @@ Native::Context::load(
     Model *activeModelPtr = nullptr;
     loadAllAccessories(p, drawableOrderList, handles, fileType, error, diagnostics);
     loadAllModels(p, activeModelPtr, drawableOrderList, transformOrderList, handles, fileType, error, diagnostics);
+    // Material overrides can refer to a light further down the model list.
+    for (nanoem_rsize_t i = 0; i < p->n_models && !error.isCancelled(); ++i) {
+        const auto *item = p->models[i];
+        if (IDrawable *drawable = item->has_model_handle ? findDrawable(item->model_handle) : nullptr) {
+            if (Model *model = m_project->findModelByHandle(drawable->handle())) {
+                loadAllModelMaterialEffects(item, model, error, diagnostics);
+            }
+        }
+    }
     bool needsRestart = false;
     loadAllMotions(p, handles, needsRestart, error);
     if (needsRestart) {
@@ -1406,6 +1504,10 @@ Native::Context::load(
             it != m_annotations.end() ? StringUtils::parseInteger(it->second, nullptr) : 0);
     }
     m_project->setTransformOrderList(transformOrderList);
+    // Opening the soundtrack resets its transport. Seek after opening the media
+    // so pressing Play continues from the same sample as the restored view.
+    loadAudio(p->audio, error, diagnostics);
+    loadVideo(p->video, error, diagnostics);
     const nanoem_frame_index_t currentLocalFrameIndex(p->timeline->current_frame_index);
     m_project->seek(currentLocalFrameIndex, true);
     m_project->restart(currentLocalFrameIndex);
@@ -1417,8 +1519,6 @@ Native::Context::load(
         activeModelPtr->setTransformAxisType(static_cast<Model::AxisType>(p->axis_type));
         activeModelPtr->setTransformCoordinateType(static_cast<Model::TransformCoordinateType>(p->transform_type));
     }
-    loadAudio(p->audio, error, diagnostics);
-    loadVideo(p->video, error, diagnostics);
     loadConfirmation(p->confirmation);
     loadGrid(p->grid);
     loadLight(p->light);
@@ -1844,6 +1944,11 @@ Native::Context::saveModel(Model *model, FileType fileType, Error &error)
     Nanoem__Project__Model *mo = nanoem_new(Nanoem__Project__Model);
     nanoem__project__model__init(mo);
     StringMap annotations(model->annotations());
+#if defined(NANOEM_ENABLE_ALEMBIC)
+    if (model->isAlembic()) {
+        model->saveAlembicSettings(annotations);
+    }
+#endif
     if (saveAllAnnotationsWithUUID(model, annotations, mo->annotations, mo->n_annotations)) {
         model->setAnnotations(annotations);
     }
@@ -1855,13 +1960,14 @@ Native::Context::saveModel(Model *model, FileType fileType, Error &error)
     mo->has_model_handle = 1;
     mo->model_handle = model->handle();
     const URI fileURI(model->fileURI());
-    mo->file_uri = newURI(m_project, fileURI, mo->path_for_legacy_compatibility, fileType);
+    const FileType storage = model->isAlembic() ? kFileTypeData : fileType;
+    mo->file_uri = newURI(m_project, fileURI, mo->path_for_legacy_compatibility, storage);
     FileReaderScope scope(m_project->translator());
-    if (fileType == kFileTypeData && !fileURI.isEmpty() && scope.open(fileURI, error)) {
+    if (!model->isAlembic() && fileType == kFileTypeData && !fileURI.isEmpty() && scope.open(fileURI, error)) {
         mo->has_file_checksum = 1;
         calculateFileContentDigest(scope.reader(), mo->file_checksum);
     }
-    saveAllModelMaterialAttachments(mo, model, fileType, error);
+    saveAllModelMaterialAttachments(mo, model, storage, error);
     saveAllIncludeEffectSources(mo, model);
     model->setDirty(false);
     return mo;
@@ -1935,7 +2041,7 @@ Native::Context::saveAllMotions(Nanoem__Project__Project *p, FileType fileType, 
                 model = it2->second;
                 ptr->model_handle = model->handle();
                 copyString(m->target, model->canonicalName());
-                if (fillPayload) {
+                if (fillPayload || model->isAlembic()) {
                     ptr->has_payload = 1;
                     payload = &ptr->payload;
                 }
@@ -2009,10 +2115,11 @@ Native::Context::saveOffscreenRenderTargetEffect(
         e->owner_handle = ownerEffect->handle();
     }
     const Project::DrawableList *drawables = m_project->drawableOrderList();
-    const auto needsAttachment = [this, &ownerName](const IDrawable *drawable) {
+    const bool saveBuiltinMain = fileType == kFileTypeData && ownerName == Effect::kOffscreenOwnerNameMain;
+    const auto needsAttachment = [this, &ownerName, saveBuiltinMain](const IDrawable *drawable) {
         const IEffect *binding = drawable->findOffscreenPassiveRenderTargetEffect(ownerName);
         const Effect *effect = m_project->upcastEffect(binding);
-        return (!effect && binding && !(ownerName == Effect::kOffscreenOwnerNameMain)) ||
+        return (!effect && binding && (saveBuiltinMain || !(ownerName == Effect::kOffscreenOwnerNameMain))) ||
             (effect && effect->scriptOrder() == IEffect::kScriptOrderTypeStandard) ||
             (binding && !drawable->isOffscreenPassiveRenderTargetEffectEnabled(ownerName));
     };
@@ -2036,15 +2143,19 @@ Native::Context::saveOffscreenRenderTargetEffect(
                 attachment->enabled = drawable->isOffscreenPassiveRenderTargetEffectEnabled(ownerName);
                 attachment->has_enabled = 1;
                 if (!effect || effect->scriptOrder() != IEffect::kScriptOrderTypeStandard) {
-                    copyString(attachment->path, String());
+                    // An empty path only restores visibility on an automatically attached post-process.
+                    copyString(attachment->path, !effect && saveBuiltinMain ? String("none") : String());
                     continue;
                 }
                 const String filename(effect->filename());
                 copyString(attachment->path, filename);
                 const URI fileURI(effect->fileURI());
-                attachment->file_uri = newURI(m_project, fileURI, filename, fileType);
+                // External caches have no model directory in the archive to hold their effects.
+                const Model *model = m_project->findModelByHandle(drawable->handle());
+                const FileType storage = model && model->isAlembic() ? kFileTypeData : fileType;
+                attachment->file_uri = newURI(m_project, fileURI, filename, storage);
                 FileReaderScope scope(m_project->translator());
-                if (fileType == kFileTypeData && !fileURI.isEmpty() && scope.open(fileURI, error)) {
+                if (storage == kFileTypeData && !fileURI.isEmpty() && scope.open(fileURI, error)) {
                     attachment->has_file_checksum = 1;
                     calculateFileContentDigest(scope.reader(), attachment->file_checksum);
                 }
@@ -2068,9 +2179,9 @@ void
 Native::Context::saveAllEffects(Nanoem__Project__Project *p, FileType fileType, Error &error)
 {
     const Project::DrawableList *drawables = m_project->drawableOrderList();
-    typedef tinystl::vector<tinystl::pair<effect::OffscreenRenderTargetOption, const IDrawable *>, TinySTLAllocator>
-        OffscreenRenderTargetPairList;
+    typedef tinystl::vector<tinystl::pair<String, const IDrawable *>, TinySTLAllocator> OffscreenRenderTargetPairList;
     OffscreenRenderTargetPairList allOptions;
+    StringSet names;
     for (Project::DrawableList::const_iterator it = drawables->begin(), end = drawables->end(); it != end; ++it) {
         const IDrawable *drawable = *it;
         if (const Effect *effect = m_project->resolveEffect(drawable)) {
@@ -2079,7 +2190,27 @@ Native::Context::saveAllEffects(Nanoem__Project__Project *p, FileType fileType, 
             for (effect::OffscreenRenderTargetOptionList::const_iterator it2 = options.begin(), end2 = options.end();
                  it2 != end2; ++it2) {
                 const effect::OffscreenRenderTargetOption &option = *it2;
-                allOptions.push_back(tinystl::make_pair(option, drawable));
+                if (names.insert(option.m_name).second) {
+                    allOptions.push_back(tinystl::make_pair(option.m_name, drawable));
+                }
+            }
+        }
+    }
+    // Match the single level of passive owners in Project::drawOffscreenRenderTarget.
+    // Two lights sharing an FX still have independent shadow and fog assignments.
+    const size_t numParents = allOptions.size();
+    for (size_t i = 0; i < numParents; ++i) {
+        const String parent(allOptions[i].first);
+        for (const IDrawable *drawable : *drawables) {
+            const Effect *child = m_project->upcastEffect(drawable->findOffscreenPassiveRenderTargetEffect(parent));
+            if (child && child->hasOffscreenTargets()) {
+                effect::OffscreenRenderTargetOptionList options;
+                child->getAllOffscreenRenderTargetOptions(options);
+                for (const auto &option : options) {
+                    String target(Project::nestedOffscreenPrefix(drawable, parent));
+                    target.append(option.m_name.c_str());
+                    allOptions.push_back(tinystl::make_pair(target, drawable));
+                }
             }
         }
     }
@@ -2091,9 +2222,8 @@ Native::Context::saveAllEffects(Nanoem__Project__Project *p, FileType fileType, 
     if (!allOptions.empty()) {
         for (OffscreenRenderTargetPairList::const_iterator it = allOptions.begin(), end = allOptions.end(); it != end;
              ++it) {
-            const effect::OffscreenRenderTargetOption &option = it->first;
             p->offscreen_render_target_effects[index++] =
-                saveOffscreenRenderTargetEffect(it->second, option.m_name, fileType, error);
+                saveOffscreenRenderTargetEffect(it->second, it->first, fileType, error);
         }
     }
 }

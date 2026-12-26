@@ -12,7 +12,6 @@
 #include <wmcodecdsp.h>
 
 #include "COMInline.h"
-#include "emapp/Constants.h"
 #include "emapp/Error.h"
 #include "emapp/IEventPublisher.h"
 #include "emapp/private/CommonInclude.h"
@@ -59,15 +58,15 @@ WASAPIAudioPlayer::~WASAPIAudioPlayer()
 }
 
 bool
-WASAPIAudioPlayer::initialize(nanoem_frame_index_t duration, nanoem_u32_t sampleRate, Error &error)
+WASAPIAudioPlayer::initialize(nanoem_frame_index_t /* duration */, nanoem_u32_t sampleRate, Error &error)
 {
     if (m_state.first == kInitialState && m_enumerator) {
         IMMDevice *device = nullptr;
         COMInline::wrapCall(m_enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device), error);
         nanoem_u32_t actualSampleRate = sampleRate * kSmoothnessScaleFactor;
-        m_linearPCMSamples.resize((static_cast<nanoem_rsize_t>(duration) + 1) * actualSampleRate);
-        initializeDescription(8, 1, actualSampleRate, m_linearPCMSamples.size(), m_description);
+        initializeDescription(8, 1, actualSampleRate, 0, m_description);
         if (!error.hasReason() && initializeClient(device, error)) {
+            m_running = true;
             createNullRenderThread();
         }
         COMInline::safeRelease(device);
@@ -80,19 +79,9 @@ WASAPIAudioPlayer::initialize(nanoem_frame_index_t duration, nanoem_u32_t sample
 }
 
 void
-WASAPIAudioPlayer::expandDuration(nanoem_frame_index_t frameIndex)
+WASAPIAudioPlayer::expandDuration(nanoem_frame_index_t /* frameIndex */)
 {
-    if (isPlaying()) {
-        m_client->Stop();
-    }
-    if (isLoaded()) {
-        const nanoem_rsize_t size = static_cast<nanoem_rsize_t>(frameIndex) *
-            (m_nativeOutputDescription.nSamplesPerSec / Constants::kHalfBaseFPS) *
-            m_nativeOutputDescription.nBlockAlign;
-        if (size > m_resampledAudioSamples.size()) {
-            m_resampledAudioSamples.resize(nanoem_rsize_t(size * 1.5));
-        }
-    }
+    // renderAudioBuffer fills silence on demand, including after long timeline seeks.
 }
 
 void
@@ -113,7 +102,9 @@ WASAPIAudioPlayer::loadAllLinearPCMSamples(const nanoem_u8_t *data, size_t size,
         if (initializeClient(device, error) && !error.hasReason()) {
             WAVEFORMATEX *mixFormat = nullptr;
             m_client->GetMixFormat(&mixFormat);
+            m_resampledAudioSamples.clear();
             resampleAllLinearPCMSamples(data, size, mixFormat, error);
+            CoTaskMemFree(mixFormat);
             m_durationRational.m_numerator = m_resampledAudioSamples.size();
             m_durationRational.m_denominator =
                 m_nativeOutputDescription.nBlockAlign * m_nativeOutputDescription.nSamplesPerSec;
@@ -183,7 +174,8 @@ void
 WASAPIAudioPlayer::seek(const IAudioPlayer::Rational &value)
 {
     Error error;
-    const nanoem_u64_t numProceededPackets = value.m_numerator,
+    const nanoem_u64_t numProceededPackets =
+                           static_cast<nanoem_u64_t>(value.subdivide() * m_nativeOutputDescription.nSamplesPerSec),
                        offset = numProceededPackets * static_cast<nanoem_i64_t>(m_nativeOutputDescription.nBlockAlign);
     m_clock.seek(value);
     m_numProceededPackets = numProceededPackets;
@@ -223,6 +215,7 @@ WASAPIAudioPlayer::initializeClient(IMMDevice *device, Error &error)
         else {
             COMInline::safeRelease(client);
         }
+        CoTaskMemFree(mixedFormat);
     }
     return succeeded;
 }
@@ -255,6 +248,8 @@ WASAPIAudioPlayer::resampleAllLinearPCMSamples(
     IWMResamplerProps *props;
     transform->QueryInterface(IID_PPV_ARGS(&props));
     props->SetHalfFilterLength(60);
+    props->Release();
+    resamplerSink->Release();
     IMFMediaType *inputType = nullptr;
     WAVEFORMATEXTENSIBLE inputFormatEX = {};
     auto &inputFormat = inputFormatEX.Format;
@@ -292,7 +287,7 @@ WASAPIAudioPlayer::resampleAllLinearPCMSamples(
         memcpy(bytesPtr, data + offset, copySize);
         offset += copySize;
         inputBuffer->Unlock();
-        inputBuffer->SetCurrentLength(bufferLengthI32);
+        inputBuffer->SetCurrentLength(Inline::saturateInt32U(copySize));
         IMFSample *inputSample = nullptr;
         MFCreateSample(&inputSample);
         inputSample->AddBuffer(inputBuffer);
@@ -377,15 +372,22 @@ WASAPIAudioPlayer::createNullRenderThread()
 void
 WASAPIAudioPlayer::renderAudioBuffer(nanoem_rsize_t bytesPerPacket, uint32_t numAvailablePackets, bool enableOffset)
 {
-    const nanoem_rsize_t size =
-        glm::min(numAvailablePackets * bytesPerPacket, nanoem_rsize_t(m_resampledAudioSamples.size() - m_offset));
     Error error;
     BYTE *buffer = nullptr;
     HRESULT result = m_renderer->GetBuffer(numAvailablePackets, &buffer);
     if (result == S_OK) {
         uint64_t numProceededPackets = m_numProceededPackets;
         if (buffer) {
-            memcpy(buffer, m_resampledAudioSamples.data() + numProceededPackets * bytesPerPacket, size);
+            const uint64_t offset = numProceededPackets * bytesPerPacket;
+            const nanoem_rsize_t size = numAvailablePackets * bytesPerPacket;
+            nanoem_rsize_t copied = 0;
+            if (offset < m_resampledAudioSamples.size()) {
+                copied = glm::min(size, m_resampledAudioSamples.size() - nanoem_rsize_t(offset));
+                memcpy(buffer, m_resampledAudioSamples.data() + offset, copied);
+            }
+            if (copied < size) {
+                memset(buffer + copied, 0, size - copied);
+            }
         }
         COMInline::wrapCall(m_renderer->ReleaseBuffer(numAvailablePackets, 0), error);
         if (enableOffset) {

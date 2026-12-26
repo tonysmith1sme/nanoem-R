@@ -205,6 +205,7 @@ struct TimeBasedAudioPlayer : BaseAudioPlayer {
     seek(const Rational &value) NANOEM_DECL_OVERRIDE
     {
         Error error;
+        m_clock.seek(value);
         value.m_numerator > 0 ? internalTransitStatePaused(error) : internalTransitStateStopped(error);
         m_finished = false;
     }
@@ -5084,7 +5085,8 @@ BaseApplicationService::handleCommandMessage(Nanoem__Application__Command *comma
                 : IFileManager::kDialogTypeOpenCameraMotionFile;
             succeeded = loadFromFile(fileURI, project, type, error);
         }
-        else if (Model::isLoadableExtension(fileURI) || Accessory::isLoadableExtension(fileURI)) {
+        else if (Model::isLoadableExtension(fileURI) || Model::isAlembicFile(fileURI) ||
+            Accessory::isLoadableExtension(fileURI)) {
             succeeded = loadFromFile(fileURI, project, IFileManager::kDialogTypeOpenModelFile, error);
         }
         else if (Effect::isLoadableExtension(fileURI)) {

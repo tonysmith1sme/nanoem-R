@@ -6,6 +6,7 @@
 
 #include "emapp/DefaultFileManager.h"
 #include "emapp/FileUtils.h"
+#include "emapp/ICamera.h"
 #include "emapp/IModalDialog.h"
 #include "emapp/ITranslator.h"
 #include "emapp/IVideoRecorder.h"
@@ -297,11 +298,21 @@ public:
     {
         CHECK(pts == frames);
         CHECK(project->currentLocalFrameIndex() == 10 + frames / 2);
+        sg_pass_action action = {};
+        sg::PassBlock block(project->sharedBatchDrawQueue(), project->viewportPrimaryPass(), action);
+        block.registerCallback(
+            [](sg_pass, void *opaque) {
+                auto *self = static_cast<TestVideoRecorder *>(opaque);
+                CHECK(self->started);
+                ++self->submitted;
+            },
+            this);
         ++frames;
         return true;
     }
     bool finish(Error &) override
     {
+        CHECK(submitted == frames);
         started = false;
         return true;
     }
@@ -326,6 +337,7 @@ public:
 
     Project *project = nullptr;
     nanoem_frame_index_t frames = 0;
+    nanoem_frame_index_t submitted = 0;
     bool started = false;
 };
 
@@ -354,6 +366,28 @@ public:
 };
 
 } /* namespace anonymous */
+
+TEST_CASE("video_export_projects_the_full_image_outside_the_editor_panel", "[emapp][video]")
+{
+    test::TestScope scope;
+    auto context = scope.createProject();
+    Project *project = context->m_project;
+    project->setUniformedViewportImageSizeEnabled(false);
+    project->resizeUniformedViewportLayout(Vector4UI16(0, 0, 96, 64));
+    project->resizeUniformedViewportImage(Vector2UI16(96, 64));
+    project->resetAllPasses();
+    CHECK(project->activeCamera()->aspectRatio() == Approx(1.5f));
+    project->setViewportCaptured(true);
+    for (const Vector2UI16 &size : { Vector2UI16(90, 160), Vector2UI16(160, 90) }) {
+        project->resizeUniformedViewportImage(size);
+        project->resetAllPasses();
+        CHECK(project->activeCamera()->aspectRatio() == Approx(float(size.x) / size.y));
+    }
+    project->setViewportCaptured(false);
+    project->resizeUniformedViewportImage(Vector2UI16(96, 64));
+    project->resetAllPasses();
+    CHECK(project->activeCamera()->aspectRatio() == Approx(1.5f));
+}
 
 TEST_CASE("video_export_reuses_native_recorder_and_preserves_selected_range", "[emapp][video]")
 {
@@ -398,6 +432,7 @@ TEST_CASE("video_export_reuses_native_recorder_and_preserves_selected_range", "[
             bool finished = false;
             for (int step = 0; step < 25 && !finished; ++step) {
                 finished = video.capture(project, error);
+                project->flushAllCommandBuffers();
             }
             CHECK(finished);
             CHECK_FALSE(error.hasReason());

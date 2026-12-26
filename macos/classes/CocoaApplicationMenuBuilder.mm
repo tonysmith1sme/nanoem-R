@@ -624,7 +624,7 @@ CocoaApplicationMenuBuilder::createFileImportMenu(MenuItemCollection *fileMenu)
     m_importMenu = [[MenuItemCollection alloc] initWithTitle:@""];
     [m_importMenu setParentMenu:openMenuItem];
     appendMenuItem(m_importMenu, kMenuItemTypeFileImportModel, ^() {
-        StringList extensions(Model::loadableExtensions());
+        StringList extensions(Model::importableExtensions());
         extensions.push_back("txt");
         NSOpenPanel *panel = createOpenPanel(extensions);
         [panel beginSheetModalForWindow:window

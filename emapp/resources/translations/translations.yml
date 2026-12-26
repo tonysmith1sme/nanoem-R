@@ -6214,3 +6214,98 @@
     en_US: 'The self shadow keyframe is corrupted'
     ja_JP: 'セルフシャドウのキーフレームが破損しています'
     zh_CN: '自阴影关键帧损坏'
+- key: nanoem.gui.panel.alembic.settings
+  phrase:
+    en_US: 'Alembic'
+    ja_JP: 'Alembic'
+    zh_CN: 'Alembic'
+- key: nanoem.gui.panel.alembic.materials
+  phrase:
+    en_US: 'Materials'
+    ja_JP: '材質'
+    zh_CN: '材质'
+- key: nanoem.gui.panel.alembic.scale
+  phrase:
+    en_US: 'Scale'
+    ja_JP: '倍率'
+    zh_CN: '缩放'
+- key: nanoem.gui.panel.alembic.start
+  phrase:
+    en_US: 'Start frame'
+    ja_JP: '開始フレーム'
+    zh_CN: '起始帧'
+- key: nanoem.gui.panel.alembic.offset
+  phrase:
+    en_US: 'Offset'
+    ja_JP: '移動'
+    zh_CN: '位移'
+- key: nanoem.gui.panel.alembic.flip-z
+  phrase:
+    en_US: 'Flip Z'
+    ja_JP: 'Z 反転'
+    zh_CN: '翻转 Z'
+- key: nanoem.gui.panel.alembic.flip-v
+  phrase:
+    en_US: 'Flip V'
+    ja_JP: 'V 反転'
+    zh_CN: '翻转 V'
+- key: nanoem.gui.panel.alembic.match
+  phrase:
+    en_US: 'Match textures from ABC / MTL'
+    ja_JP: 'ABC / MTL から照合'
+    zh_CN: '从 ABC / MTL 匹配贴图'
+- key: nanoem.gui.panel.alembic.match-tip
+  phrase:
+    en_US: 'Select a source ABC or MTL. Only matching parts are updated. Repeat for each source.'
+    ja_JP: '元の ABC または MTL を選択します。一致する材質のみ更新され、複数のファイルを順に指定できます。'
+    zh_CN: '选择原始 ABC 或 MTL，只更新匹配的部件。角色和布料可以分两次匹配。'
+- key: nanoem.gui.panel.alembic.image
+  phrase:
+    en_US: 'Choose image'
+    ja_JP: '画像選択'
+    zh_CN: '选择贴图'
+- key: nanoem.gui.panel.alembic.clear
+  phrase:
+    en_US: 'Clear'
+    ja_JP: '解除'
+    zh_CN: '清除'
+- key: nanoem.gui.panel.alembic.empty
+  phrase:
+    en_US: 'No texture'
+    ja_JP: '画像なし'
+    zh_CN: '无贴图'
+- key: nanoem.gui.panel.alembic.count
+  phrase:
+    en_US: '%d / %d textured'
+    ja_JP: '設定済み %d / %d'
+    zh_CN: '已匹配 %d / %d'
+- key: nanoem.gui.panel.alembic.points
+  phrase:
+    en_US: '%u points   %.2f s'
+    ja_JP: '%u 頂点   %.2f 秒'
+    zh_CN: '%u 个顶点   %.2f 秒'
+- key: nanoem.gui.panel.alembic.recompute
+  phrase:
+    en_US: 'Rebuild normals'
+    ja_JP: '法線を再計算'
+    zh_CN: '重算法线'
+- key: nanoem.gui.panel.alembic.recompute-tip
+  phrase:
+    en_US: 'Skip stored normals to reduce disk reads. This can soften hard edges.'
+    ja_JP: '法線を読み込まずに再計算します。鋭いエッジも滑らかになります。'
+    zh_CN: '跳过文件里的法线数据，降低磁盘读取量。硬边可能变得平滑。'
+- key: nanoem.gui.panel.alembic.unavailable
+  phrase:
+    en_US: 'Unavailable  %s'
+    ja_JP: '読み込み不可  %s'
+    zh_CN: '无法载入  %s'
+- key: nanoem.gui.panel.alembic.relink
+  phrase:
+    en_US: 'Relink ABC'
+    ja_JP: 'ABC を再リンク'
+    zh_CN: '重新链接 ABC'
+- key: nanoem.gui.panel.alembic.relink-tip
+  phrase:
+    en_US: 'Select the original cache at its new location. The project keeps this model and its keyframes while the file is missing.'
+    ja_JP: '移動した元の ABC を選択してください。ファイルがなくてもモデルとキーフレームは保存されます。'
+    zh_CN: '请选择移动后的原始 ABC。文件缺失期间，工程仍会保存此模型的设置和关键帧。'

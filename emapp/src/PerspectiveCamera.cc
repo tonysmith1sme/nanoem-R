@@ -123,7 +123,9 @@ PerspectiveCamera::update()
         m_projectionMatrix = glm::infinitePerspective(m_fov.second, aspectRatio(), 0.5f);
     }
     else {
-        const Vector2 viewportImageSize(m_project->viewportImageSize());
+        const Vector2 viewportImageSize(m_project->isViewportCaptured()
+                ? m_project->logicalScaleUniformedViewportImageSize()
+                : m_project->viewportImageSize());
         const nanoem_f32_t inverseDistance = 1.0f / m_distance;
         Matrix4x4 projectionMatrix(1);
         projectionMatrix[0][0] = 2.0f * glm::max(viewportImageSize.y / viewportImageSize.x, 1.0f) * inverseDistance;
@@ -334,6 +336,12 @@ PerspectiveCamera::castRay(const Vector2SI32 &position, Vector3 &intersection) c
 nanoem_f32_t
 PerspectiveCamera::aspectRatio() const NANOEM_DECL_NOEXCEPT
 {
+    // During image/video capture the render target can extend beyond the editor panel.
+    // Its clipped on-screen rectangle must not squeeze the exported projection.
+    if (m_project->isViewportCaptured()) {
+        const Vector2 size(glm::max(Vector2(m_project->logicalScaleUniformedViewportImageSize()), Vector2(1)));
+        return size.x / size.y;
+    }
     const Vector4 viewport(glm::max(m_project->logicalScaleUniformedViewportImageRect(), Vector4(1)));
     const nanoem_f32_t value = viewport.z / viewport.w;
     return value;

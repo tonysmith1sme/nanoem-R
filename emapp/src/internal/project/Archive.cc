@@ -80,7 +80,7 @@ Archive::~Archive() NANOEM_DECL_NOEXCEPT
 }
 
 bool
-Archive::load(ISeekableReader *reader, Error &error)
+Archive::load(ISeekableReader *reader, Error &error, Project::IDiagnostics *diagnostics)
 {
     SG_PUSH_GROUPF("internal::project::Archive::load(fileURI=%s)", m_fileURI.absolutePathConstString());
     m_archiver = nanoem_new(Archiver(reader));
@@ -118,7 +118,7 @@ Archive::load(ISeekableReader *reader, Error &error)
             loadAllModels(modelList, error) && loadAllMotions(motionList, error);
         if (succeeded) {
             Native native(m_project);
-            native.load(bytes.data(), bytes.size(), Native::kFileTypeArchive, error, nullptr);
+            succeeded &= native.load(bytes.data(), bytes.size(), Native::kFileTypeArchive, error, diagnostics);
             succeeded &= loadAllEffects(native, error);
             succeeded &= loadAudio(native, error);
             succeeded &= loadVideo(native, error);
@@ -174,8 +174,8 @@ Archive::save(ISeekableWriter *writer, Error &error)
             native.setAnnotation("generator.name", "nanoem-R");
             native.setAnnotation("generator.version", nanoemGetVersionString());
             native.setAnnotation("generator.archive.filename", m_fileURI.lastPathComponent());
-            native.save(bytes, Native::kFileTypeArchive, error);
-            succeeded &= m_archiver->addEntry(entry, bytes, error);
+            succeeded &= native.save(bytes, Native::kFileTypeArchive, error) &&
+                m_archiver->addEntry(entry, bytes, error);
         }
         m_accessoryMotionSet.clear();
         m_modelMotionSet.clear();
@@ -395,14 +395,16 @@ Archive::loadAllEffects(Native &native, Error &error)
         for (Project::DrawableList::const_iterator it = drawableOrderList->begin(), end = drawableOrderList->end();
              it != end && continuable; ++it) {
             IDrawable *drawable = *it;
-            continuable &= loadEffectFromSource(drawable->fileURI(), drawable, plugin, native, error);
+            if (drawable->fileURI().hasFragment()) {
+                continuable &= loadEffectFromSource(drawable->fileURI(), drawable, plugin, native, error);
+            }
         }
     }
     if (continuable) {
         for (Project::DrawableList::const_iterator it = drawableOrderList->begin(), end = drawableOrderList->end();
              it != end && continuable; ++it) {
             IDrawable *drawable = *it;
-            if (!m_project->upcastEffect(drawable->activeEffect())) {
+            if (drawable->fileURI().hasFragment() && !m_project->upcastEffect(drawable->activeEffect())) {
                 continuable &= loadEffectFromBinary(drawable->fileURI(), drawable, error);
             }
         }
@@ -664,6 +666,11 @@ Archive::saveAllModels(Native &native, StringSet &reservedNameSet, Error &error)
     for (Project::ModelList::const_iterator it = allModels->begin(), end = allModels->end();
          continuable && it != end && continuable; ++it) {
         Model *model = *it;
+        // The manifest carries the external cache and its small model motion.
+        // Never embed a potentially multi-gigabyte ABC or an empty PMX proxy.
+        if (model->isAlembic()) {
+            continue;
+        }
         const String &canonicalName = model->canonicalName();
         if (!canonicalName.empty()) {
             const String &actualName = Project::resolveNameConfliction(canonicalName, reservedNameSet);

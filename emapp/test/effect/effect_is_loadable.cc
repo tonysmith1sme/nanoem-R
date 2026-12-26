@@ -19,6 +19,20 @@
 
 using namespace nanoem;
 
+TEST_CASE("effect_absolute_textures_preserve_their_drive_only_outside_archives", "[emapp][effect]")
+{
+    const URI source = URI::createFromFilePath("D:/scene/shaders/face.fx");
+    const String image("C:/textures/character/face.png");
+    CHECK(Project::resolveArchiveURI(source, image).absolutePath() == image);
+    CHECK(Project::resolveArchiveURI(source, "d:/maps/hair.png").absolutePath() == String("d:/maps/hair.png"));
+    CHECK(Project::resolveArchiveURI(source, "/maps/body.png").absolutePath() == String("/maps/body.png"));
+    CHECK(Project::resolveArchiveURI(source, "../maps/skin.png").absolutePath() == String("D:/scene/maps/skin.png"));
+    const URI archive = URI::createFromFilePath("D:/scene.nma", "effects/face.fx");
+    const URI nested = Project::resolveArchiveURI(archive, image);
+    CHECK(nested.absolutePath() == archive.absolutePath());
+    CHECK(nested.fragment() == String("effects/C:/textures/character/face.png"));
+}
+
 TEST_CASE("effect_log_opens_once_per_distinct_error", "[emapp][effect]")
 {
     test::TestScope scope;

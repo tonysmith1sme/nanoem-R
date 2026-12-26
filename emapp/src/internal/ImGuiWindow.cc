@@ -1868,7 +1868,11 @@ ImGuiWindow::openEffectParameterDialog(Project *project)
 void
 ImGuiWindow::openModelParameterDialog(Project *project, Error &error)
 {
-    if (project->isDirty()) {
+    if (project->activeModel() && project->activeModel()->isAlembic()) {
+        error = Error("Alembic geometry is read-only.", "Use the Alembic panel to change cache settings.",
+            Error::kDomainTypeApplication);
+    }
+    else if (project->isDirty()) {
         const ITranslator *translator = project->translator();
         error =
             Error(translator->translate("nanoem.error.project.open-model.reason"), "", Error::kDomainTypeApplication);
@@ -4244,7 +4248,7 @@ ImGuiWindow::drawModelPanel(const ImVec2 &panelSize, Project *project)
     }
     bool buttonEnabled = !project->isPlaying();
     if (handleTranslatedButton("nanoem.gui.panel.model.load", ImGui::GetContentRegionAvail().x * 0.5f, buttonEnabled)) {
-        StringList extensions(Model::loadableExtensions());
+        StringList extensions(Model::importableExtensions());
         extensions.push_back("txt");
         project->eventPublisher()->publishQueryOpenSingleFileDialogEvent(
             IFileManager::kDialogTypeOpenModelFile, extensions);
@@ -4621,6 +4625,12 @@ ImGuiWindow::drawBonePanel(const ImVec2 &panelSize, Model *activeModel, Project 
 void
 ImGuiWindow::drawMorphPanel(const ImVec2 &panelSize, Model *activeModel, Project *project)
 {
+#if defined(NANOEM_ENABLE_ALEMBIC)
+    if (activeModel->isAlembic()) {
+        drawAlembicPanel(panelSize, activeModel, project);
+        return;
+    }
+#endif
     ImGui::BeginChild("morph", ImVec2(panelSize.x * 1.7f, panelSize.y), true);
     ImGui::TextUnformatted(tr("nanoem.gui.panel.morph.title"));
     ImGui::Separator();

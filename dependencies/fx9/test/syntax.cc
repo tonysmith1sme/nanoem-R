@@ -16,6 +16,58 @@
 
 using namespace fx9;
 
+TEST_CASE("ray-mmd keeps normal and lighting math finite for a cleared opaque layer", "[fx9][ray-mmd]")
+{
+    const std::string source =
+        "float3 DecodeNormal(float3 enc) { float2 xy = enc.xy * 4 - 2; float f = dot(xy, xy);"
+        "float g = sqrt(1 - f / 4); return normalize(float3(xy * g, f / 2 - 1)); }\n"
+        "float3 EncodeYcbcr(float3 col) { col = sqrt(col); return col; }\n"
+        "void DecodeGbuffer(float3 enc, out float3 n) { n = DecodeNormal(enc); }\n";
+    const std::string path = GENERATE("ray-mmd-1.5.2/Shader/gbuffer.fxsub", "Shader/GBuffer.fxsub");
+    const std::string result = translation::prepareEffectSource(path, source);
+    CHECK(result.find("sqrt(saturate(1 - f / 4))") != std::string::npos);
+    CHECK(result.find("sqrt(max(col, 0.0f))") != std::string::npos);
+    CHECK(translation::prepareEffectSource(path, result) == result);
+    CHECK(translation::prepareEffectSource("other.fxsub", source) == source);
+    const std::string unrelated("float g = sqrt(1 - f / 4);");
+    CHECK(translation::prepareEffectSource(path, unrelated) == unrelated);
+}
+
+TEST_CASE("SJ rim light preserves the scene outside the depth mask", "[fx9][rim-light]")
+{
+    const std::string source =
+        "float4 PS_RimLightBuffer(float4 DepthColor : TEXCOORD) : COLOR {"
+        "float2 normal = normalize(float3(DepthColor.r * 2.0f - 1.0f, DepthColor.g * 2.0f - 1.0f, 0));"
+        "return float4(normal, 0, 1); }";
+    const std::string path("RimLight/SJ_RimLight.fx");
+    const std::string result = translation::prepareEffectSource(path, source);
+    CHECK(result.find("normalize(") == std::string::npos);
+    CHECK(result.find("normal *= rsqrt(max(dot(normal, normal), 1e-12f))") != std::string::npos);
+    CHECK(translation::prepareEffectSource(path, result) == result);
+    CHECK(translation::prepareEffectSource("other.fx", source) == source);
+}
+
+TEST_CASE("modern ray supplies the final SSGI view ray exactly once", "[fx9][ray-mmd]")
+{
+    const std::string path = GENERATE("ray-mmd-alpha/Shader/PostProcessSSGI.fxsub", "PostProcessSSGI.fxsub");
+    const std::string source =
+        "float4x4 matProjectInverse;\r\n"
+        "float4 SSGIUpSampleVS(in float4 Position : POSITION,\r\n"
+        "    in float2 Texcoord : TEXCOORD, out float4 oTexcoord : TEXCOORD0,\r\n"
+        "    uniform float2 dstOffset, uniform float2 srcOffset) : POSITION\r\n"
+        "{ oTexcoord = float4(Texcoord + dstOffset, Texcoord + srcOffset); return Position; }\r\n"
+        "float4 SSGIFinalCombinePS(in float4 uv : TEXCOORD0, in float3 viewdir : TEXCOORD1) : COLOR\r\n"
+        "{ return float4(normalize(viewdir), uv.x); }\r\n";
+    const std::string fixed = translation::prepareEffectSource(path, source);
+    CHECK(fixed.find("oTexcoord : TEXCOORD0, out float3 nanoemViewRay : TEXCOORD1,") != std::string::npos);
+    CHECK(fixed.find("{ nanoemViewRay = -mul(Position, matProjectInverse).xyz;") != std::string::npos);
+    CHECK(translation::prepareEffectSource(path, fixed) == fixed);
+    CHECK(translation::prepareEffectSource("Other.fxsub", source) == source);
+    std::string authored(source);
+    authored.insert(authored.find("uniform float2 dstOffset"), "out float3 viewRay : TEXCOORD1, ");
+    CHECK(translation::prepareEffectSource(path, authored) == authored);
+}
+
 TEST_CASE("ray-mmd keeps sphere highlights separate from deferred albedo", "[fx9][ray-mmd]")
 {
     const std::string source = "return float4(GetSpecularHighlight(normal, coord), 0);\n";

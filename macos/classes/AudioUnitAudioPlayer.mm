@@ -6,7 +6,6 @@
 
 #import "AudioUnitAudioPlayer.h"
 
-#include "emapp/Constants.h"
 #include "emapp/Error.h"
 #include "emapp/StringUtils.h"
 #include "emapp/private/CommonInclude.h"
@@ -58,18 +57,9 @@ AudioUnitAudioPlayer::initialize(nanoem_frame_index_t /* duration */, nanoem_u32
 }
 
 void
-AudioUnitAudioPlayer::expandDuration(nanoem_frame_index_t frameIndex)
+AudioUnitAudioPlayer::expandDuration(nanoem_frame_index_t /* frameIndex */)
 {
-    if (isPlaying()) {
-        AudioOutputUnitStop(m_outputUnit);
-    }
-    if (isLoaded()) {
-        nanoem_rsize_t size = frameIndex * (m_nativeOutputDescription.mSampleRate / Constants::kHalfBaseFPS) *
-            m_nativeOutputDescription.mBytesPerFrame;
-        if (size > m_samples.size()) {
-            m_samples.resize(size * 1.5f);
-        }
-    }
+    // renderAudioBuffer already fills any region beyond the soundtrack with silence.
 }
 
 void
@@ -173,7 +163,7 @@ AudioUnitAudioPlayer::renderAudioBuffer(
                          rest = samples.size() >= offset ? samples.size() - offset : 0,
                          length = glm::min(size, rest) / sizeof(nanoem_f32_t);
     auto destDataPtr = reinterpret_cast<nanoem_f32_t *>(buffer.mData);
-    auto sourceBasePtr = reinterpret_cast<const nanoem_f32_t *>(samplesPtr + offset);
+    auto sourceBasePtr = length ? reinterpret_cast<const nanoem_f32_t *>(samplesPtr + offset) : nullptr;
     memset(destDataPtr, 0, size);
     for (nanoem_rsize_t i = 0; i < length; i++) {
         nanoem_f32_t value = *(sourceBasePtr + i);

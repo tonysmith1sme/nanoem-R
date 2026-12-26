@@ -622,6 +622,39 @@ TEST_CASE("effect_first_external_pass_captures_the_scene", "[emapp][effect]")
     project->resetScriptExternalRenderPass();
 }
 
+TEST_CASE("effect_ray_capture_tracks_only_the_first_owner_of_both_material_layers", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Project *project = context->m_project;
+    Effect *owner = project->createEffect();
+    Effect *filter = project->createEffect();
+    effect::RenderTargetColorImageContainer material("MaterialMap"), normal("Gbuffer2RT"), depth("Gbuffer8RT");
+    const sg_pass scene = { 101 }, next = { 102 };
+    project->setSharedRenderTargetImageContainer("MaterialMap", owner, &material);
+    project->setSharedRenderTargetImageContainer("Gbuffer2RT", owner, &normal);
+    project->setScriptExternalRenderPass(scene, Vector4(0), 1.0f, owner);
+    CHECK_FALSE(project->isRayMMDSceneCaptureActive());
+    project->resetScriptExternalRenderPass();
+    project->setSharedRenderTargetImageContainer("Gbuffer8RT", owner, &depth);
+    project->setScriptExternalRenderPass(next, Vector4(0), 1.0f, filter);
+    project->setScriptExternalRenderPass(scene, Vector4(0), 1.0f, owner);
+    CHECK_FALSE(project->isRayMMDSceneCaptureActive());
+    project->resetScriptExternalRenderPass();
+    project->setScriptExternalRenderPass(scene, Vector4(0), 1.0f, owner);
+    project->setScriptExternalRenderPass(next, Vector4(0), 1.0f, filter);
+    CHECK(project->isRayMMDSceneCaptureActive());
+    project->setCurrentRenderPass(next);
+    CHECK_FALSE(project->isRayMMDSceneCaptureActive());
+    project->setCurrentRenderPass(scene);
+    CHECK(project->isRayMMDSceneCaptureActive());
+    project->resetScriptExternalRenderPass();
+    CHECK_FALSE(project->isRayMMDSceneCaptureActive());
+    project->removeAllSharedRenderTargetImageContainers(owner);
+    project->destroyEffect(filter);
+    project->destroyEffect(owner);
+}
+
 TEST_CASE("effect_scene_capture_keeps_viewport_msaa_before_post_processing", "[emapp][effect]")
 {
     TestScope scope;
@@ -764,6 +797,29 @@ TEST_CASE("effect_accessory_particle_ground_shadow", "[emapp][effect]")
     REQUIRE(fallback);
     CHECK(custom != fallback);
     CHECK(find(Effect::kPassTypeShadow, 3) == fallback);
+}
+
+TEST_CASE("effect_only_ignores_unused_stateless_script_placeholders", "[emapp][effect]")
+{
+    TestScope scope;
+    ProjectPtr context = scope.createProject();
+    Accessory *accessory = context->createAccessory();
+    Project *project = context->m_project;
+    project->addAccessory(accessory);
+    REQUIRE(context->createSourceEffect(accessory, "effects/unused-pass.fx"));
+    const auto &errors = project->effectErrors();
+    for (const auto &message : errors) {
+        INFO(message.c_str());
+        CHECK_FALSE(strstr(message.c_str(), "Placeholder"));
+    }
+    for (const char *name : { "WithState", "Required", "Automatic" }) {
+        bool found = false;
+        for (const auto &message : errors) {
+            found |= strstr(message.c_str(), name) != nullptr;
+        }
+        INFO(name);
+        CHECK(found);
+    }
 }
 
 TEST_CASE("effect_empty_shadow_technique_suppresses_the_default_draw", "[emapp][effect]")

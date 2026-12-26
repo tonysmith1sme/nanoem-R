@@ -1003,6 +1003,7 @@ Model::Model(Project *project, nanoem_u16_t handle)
 
 Model::~Model() NANOEM_DECL_NOEXCEPT
 {
+    destroyAlembic();
     nanoem_delete_safe(m_camera);
     nanoem_delete_safe(m_drawer);
     nanoem_delete_safe(m_skinDeformer);
@@ -1179,6 +1180,11 @@ Model::loadArchive(ISeekableReader *reader, Progress &progress, Error &error)
 bool
 Model::save(IWriter *writer, Error &error) const
 {
+    if (isAlembic()) {
+        error = Error("Alembic geometry is read-only.", "Save a project to keep the external cache reference.",
+            Error::kDomainTypeApplication);
+        return false;
+    }
     nanoem_parameter_assert(writer, "must NOT be nullptr");
     nanoem_status_t status = NANOEM_STATUS_SUCCESS;
     nanoem_mutable_buffer_t *mutableBuffer = nanoemMutableBufferCreate(&status);
@@ -1212,6 +1218,10 @@ Model::save(ByteArray &bytes, Error &error) const
 bool
 Model::save(IWriter *writer, const ExportDescription &desc, Error &error) const
 {
+    if (isAlembic()) {
+        error = Error("Cannot export an animated Alembic cache as PMX.", 0, Error::kDomainTypeApplication);
+        return false;
+    }
     model::Exporter exporter(this);
     return exporter.execute(writer, desc, error);
 }
@@ -1309,7 +1319,7 @@ Model::createAllImages()
         updateSphereMapImage(materialPtr, mode, flags);
         updateToonImage(materialPtr, mode, flags);
     }
-    return Inline::saturateInt32U(m_loadingImageItems.size());
+    return Inline::saturateInt32U(isAlembic() ? numMaterials : m_loadingImageItems.size());
 }
 
 void
@@ -1460,8 +1470,13 @@ Model::upload()
 {
     SG_PUSH_GROUPF("Model::upload(name=%s)", canonicalNameConstString());
     model::Material::IndexHashMap materialIndexHash;
-    initializeAllStagingVertexBuffers();
-    initializeStagingIndexBuffer();
+    if (isAlembic()) {
+        initializeAlembicBuffers();
+    }
+    else {
+        initializeAllStagingVertexBuffers();
+        initializeStagingIndexBuffer();
+    }
     setActiveEffect(m_project->sharedResourceRepository()->modelProgramBundle());
 #if defined(__APPLE__)
 #ifdef NDEBUG
@@ -1537,6 +1552,12 @@ Model::uploadArchive(ISeekableReader *reader, Progress &progress, Error &error)
 void
 Model::loadAllImages(Progress &progress, Error &error)
 {
+#if defined(NANOEM_ENABLE_ALEMBIC)
+    if (isAlembic()) {
+        loadAlembicImages(progress, error);
+        return;
+    }
+#endif
     SG_PUSH_GROUPF("Model::loadAllImages(name=%s)", canonicalNameConstString());
     ImageLoader *imageLoader = m_project->sharedImageLoader();
     for (LoadingImageItemList::const_iterator it = m_loadingImageItems.begin(), end = m_loadingImageItems.end();
@@ -1990,6 +2011,9 @@ Model::updatePhysicsSimulationInEditMode()
 void
 Model::rebuildAllVertexBuffers(bool enableSkinFactory)
 {
+    if (isAlembic()) {
+        return;
+    }
     m_deformedVertexIndices.clear();
     if (m_skinDeformer) {
         m_skinDeformer->destroy(m_vertexBuffers[0], 0);
@@ -2025,6 +2049,9 @@ Model::rebuildAllVertexBuffers(bool enableSkinFactory)
 void
 Model::rebuildIndexBuffer()
 {
+    if (isAlembic()) {
+        return;
+    }
     // A material edit can leave vertices unreferenced or move them to another material.
     nanoem_rsize_t numVertices;
     nanoem_model_vertex_t *const *vertices = nanoemModelGetAllVertexObjects(m_opaque, &numVertices);
@@ -2165,6 +2192,11 @@ Model::markStagingVertexBufferDirty()
 void
 Model::updateStagingVertexBuffer()
 {
+    if (isAlembic()) {
+        updateAlembicBuffer();
+        EnumUtils::setEnabled(kPrivateStateDirtyStagingBuffer, m_states, false);
+        return;
+    }
     if (EnumUtils::isEnabled(kPrivateStateDirtyStagingBuffer, m_states)) {
         sg_buffer stagingVertexBuffer = m_vertexBuffers[m_stageVertexBufferIndex];
         if (sg::is_valid(stagingVertexBuffer)) {
@@ -3484,6 +3516,7 @@ Model::applyAllBonesTransform(PhysicsEngine::SimulationTimingType timing)
 void
 Model::internalClear()
 {
+    destroyAlembic();
     m_selection->clearAll();
     nanoem_rsize_t numMaterials, numBodies, numJoints;
     nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(m_opaque, &numMaterials);
@@ -4316,6 +4349,7 @@ Model::getVertexIndexBuffer(const model::Material *material, IPass::Buffer &buff
     const bool renderable =
         material->isVisible() && material->effectBinding(m_project->currentMaterialEffectTarget()).m_enabled;
     if (renderable) {
+        buffer.m_alembic = isAlembic();
         buffer.m_vertexBuffer = m_vertexBuffers[1 - m_stageVertexBufferIndex];
         buffer.m_indexBuffer = m_indexBuffer;
     }
@@ -4325,14 +4359,7 @@ Model::getVertexIndexBuffer(const model::Material *material, IPass::Buffer &buff
 bool
 Model::getEdgeIndexBuffer(const model::Material *material, IPass::Buffer &buffer) const NANOEM_DECL_NOEXCEPT
 {
-    nanoem_parameter_assert(material, "must not be nullptr");
-    const bool renderable =
-        material->isVisible() && material->effectBinding(m_project->currentMaterialEffectTarget()).m_enabled;
-    if (renderable) {
-        buffer.m_vertexBuffer = m_vertexBuffers[1 - m_stageVertexBufferIndex];
-        buffer.m_indexBuffer = m_indexBuffer;
-    }
-    return renderable;
+    return getVertexIndexBuffer(material, buffer);
 }
 
 Vector4
@@ -4382,6 +4409,7 @@ Model::drawColor(bool scriptExternalColor)
     const ILight *globalLight = m_project->globalLight();
     const ICamera *activeCamera = m_project->activeCamera();
     const ShadowCamera *shadowCamera = m_project->shadowCamera();
+    const Matrix4x4 world(worldTransform());
     nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(m_opaque, &numMaterials);
     const String &passType = isShadowMapEnabled() && m_project->isShadowMapEnabled() ? Effect::kPassTypeObjectSelfShadow
                                                                                      : Effect::kPassTypeObject;
@@ -4390,7 +4418,11 @@ Model::drawColor(bool scriptExternalColor)
     }
     for (nanoem_rsize_t i = 0; i < numMaterials; i++) {
         const nanoem_model_material_t *materialPtr = materials[i];
-        numIndices = nanoemModelMaterialGetNumVertexIndices(materialPtr);
+        numIndices = numRenderIndices(materialPtr, i);
+        if (!isAlembicPartVisible(i)) {
+            indexOffset += numIndices;
+            continue;
+        }
         model::Material *material = model::Material::cast(materialPtr);
         IPass::Buffer buffer(numIndices, indexOffset, true);
         if (getVertexIndexBuffer(material, buffer)) {
@@ -4399,11 +4431,11 @@ Model::drawColor(bool scriptExternalColor)
                 SG_PUSH_GROUPF("Model::drawColor(offset=%d, name=%s)", i, material->canonicalNameConstString());
                 while (IPass *pass = technique->execute(this, scriptExternalColor)) {
                     pass->setGlobalParameters(this, m_project);
-                    pass->setCameraParameters(activeCamera, kInitialWorldMatrix);
+                    pass->setCameraParameters(activeCamera, world);
                     pass->setLightParameters(globalLight, false);
                     pass->setAllModelParameters(this, m_project);
                     pass->setMaterialParameters(materialPtr);
-                    pass->setShadowMapParameters(shadowCamera, kInitialWorldMatrix);
+                    pass->setShadowMapParameters(shadowCamera, world);
                     pass->execute(this, buffer);
                 }
                 if (!technique->hasNextScriptCommand() && !scriptExternalColor) {
@@ -4425,10 +4457,15 @@ Model::drawEdge(nanoem_f32_t edgeSizeScaleFactor)
     nanoem_rsize_t numMaterials, numIndices, indexOffset = 0;
     const ILight *globalLight = m_project->globalLight();
     const ICamera *activeCamera = m_project->activeCamera();
+    const Matrix4x4 world(worldTransform());
     nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(m_opaque, &numMaterials);
     for (nanoem_rsize_t i = 0; i < numMaterials; i++) {
         const nanoem_model_material_t *materialPtr = materials[i];
-        numIndices = nanoemModelMaterialGetNumVertexIndices(materialPtr);
+        numIndices = numRenderIndices(materialPtr, i);
+        if (!isAlembicPartVisible(i)) {
+            indexOffset += numIndices;
+            continue;
+        }
         if (nanoemModelMaterialIsEdgeEnabled(materialPtr) && !nanoemModelMaterialIsLineDrawEnabled(materialPtr) &&
             !nanoemModelMaterialIsPointDrawEnabled(materialPtr)) {
             model::Material *material = model::Material::cast(materialPtr);
@@ -4440,7 +4477,7 @@ Model::drawEdge(nanoem_f32_t edgeSizeScaleFactor)
                     SG_PUSH_GROUPF("Model::drawEdge(offset=%d, name=%s)", i, material->canonicalNameConstString());
                     while (IPass *pass = technique->execute(this, false)) {
                         pass->setGlobalParameters(this, m_project);
-                        pass->setCameraParameters(activeCamera, kInitialWorldMatrix);
+                        pass->setCameraParameters(activeCamera, world);
                         pass->setLightParameters(globalLight, false);
                         pass->setAllModelParameters(this, m_project);
                         pass->setMaterialParameters(materialPtr);
@@ -4468,10 +4505,17 @@ Model::drawGroundShadow()
     const ILight *globalLight = m_project->globalLight();
     Matrix4x4 world;
     globalLight->getShadowTransform(world);
+    if (isAlembic()) {
+        world *= worldTransform();
+    }
     nanoem_model_material_t *const *materials = nanoemModelGetAllMaterialObjects(m_opaque, &numMaterials);
     for (nanoem_rsize_t i = 0; i < numMaterials; i++) {
         const nanoem_model_material_t *materialPtr = materials[i];
-        numIndices = nanoemModelMaterialGetNumVertexIndices(materialPtr);
+        numIndices = numRenderIndices(materialPtr, i);
+        if (!isAlembicPartVisible(i)) {
+            indexOffset += numIndices;
+            continue;
+        }
         if (nanoemModelMaterialIsCastingShadowEnabled(materialPtr) &&
             !nanoemModelMaterialIsPointDrawEnabled(materialPtr)) {
             model::Material *material = model::Material::cast(materialPtr);
@@ -4512,9 +4556,14 @@ Model::drawShadowMap()
     const ILight *globalLight = m_project->globalLight();
     const ICamera *activeCamera = m_project->activeCamera();
     const ShadowCamera *shadowCamera = m_project->shadowCamera();
+    const Matrix4x4 world(worldTransform());
     for (nanoem_rsize_t i = 0; i < numMaterials; i++) {
         const nanoem_model_material_t *materialPtr = materials[i];
-        const nanoem_rsize_t numIndices = nanoemModelMaterialGetNumVertexIndices(materialPtr);
+        const nanoem_rsize_t numIndices = numRenderIndices(materialPtr, i);
+        if (!isAlembicPartVisible(i)) {
+            indexOffset += numIndices;
+            continue;
+        }
         if (nanoemModelMaterialIsCastingShadowMapEnabled(materialPtr) &&
             !nanoemModelMaterialIsPointDrawEnabled(materialPtr)) {
             model::Material *material = model::Material::cast(materialPtr);
@@ -4526,10 +4575,10 @@ Model::drawShadowMap()
                     SG_PUSH_GROUPF("Model::drawShadowMap(offset=%d, name=%s)", i, material->canonicalNameConstString());
                     while (IPass *pass = technique->execute(this, false)) {
                         pass->setGlobalParameters(this, m_project);
-                        pass->setCameraParameters(activeCamera, kInitialWorldMatrix);
+                        pass->setCameraParameters(activeCamera, world);
                         pass->setLightParameters(globalLight, false);
                         pass->setAllModelParameters(this, m_project);
-                        pass->setShadowMapParameters(shadowCamera, kInitialWorldMatrix);
+                        pass->setShadowMapParameters(shadowCamera, world);
                         pass->execute(this, buffer);
                     }
                     if (!technique->hasNextScriptCommand()) {
@@ -4554,9 +4603,14 @@ Model::drawAllMaterialOverlays()
     const ICamera *activeCamera = m_project->activeCamera();
     const IModelObjectSelection *s = selection();
     DummyLight dummyLight(m_project);
+    const Matrix4x4 world(worldTransform());
     for (nanoem_rsize_t i = 0; i < numMaterials; i++) {
         const nanoem_model_material_t *materialPtr = materials[i];
-        numIndices = nanoemModelMaterialGetNumVertexIndices(materialPtr);
+        numIndices = numRenderIndices(materialPtr, i);
+        if (!isAlembicPartVisible(i)) {
+            indexOffset += numIndices;
+            continue;
+        }
         model::Material *material = model::Material::cast(materialPtr);
         if (material->isVisible() && s->containsMaterial(materialPtr)) {
             IPass::Buffer buffer(numIndices, indexOffset, false);
@@ -4567,11 +4621,11 @@ Model::drawAllMaterialOverlays()
                         "Model::drawMaterialOverlay(offset=%d, name=%s)", i, material->canonicalNameConstString());
                     while (IPass *pass = technique->execute(this, false)) {
                         pass->setGlobalParameters(this, m_project);
-                        pass->setCameraParameters(activeCamera, Constants::kIdentity);
+                        pass->setCameraParameters(activeCamera, world);
                         pass->setLightParameters(&dummyLight, false);
                         pass->setAllModelParameters(this, m_project);
                         pass->setMaterialParameters(materialPtr);
-                        pass->setGroundShadowParameters(&dummyLight, activeCamera, Constants::kIdentity);
+                        pass->setGroundShadowParameters(&dummyLight, activeCamera, world);
                         pass->execute(this, buffer);
                     }
                     if (!technique->hasNextScriptCommand()) {
@@ -5446,6 +5500,13 @@ Model::undoStack() NANOEM_DECL_NOEXCEPT
 Matrix4x4
 Model::worldTransform() const NANOEM_DECL_NOEXCEPT
 {
+    if (isAlembic()) {
+        nanoem_rsize_t count;
+        auto bones = nanoemModelGetAllBoneObjects(m_opaque, &count);
+        if (count > 0) {
+            return PrivateModelUtils::boneWorldMatrix(bones[0]);
+        }
+    }
     return worldTransform(kInitialWorldMatrix);
 }
 

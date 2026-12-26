@@ -6,6 +6,7 @@
 
 #include "emapp/ModelProgramBundle.h"
 
+#include "emapp/Constants.h"
 #include "emapp/Effect.h"
 #include "emapp/ICamera.h"
 #include "emapp/IImageView.h"
@@ -259,6 +260,18 @@ ModelProgramBundle::CommonPass::setAllModelParameters(const Model *model, const 
 {
     BX_UNUSED_1(project);
     m_opacity = model->opacity();
+    if (model->isAlembic() && m_parentTechnique->techniqueType() == kTechniqueTypeColor) {
+        // The built-in color shader shades in vertex space. The cache bakes scale into the vertices,
+        // while the center bone contributes a rigid transform only to the draw matrices.
+        const Matrix4x4 world(model->worldTransform());
+        const Matrix3x3 inverseRotation(glm::transpose(Matrix3x3(world)));
+        const Vector3 eye(m_uniformBuffer[kUniformBufferCameraPosition]);
+        const Vector3 direction(m_uniformBuffer[kUniformBufferLightDirection]);
+        m_uniformBuffer[kUniformBufferCameraPosition] = Vector4(inverseRotation * (eye - Vector3(world[3])), 0);
+        m_uniformBuffer[kUniformBufferLightDirection] = Vector4(inverseRotation * direction, 0);
+        memcpy(glm::value_ptr(m_uniformBuffer[kUniformBufferModelMatrix]), glm::value_ptr(Constants::kIdentity),
+            sizeof(Matrix4x4));
+    }
 }
 
 void
@@ -401,6 +414,9 @@ ModelProgramBundle::CommonPass::execute(const IDrawable * /* drawable */, const 
         isOffscreenRenderPassActive ? project->currentOffscreenRenderPass() : project->currentRenderPass();
     const PixelFormat format(project->findRenderPassPixelFormat(pass, project->sampleCount()));
     const TechniqueType techniqueType = m_parentTechnique->techniqueType();
+    const bool deferred = buffer.m_alembic && techniqueType == kTechniqueTypeColor &&
+        project->isRayMMDSceneCaptureActive() && model->isOffscreenPassiveRenderTargetEffectEnabled("MaterialMap") &&
+        project->upcastEffect(model->findOffscreenPassiveRenderTargetEffect("MaterialMap"));
     bx::HashMurmur2A hash;
     hash.begin();
     hash.add(m_cullMode);
@@ -408,6 +424,8 @@ ModelProgramBundle::CommonPass::execute(const IDrawable * /* drawable */, const 
     hash.add(techniqueType);
     hash.add(isAddBlend);
     hash.add(isDepthEnabled);
+    hash.add(buffer.m_alembic);
+    hash.add(deferred);
     hash.add(isOffscreenRenderPassActive);
     format.addHash(hash);
     nanoem_u32_t key = hash.end();
@@ -425,6 +443,9 @@ ModelProgramBundle::CommonPass::execute(const IDrawable * /* drawable */, const 
         else {
             Model::setStandardPipelineDescription(desc);
         }
+        if (buffer.m_alembic) {
+            Model::setAlembicVertexLayout(desc.layout);
+        }
         desc.shader = m_parentTechnique->shader();
         desc.primitive_type = m_primitiveType;
         desc.color_count = format.numColorAttachments();
@@ -434,7 +455,16 @@ ModelProgramBundle::CommonPass::execute(const IDrawable * /* drawable */, const 
         ds.compare = isDepthEnabled ? SG_COMPAREFUNC_LESS_EQUAL : SG_COMPAREFUNC_ALWAYS;
         ds.pixel_format = format.depthPixelFormat();
         ds.write_enabled = isDepthEnabled;
-        if (isAddBlend) {
+        if (deferred) {
+            // Ray adds the scene capture to its deferred result. Match an unlit Main
+            // pass: keep texture cutouts and depth, occlude the background and avoid
+            // adding the built-in color a second time. Explicit FX use their own passes.
+            cs.blend.enabled = true;
+            cs.blend.src_factor_rgb = cs.blend.dst_factor_rgb = SG_BLENDFACTOR_ZERO;
+            cs.blend.src_factor_alpha = cs.blend.dst_factor_alpha = SG_BLENDFACTOR_ZERO;
+            cs.write_mask = SG_COLORMASK_RGBA;
+        }
+        else if (isAddBlend) {
             Project::setAddBlendMode(cs);
         }
         else {
@@ -471,7 +501,8 @@ ModelProgramBundle::CommonPass::execute(const IDrawable * /* drawable */, const 
     {
         SG_PUSH_GROUPF("ModelProgramBundle::CommonPass::execute(pass=%s)", project->findRenderPassName(pass));
         sg::PassBlock pb(project->sharedBatchDrawQueue(), project->beginRenderPass(pass), action);
-        pb.applyPipelineBindings(pipeline, m_bindings);
+        // Align coverage with the D3D9 pixel centers used by the material pass.
+        pb.applyPipelineBindings(pipeline, m_bindings, deferred && sg::query_backend() == SG_BACKEND_D3D11);
         pb.applyUniformBlock(m_uniformBuffer, sizeof(m_uniformBuffer));
         pb.draw(buffer.m_offset, buffer.m_numIndices);
         SG_POP_GROUP();

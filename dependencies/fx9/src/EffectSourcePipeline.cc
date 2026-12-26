@@ -463,10 +463,36 @@ rewriteGbufferStructReturnToMRT(std::string patched, bool useWindowsNewlines)
 std::string
 applyRayMMDCompatibilityRules(const std::string &path, const std::string &source)
 {
-    if (!isRayMMDPath(path)) {
-        return source;
-    }
     std::string patched(source);
+    // A transparent surface can have no opaque surface behind it. Ray still
+    // decodes both layers for IBL. Cleared normals and quantized rim normals
+    // can lie outside the unit disk and produce NaNs in the lighting targets.
+    if (endsWithIgnoreCase(path, "gbuffer.fxsub") &&
+        source.find("float3 DecodeNormal(float3 enc)") != std::string::npos &&
+        source.find("void DecodeGbuffer(") != std::string::npos) {
+        replaceExact(patched, "float g = sqrt(1 - f / 4);", "float g = sqrt(saturate(1 - f / 4));");
+        // With no specular material, the environment BRDF fit can be slightly
+        // negative. Its square-root encoding must preserve positive HDR values.
+        if (source.find("float3 EncodeYcbcr(float3 col)") != std::string::npos) {
+            replaceExact(patched, "col = sqrt(col);", "col = sqrt(max(col, 0.0f));");
+        }
+    }
+    // Modern Ray's final SSGI pass normalizes TEXCOORD1, but its upsample VS only
+    // writes TEXCOORD0. Supply the same view ray as ScreenSpaceQuadVS. Includes
+    // from an archive may only have a relative path.
+    if (endsWithIgnoreCase(path, "PostProcessSSGI.fxsub") && source.find("SSGIFinalCombinePS") != std::string::npos &&
+        source.find("normalize(viewdir)") != std::string::npos) {
+        static const std::regex kMissingViewRay(
+            R"((\bfloat4\s+SSGIUpSampleVS\s*\(\s*in\s+float4\s+Position\s*:\s*POSITION\s*,)"
+            R"(\s*in\s+float2\s+Texcoord\s*:\s*TEXCOORD0?\s*,\s*out\s+float4\s+oTexcoord\s*:\s*TEXCOORD0\s*,))"
+            R"((\s*uniform\s+float2\s+dstOffset\s*,\s*uniform\s+float2\s+srcOffset\s*\)\s*:\s*POSITION\s*\{))");
+        patched = std::regex_replace(source, kMissingViewRay,
+            "$1 out float3 nanoemViewRay : TEXCOORD1,$2 nanoemViewRay = -mul(Position, matProjectInverse).xyz;",
+            std::regex_constants::format_first_only);
+    }
+    if (!isRayMMDPath(path)) {
+        return patched;
+    }
     if (endsWithIgnoreCase(path, "ray.conf")) {
         // The caster includes ../ray.conf and snaps the light projection to
         // texels. Its size must match the cascades allocated by the receiver.
@@ -564,6 +590,15 @@ applyRayMMDCompatibilityRules(const std::string &path, const std::string &source
 std::string
 runCompatibilityRules(const std::string &path, const std::string &source)
 {
+    if (endsWithIgnoreCase(path, "SJ_RimLight.fx") && source.find("PS_RimLightBuffer") != std::string::npos) {
+        // SJ_RimDepth clears to (0.5, 0.5, 1, 1). An unmasked pixel therefore has
+        // no direction. normalize(0) would poison the scene even at zero intensity.
+        std::string patched(source);
+        replaceExact(patched,
+            "float2 normal = normalize(float3(DepthColor.r * 2.0f - 1.0f, DepthColor.g * 2.0f - 1.0f, 0));",
+            "float2 normal = DepthColor.rg * 2.0f - 1.0f; normal *= rsqrt(max(dot(normal, normal), 1e-12f));");
+        return patched;
+    }
     return applyRayMMDCompatibilityRules(path, source);
 }
 

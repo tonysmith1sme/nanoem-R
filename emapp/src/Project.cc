@@ -903,27 +903,18 @@ Project::RenderPassBundle::~RenderPassBundle() NANOEM_DECL_NOEXCEPT
 URI
 Project::resolveArchiveURI(const URI &fileURI, const String &filename)
 {
-    String path;
-    URI resolvedURI;
     if (isArchiveURI(fileURI)) {
         const String &basePath = URI::stringByDeletingLastPathComponent(fileURI.fragment());
-        if (!basePath.empty()) {
-            path.append(basePath.c_str());
-        }
-        resolvedURI = URI::createFromFilePath(fileURI.absolutePath(), FileUtils::canonicalizePath(path, filename));
+        return URI::createFromFilePath(fileURI.absolutePath(), FileUtils::canonicalizePath(basePath, filename));
     }
-    else {
-        path.append(fileURI.absolutePathByDeletingLastPathComponent().c_str());
-        if (filename.size() >= 3) {
-            const char *c = filename.c_str();
-            /* remove drive letter for windows */
-            if (((c[0] >= 'a' && c[0] <= 'z') || (c[0] >= 'A' && c[0] <= 'Z')) && c[1] == ':' && c[2] == '/') {
-                path.append(c + 3);
-            }
-        }
-        resolvedURI = URI::createFromFilePath(FileUtils::canonicalizePath(path, filename));
+    // MME ResourceName can point to a texture on a different drive.
+    const char *c = filename.c_str();
+    if (*c == '/' || (filename.size() >= 3 && ((c[0] >= 'a' && c[0] <= 'z') || (c[0] >= 'A' && c[0] <= 'Z')) &&
+                         c[1] == ':' && c[2] == '/')) {
+        return URI::createFromFilePath(filename);
     }
-    return resolvedURI;
+    const String &basePath = fileURI.absolutePathByDeletingLastPathComponent();
+    return URI::createFromFilePath(FileUtils::canonicalizePath(basePath, filename));
 }
 
 String
@@ -1397,10 +1388,16 @@ Project::loadFromBinary(const ByteArray &bytes, BinaryFormatType format, Error &
 }
 
 bool
-Project::loadFromArchive(ISeekableReader *reader, const URI &fileURI, Error &error)
+Project::loadFromArchive(ISeekableReader *reader, const URI &fileURI, Error &error, IDiagnostics *diagnostics)
 {
+    const URI previousURI(this->fileURI());
+    setFileURI(fileURI);
     internal::project::Archive archive(this, fileURI);
-    return archive.load(reader, error);
+    const bool loaded = archive.load(reader, error, diagnostics);
+    if (!loaded) {
+        setFileURI(previousURI);
+    }
+    return loaded;
 }
 
 void
@@ -1421,6 +1418,13 @@ Project::saveAsBinary(ByteArray &bytes, BinaryFormatType format, Error &error)
         break;
     }
     case kBinaryFormatPMM: {
+        for (const Model *model : m_allModelPtrs) {
+            if (model->isAlembic()) {
+                error = Error("PMM cannot store Alembic models.", "Save the project as .nmm or .nma.",
+                    Error::kDomainTypeApplication);
+                return false;
+            }
+        }
         internal::project::PMM saver(this);
         succeeded = saver.save(bytes, error);
         break;
@@ -1824,6 +1828,9 @@ Project::addModel(Model *model)
     }
     m_transformModelOrderList.push_back(model);
     m_allModelPtrs.push_back(model);
+    if (model->isAlembic()) {
+        setBaseDuration(model->alembicDuration());
+    }
     addEffectOrderSet(model);
     eventPublisher()->publishAddModelEvent(model);
     Motion *motion = createMotion();
@@ -4203,7 +4210,14 @@ void
 Project::setBaseDuration(const IAudioPlayer *audio)
 {
     m_playingSegment.m_to = m_selectionSegment.m_to = m_baseDuration = kMinimumBaseDuration;
-    setBaseDuration(nanoem_frame_index_t(audio->durationRational().subdivide() * baseFPS()));
+    auto frames = nanoem_frame_index_t(audio->durationRational().subdivide() * baseFPS());
+    // A baked mesh can outlast the soundtrack without adding any motion keyframes.
+    for (const Model *model : m_allModelPtrs) {
+        if (model->isAlembic()) {
+            frames = glm::max(frames, model->alembicDuration());
+        }
+    }
+    setBaseDuration(frames);
 }
 
 TimelineSegment
@@ -5439,8 +5453,16 @@ Project::resetCurrentRenderPass()
     }
 }
 
+bool
+Project::isRayMMDSceneCaptureActive() const NANOEM_DECL_NOEXCEPT
+{
+    return m_rayMMDSceneCapture && sg::is_valid(m_scriptExternalRenderPass) &&
+        m_scriptExternalRenderPass.id == currentRenderPass().id && !isOffscreenRenderPassActive();
+}
+
 void
-Project::setScriptExternalRenderPass(sg_pass value, const Vector4 &clearColor, nanoem_f32_t clearDepth)
+Project::setScriptExternalRenderPass(
+    sg_pass value, const Vector4 &clearColor, nanoem_f32_t clearDepth, const IEffect *owner)
 {
     SG_INSERT_MARKERF("Project::setScriptExternalRenderPass(id=%d, name=%s)", value, findRenderPassName(value));
     if (!sg::is_valid(m_scriptExternalRenderPass)) {
@@ -5459,12 +5481,18 @@ Project::setScriptExternalRenderPass(sg_pass value, const Vector4 &clearColor, n
         // Only the first destination receives the scene geometry.
         setCurrentRenderPass(value);
         m_scriptExternalRenderPass = value;
+        // Identify the first scene consumer by the buffers it owns. Other post effects can
+        // use ScriptExternal or declare a shared MaterialMap without doing deferred shading.
+        m_rayMMDSceneCapture = owner && findSharedRenderTargetImageContainer("MaterialMap", owner) &&
+            findSharedRenderTargetImageContainer("Gbuffer2RT", owner) &&
+            findSharedRenderTargetImageContainer("Gbuffer8RT", owner);
     }
 }
 
 void
 Project::resetScriptExternalRenderPass()
 {
+    m_rayMMDSceneCapture = false;
     if (sg::is_valid(m_scriptExternalRenderPass)) {
         SG_INSERT_MARKER("Project::resetScriptExternalRenderPass");
         m_scriptExternalRenderPass = { SG_INVALID_ID };
@@ -6664,7 +6692,7 @@ void
 Project::setModelEditingEnabled(bool value)
 {
     Model *model = activeModel();
-    if (model && isModelEditingEnabled() != value) {
+    if (model && !model->isAlembic() && isModelEditingEnabled() != value) {
         model->rebuildAllVertexBuffers(value ? false : true);
         undoStackClear(model->editingUndoStack());
         EnumUtils::setEnabled(kEnableModelEditing, m_stateFlags, value);
@@ -7890,6 +7918,8 @@ Project::applyDrawableToOffscreenRenderTargetEffect(
 {
     OffscreenRenderTargetConditionListMap::const_iterator it = m_allOffscreenRenderTargets.find(ownerEffect);
     if (it != m_allOffscreenRenderTargets.end()) {
+        const Model *model = dynamic_cast<const Model *>(drawable);
+        const bool isAlembic = model && model->isAlembic();
         const NamedOffscreenRenderTargetConditionListMap &conditionMap = it->second;
         for (NamedOffscreenRenderTargetConditionListMap::const_iterator it2 = conditionMap.begin(),
                                                                         end2 = conditionMap.end();
@@ -7899,26 +7929,44 @@ Project::applyDrawableToOffscreenRenderTargetEffect(
                 continue;
             }
             const OffscreenRenderTargetConditionList &conditions = it2->second;
-            bool matched = false;
-            for (OffscreenRenderTargetConditionList::const_iterator it3 = conditions.begin(), end3 = conditions.end();
-                 it3 != end3; ++it3) {
-                const OffscreenRenderTargetCondition &condition = *it3;
-                matched = matchDrawableEffect(drawable, ownerEffect, condition.m_pattern);
-                if (matched) {
-                    const bool enabled = !condition.m_hidden;
-                    if (enabled) {
-                        if (!condition.m_none) {
-                            setOffscreenPassiveRenderTargetEffect(ownerName, drawable, condition.m_passiveEffect);
-                        }
-                        else {
-                            setOffscreenDefaultRenderTargetEffect(ownerName, drawable, true);
-                        }
+            const OffscreenRenderTargetCondition *matched = nullptr, *legacy = nullptr;
+            for (const auto &condition : conditions) {
+                const String &pattern = condition.m_pattern;
+                if (matchDrawableEffect(drawable, ownerEffect, pattern)) {
+                    if ((matched || legacy) && (pattern == String("*") || pattern == String("*.*"))) {
+                        break;
                     }
-                    drawable->setOffscreenPassiveRenderTargetEffectEnabled(ownerName, enabled);
+                    matched = &condition;
                     break;
+                }
+                // MME effects often hide every file after their generic model rules. Prefer an actual
+                // ABC match, then the PMX default, then PMD. Never impersonate a named light or controller.
+                if (isAlembic && !matched) {
+                    const String lower(StringUtils::toLowerCase(pattern));
+                    if (lower == String("*.pmx") || lower == String("*.pm*") || lower == String("*.pm?")) {
+                        matched = &condition;
+                    }
+                    else if (!legacy && lower == String("*.pmd")) {
+                        legacy = &condition;
+                    }
                 }
             }
             if (!matched) {
+                matched = legacy;
+            }
+            if (matched) {
+                const bool enabled = !matched->m_hidden;
+                if (enabled) {
+                    if (!matched->m_none) {
+                        setOffscreenPassiveRenderTargetEffect(ownerName, drawable, matched->m_passiveEffect);
+                    }
+                    else {
+                        setOffscreenDefaultRenderTargetEffect(ownerName, drawable, true);
+                    }
+                }
+                drawable->setOffscreenPassiveRenderTargetEffectEnabled(ownerName, enabled);
+            }
+            else {
                 setOffscreenDefaultRenderTargetEffect(ownerName, drawable, true);
             }
         }
@@ -7940,9 +7988,9 @@ Project::resolveSourceEffectCachePath(const URI &fileURI)
     sha256_init(&ctx);
     // A translated program is only valid for the compiler and binding layout that produced it.
 #if defined(NANOEM_EFFECT_COMPILER_ID)
-    static const char kEffectCacheVersion[] = "mme-15/" NANOEM_EFFECT_COMPILER_ID;
+    static const char kEffectCacheVersion[] = "mme-18/" NANOEM_EFFECT_COMPILER_ID;
 #else
-    static const char kEffectCacheVersion[] = "mme-15/unknown";
+    static const char kEffectCacheVersion[] = "mme-18/unknown";
 #endif
     sha256_update(&ctx, reinterpret_cast<const nanoem_u8_t *>(kEffectCacheVersion), sizeof(kEffectCacheVersion));
     nanoem_u32_t renderer = static_cast<nanoem_u32_t>(sg::query_backend());

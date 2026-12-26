@@ -47,6 +47,7 @@ class LineDrawer;
 } /* namespace internal */
 
 namespace model {
+class AlembicCache;
 struct BindPose;
 class IGizmo;
 class IVertexWeightPainter;
@@ -159,11 +160,14 @@ public:
     static const nanoem_f32_t kDefaultCMScaleFactor;
     static const nanoem_f32_t kDefaultModelCorrectionHeight;
     static StringList loadableExtensions();
+    static StringList importableExtensions();
+    static bool isAlembicFile(const URI &fileURI);
     static StringSet loadableExtensionsSet();
     static bool isLoadableExtension(const String &extension);
     static bool isLoadableExtension(const URI &fileURI);
     static void setStandardPipelineDescription(sg_pipeline_desc &desc);
     static void setEdgePipelineDescription(sg_pipeline_desc &desc);
+    static void setAlembicVertexLayout(sg_layout_desc &layout);
     static void generateNewModelData(const NewModelDescription &desc, nanoem_unicode_string_factory_t *factory,
         ByteArray &bytes, nanoem_status_t &status);
 
@@ -172,6 +176,20 @@ public:
 
     bool load(const nanoem_u8_t *bytes, size_t length, Error &error);
     bool load(const ByteArray &bytes, Error &error);
+    bool loadAlembic(const URI &fileURI, Error &error);
+    bool isAlembic() const NANOEM_DECL_NOEXCEPT;
+    model::AlembicCache *alembicCache() const NANOEM_DECL_NOEXCEPT;
+    nanoem_frame_index_t alembicDuration() const NANOEM_DECL_NOEXCEPT;
+#if defined(NANOEM_ENABLE_ALEMBIC)
+    bool loadMissingAlembic(const URI &fileURI, const StringMap &annotations, Error &error);
+    bool relinkAlembic(const URI &fileURI, Error &error);
+    nanoem_rsize_t bindAlembicTextures(const URI &sourceURI, Error &error);
+    URI alembicTextureURI(nanoem_rsize_t index) const;
+    bool setAlembicTexture(nanoem_rsize_t index, const URI &imageURI, Error &error);
+    void saveAlembicSettings(StringMap &annotations) const;
+    void restoreAlembicSettings(const StringMap &annotations, URIList &missingImages);
+#endif
+    nanoem_rsize_t numRenderVertices() const NANOEM_DECL_NOEXCEPT;
     bool load(const nanoem_u8_t *bytes, size_t length, const ImportDescription &desc, Error &error);
     bool load(const ByteArray &bytes, const ImportDescription &desc, Error &error);
     bool loadPose(const nanoem_u8_t *bytes, size_t length, Error &error);
@@ -520,6 +538,15 @@ private:
     void internalSetOutsideParent(const nanoem_model_bone_t *key, const StringPair &value);
     void initializeAllStagingVertexBuffers();
     void initializeStagingIndexBuffer();
+    void initializeAlembicBuffers();
+#if defined(NANOEM_ENABLE_ALEMBIC)
+    bool createAlembicMetadata(const URI &fileURI, const String &comment, Error &error);
+    void loadAlembicImages(Progress &progress, Error &error);
+#endif
+    void updateAlembicBuffer();
+    void destroyAlembic();
+    bool isAlembicPartVisible(nanoem_rsize_t index) const;
+    nanoem_rsize_t numRenderIndices(const nanoem_model_material_t *material, nanoem_rsize_t index) const;
     void initializeVertexBufferByteArray();
     void createAllStagingVertexBuffers();
     void internalUpdateStagingVertexBuffer(nanoem_u8_t *ptr, nanoem_rsize_t numVertices);
@@ -591,6 +618,8 @@ private:
     RigidBodyBuffers m_drawRigidBody;
     JointBuffers m_drawJoint;
     nanoem_model_t *m_opaque;
+    struct AlembicState;
+    AlembicState *m_alembic = nullptr;
     undo_stack_t *m_undoStack;
     undo_stack_t *m_editingUndoStack;
     const nanoem_model_morph_t *m_activeMorphPtr[NANOEM_MODEL_MORPH_CATEGORY_MAX_ENUM];

@@ -393,6 +393,9 @@ private:
     void drawAccessoryPanel(const ImVec2 &panelSize, Project *project);
     void drawBonePanel(const ImVec2 &panelSize, Model *activeModel, Project *project);
     void drawMorphPanel(const ImVec2 &panelSize, Model *activeModel, Project *project);
+#if defined(NANOEM_ENABLE_ALEMBIC)
+    void drawAlembicPanel(const ImVec2 &panelSize, Model *activeModel, Project *project);
+#endif
     void drawViewPanel(const ImVec2 &panelSize, Project *project);
     void drawPlayPanel(const ImVec2 &panelSize, Project *project);
     void drawModelEditPanel(Project *project, nanoem_f32_t height);

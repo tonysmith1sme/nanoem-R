@@ -19,6 +19,7 @@ Based on [nanoem](https://github.com/hkrn/nanoem).
 nanoem-R builds on [nanoem](https://github.com/hkrn/nanoem) with improvements to MMD project compatibility, rendering, and animation editing.
 
 - **MME compatibility.** Most MikuMikuEffect (MME) effects tested on Windows work in nanoem-R, including ray-mmd 1.5.2, ikBokeh, and Particle_Offset_SJ. Particle animations follow the project timeline during playback and video export.
+- **Alembic import.** Stream fixed-topology character and cloth animations from Ogawa and legacy HDF5 files, assign textures and MME effects, and relink external caches after moving a project. See the [Alembic import guide](docs/alembic.md) (Chinese).
 - **Project loading and diagnostics.** When opening PMM projects, nanoem-R can locate moved assets and restore per-material effect assignments from the accompanying EMM file. The MME log opens automatically to report missing effects and shader compilation errors.
 - **Rendering on Windows.** Choose CPU or GPU skinning and select the graphics adapter on multi-GPU systems. Direct3D 11 shares textures and reuses render targets to reduce video memory use.
 - **Video export.** The Windows build bundles FFmpeg for H.264 export, with hardware encoding options such as NVENC on supported GPUs.
