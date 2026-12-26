@@ -592,7 +592,8 @@ technique T { pass P { VertexShader = compile vs_3_0 vs(); PixelShader = compile
 
 TEST_CASE("fx9 links unindexed COLOR across shader stages", "[fx9][varying]")
 {
-    const auto language = GENERATE(Compiler::kLanguageTypeHLSL, Compiler::kLanguageTypeMSL);
+    using Language = Compiler::LanguageType;
+    const auto language = GENERATE(Language::kLanguageTypeHLSL, Language::kLanguageTypeMSL);
     const char *source = R"(
 struct V { float4 pos : POSITION; float2 uv : TEXCOORD1; float4 tint : COLOR; };
 V vs(float4 p : POSITION) { V o; o.pos = p; o.uv = p.xy; o.tint = p.zyxw; return o; }
@@ -632,7 +633,8 @@ technique T { pass P { VertexShader = compile vs_3_0 vs(); PixelShader = compile
 
 TEST_CASE("fx9 pads integer vertex outputs without floating constants", "[fx9][varying]")
 {
-    const auto language = GENERATE(Compiler::kLanguageTypeHLSL, Compiler::kLanguageTypeMSL);
+    using Language = Compiler::LanguageType;
+    const auto language = GENERATE(Language::kLanguageTypeHLSL, Language::kLanguageTypeMSL);
     const char *source = R"(
 struct VSOut { float4 position : POSITION; int2 index : TEXCOORD0; };
 VSOut vs(float4 p : POSITION) {
